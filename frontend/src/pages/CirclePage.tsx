@@ -2,15 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, mediaUrl } from "../api";
 import { Avatar } from "../components/Avatar";
+import { Highlight } from "../components/Highlight";
 import { Icon } from "../components/Icon";
 import { useForceLayout, type SimNode } from "../forceLayout";
+import { buildIndex, searchPeople } from "../search";
 import { usePeople } from "../state";
 import type { GraphData, GraphEdge } from "../types";
 import { initials, inkColor } from "../util";
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const fold = (s: string) =>
-  s.normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/đ/gi, "d").toLowerCase();
 
 interface View {
   x: number;
@@ -233,14 +233,15 @@ export function CirclePage() {
     }
   }
 
-  const matches = useMemo(() => {
-    const q = fold(query.trim());
-    if (!q) return [];
-    return people
-      .filter((p) => fold([p.name, ...p.aliases, p.relationship].join(" ")).includes(q))
-      .sort((a, b) => degree(b.slug) - degree(a.slug) || a.name.localeCompare(b.name))
-      .slice(0, 8);
-  }, [query, people, degree]);
+  const index = useMemo(() => buildIndex(people), [people]);
+  const matches = useMemo(
+    () =>
+      searchPeople(index, query, {
+        limit: 8,
+        tieBreak: (a, b) => degree(b.slug) - degree(a.slug) || a.name.localeCompare(b.name),
+      }),
+    [index, query, degree],
+  );
 
   // ---------------------------------------------------------------- render
   const focus = hover ?? selected;
@@ -285,18 +286,26 @@ export function CirclePage() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && matches[0]) pick(matches[0].slug);
+                  if (e.key === "Enter" && matches[0]) pick(matches[0].person.slug);
                   if (e.key === "Escape") setQuery("");
                 }}
               />
             </label>
             {matches.length > 0 && (
               <ul className="graph-matches card">
-                {matches.map((p) => (
+                {matches.map(({ person: p, field, alias, ranges }) => (
                   <li key={p.slug}>
                     <button type="button" onClick={() => pick(p.slug)}>
                       <Avatar person={p} size={22} />
-                      <span className="truncate">{p.name}</span>
+                      <span className="truncate">
+                        <Highlight text={p.name} ranges={field === "alias" ? [] : ranges} />
+                        {field === "alias" && alias && (
+                          <span className="muted">
+                            {" "}
+                            · aka <Highlight text={alias} ranges={ranges} />
+                          </span>
+                        )}
+                      </span>
                       <span className="muted small">{degree(p.slug) || "no"} links</span>
                     </button>
                   </li>

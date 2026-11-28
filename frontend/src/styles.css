@@ -735,7 +735,6 @@ h4 {
 .field textarea,
 .note-input,
 .kind-select,
-.chip-select,
 .editor textarea,
 .composer textarea {
   width: 100%;
@@ -1855,15 +1854,6 @@ h4 {
 .chip button:hover {
   color: var(--ink);
   background: var(--paper-deep);
-}
-
-.chip-select {
-  width: auto;
-  padding: 4px 10px;
-  border-radius: 99px;
-  font-size: 13px;
-  border-style: dashed;
-  cursor: pointer;
 }
 
 .chat {
@@ -3375,5 +3365,335 @@ h4 {
 
   .nav-badge {
     margin-left: 4px;
+  }
+}
+
+/* ------------------------------------------------- find someone by name */
+
+.qs-trigger {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+  height: 38px;
+  padding: 0 8px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--card);
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, color 0.15s;
+}
+
+.qs-trigger:hover {
+  border-color: var(--line-strong);
+  color: var(--ink-soft);
+  box-shadow: var(--shadow);
+}
+
+.qs-trigger-label {
+  flex: 1;
+  text-align: left;
+}
+
+.qs-trigger kbd,
+.qs-panel kbd {
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 0 5px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--paper);
+  color: var(--ink-soft);
+}
+
+.qs-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 12vh 16px 16px;
+  background: rgba(20, 16, 12, 0.34);
+  animation: qs-fade 0.12s ease-out;
+}
+
+.qs-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(580px, 100%);
+  max-height: min(580px, 76vh);
+  overflow: hidden;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lift);
+  animation: qs-rise 0.14s ease-out;
+}
+
+.qs-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 0 14px 0 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.qs-input input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 17px;
+  color: var(--ink);
+}
+
+.qs-close {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.qs-list {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.qs-list .pr-row {
+  padding: 8px 10px;
+}
+
+.qs-empty {
+  margin: 0;
+  padding: 26px 20px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.qs-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--paper) 55%, var(--card));
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.qs-foot kbd + kbd {
+  margin-left: 3px;
+}
+
+@keyframes qs-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes qs-rise {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.99);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qs-backdrop,
+  .qs-panel {
+    animation: none;
+  }
+}
+
+/* Touch screens: no keyboard to give hints for. */
+@media (hover: none) {
+  .qs-foot {
+    display: none;
+  }
+}
+
+/* Result rows, shared by the quick search and the person picker. */
+
+.pr-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.pr-row.active {
+  background: var(--paper-deep);
+}
+
+.pr-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  line-height: 1.3;
+}
+
+.pr-name {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.pr-sub {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.pr-row .prio,
+.pr-row .follow {
+  flex: none;
+  padding: 2px 7px;
+  font-size: 11.5px;
+  cursor: inherit;
+}
+
+.pr-section {
+  padding: 8px 9px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* What a name search matched. */
+mark.hl {
+  background: var(--kincha-wash);
+  color: inherit;
+  border-radius: 3px;
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--kincha) 55%, transparent);
+}
+
+/* Choose a person by typing (Consume, Advisor focus). */
+
+.picker {
+  position: relative;
+}
+
+.picker-box {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 0 8px 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--muted);
+  cursor: text;
+  transition: border-color 0.15s, box-shadow 0.15s, width 0.15s;
+}
+
+.picker-box:focus-within {
+  border-color: var(--shu);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--shu) 15%, transparent);
+}
+
+.picker-box input,
+.field .picker-box input {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  padding: 9px 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+}
+
+.picker-list {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  min-width: 280px;
+  max-height: 340px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lift);
+}
+
+.picker-note {
+  padding: 8px 9px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* "Add someone": a dashed pill that widens while you type. */
+.picker.adding .picker-box {
+  width: 120px;
+  min-height: 30px;
+  gap: 6px;
+  padding: 0 10px;
+  border-style: dashed;
+  border-radius: 99px;
+  font-size: 13px;
+}
+
+.picker.adding .picker-box input {
+  padding: 4px 0;
+}
+
+.picker.adding .picker-box:focus-within {
+  width: 250px;
+  border-style: solid;
+}
+
+.picker.adding .picker-list {
+  right: auto;
+  width: 330px;
+}
+
+@media (max-width: 860px) {
+  .qs-trigger {
+    width: 38px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .qs-trigger-label,
+  .qs-trigger kbd {
+    display: none;
+  }
+
+  .qs-backdrop {
+    padding-top: 10px;
+  }
+
+  .qs-panel {
+    max-height: 80dvh;
+  }
+
+  .picker.adding .picker-box:focus-within {
+    width: min(250px, 70vw);
+  }
+
+  .picker.adding .picker-list {
+    width: min(330px, calc(100vw - 32px));
   }
 }

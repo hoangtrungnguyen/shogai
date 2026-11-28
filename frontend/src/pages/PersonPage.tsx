@@ -5,6 +5,7 @@ import { Avatar } from "../components/Avatar";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { PropertiesCard } from "../components/PropertiesCard";
+import { rememberPerson } from "../recent";
 import { useJobs, usePeople } from "../state";
 import type { MediaFile, Person, SourceDetail, SourceRecord } from "../types";
 import { formatBytes, KIND_META, timeAgo } from "../util";
@@ -187,6 +188,7 @@ export function PersonPage() {
   const load = useCallback(async () => {
     try {
       const [p, s, m] = await Promise.all([api.person(slug), api.sources(slug), api.media(slug)]);
+      rememberPerson(slug); // listed under Recent in the quick search
       setPerson(p);
       setSources(s);
       setMedia(m);

@@ -97,6 +97,18 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 **Profiles** (`/people/<slug>`): rendered profile with clickable citations → source drill-down,
 media gallery, raw Markdown editor, *Rebuild profile* (re-merge all sources), delete (moves to `data/.trash`).
 
+**Find someone by name** (⌘K / Ctrl+K anywhere, or *Find someone* in the sidebar)
+- Type part of a name or nickname (`aliases` in the frontmatter). Accents and case don't matter: `truong` finds
+  Trương. Each word you type matches the start of a word in the name, in any order (`ngoc`, `bao ngoc`,
+  `ngoc truong`); words typed together (`baongoc`) and initials (`tbn`) work too. A word never matches from its
+  middle, so `uyen` finds Uyên without every Nguyễn.
+- The whole name comes first, then names that start with what you typed, then whole words before the start of
+  longer ones (`an` lists An before Anh). Ties go to the higher priority. Relationship and tags count too, below names.
+- Enter opens the profile, ⌘Enter (Ctrl+Enter) adds info about them. With nothing typed, it lists the people you
+  opened lately (kept in this browser).
+- The same search runs in the browser, on the list already loaded, in the People page filter (which also searches
+  summaries), the person pickers on Consume and Advisor, and *Find someone* on Your circle.
+
 ## The database: a folder of Markdown
 
 ```
@@ -184,6 +196,12 @@ Tests (offline; Gemini is faked):
 
 ```bash
 cd backend && uv run pytest
+```
+
+Frontend tests (name search; Node ≥ 22.18 runs the TypeScript as is):
+
+```bash
+cd frontend && npm test
 ```
 
 ## Run with Docker

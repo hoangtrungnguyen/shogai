@@ -1,9 +1,12 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { Avatar } from "../components/Avatar";
+import { Highlight } from "../components/Highlight";
 import { Icon } from "../components/Icon";
+import { buildIndex, searchPeople } from "../search";
 import { usePeople } from "../state";
+import type { PersonSummary } from "../types";
 import { DEFAULT_PRIORITY, timeAgo } from "../util";
 
 function NewPersonForm({ onClose }: { onClose: () => void }) {
@@ -63,21 +66,44 @@ export function PeoplePage() {
   const [query, setQuery] = useState("");
   const [followOnly, setFollowOnly] = useState(false);
   const [sort, setSort] = useState<"name" | "priority" | "updated">("name");
-  const needle = query.trim().toLowerCase();
+  const needle = query.trim();
   const followCount = people.filter((p) => p.properties.follow_up).length;
+  const index = useMemo(() => buildIndex(people), [people]);
+  // Name and nickname matches first (accents optional), then relationship, tags and summary.
+  const hits = useMemo(
+    () => (needle ? new Map(searchPeople(index, needle, { summary: true }).map((h) => [h.person.slug, h])) : null),
+    [index, needle],
+  );
   const shown = people
     .filter((p) => !followOnly || p.properties.follow_up)
-    .filter(
-      (p) =>
-        !needle ||
-        [p.name, p.relationship, p.summary, ...p.aliases, ...p.tags].join(" ").toLowerCase().includes(needle),
-    )
+    .filter((p) => !hits || hits.has(p.slug))
     .sort((a, b) => {
+      if (hits) {
+        const better = hits.get(b.slug)!.score - hits.get(a.slug)!.score;
+        if (better) return better;
+      }
       if (sort === "updated") return b.updated.localeCompare(a.updated);
       if (sort === "priority" && a.properties.priority !== b.properties.priority)
         return a.properties.priority - b.properties.priority;
       return a.name.localeCompare(b.name);
     });
+
+  /** The name with what the search matched marked. */
+  function matchedName(p: PersonSummary) {
+    const hit = hits?.get(p.slug);
+    return hit && hit.field !== "alias" ? <Highlight text={p.name} ranges={hit.ranges} /> : p.name;
+  }
+
+  /** The nickname the search matched, if that's how it found them. */
+  function matchedAlias(p: PersonSummary) {
+    const hit = hits?.get(p.slug);
+    if (hit?.field !== "alias" || !hit.alias) return null;
+    return (
+      <>
+        aka <Highlight text={hit.alias} ranges={hit.ranges} /> ·{" "}
+      </>
+    );
+  }
 
   return (
     <div className="page">
@@ -92,7 +118,13 @@ export function PeoplePage() {
           {people.length > 0 && (
             <label className="search">
               <Icon name="search" size={16} />
-              <input placeholder="Search name, tag, summary…" value={query} onChange={(e) => setQuery(e.target.value)} />
+              <input
+                placeholder="Search name, nickname, tag…"
+                aria-label="Search people"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+              />
             </label>
           )}
           <button className="btn primary" onClick={() => setAdding(true)}>
@@ -145,8 +177,11 @@ export function PeoplePage() {
             <div className="person-card-top">
               <Avatar person={p} size={52} />
               <div className="min0 grow">
-                <h3 className="truncate">{p.name}</h3>
-                <p className="muted truncate">{p.relationship || "relationship not set"}</p>
+                <h3 className="truncate">{matchedName(p)}</h3>
+                <p className="muted truncate">
+                  {matchedAlias(p)}
+                  {p.relationship || "relationship not set"}
+                </p>
               </div>
               <div className="card-badges">
                 <span

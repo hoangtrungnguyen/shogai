@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ingest } from "../api";
 import { Icon } from "../components/Icon";
+import { PersonPicker } from "../components/PersonPicker";
 import { VoiceRecorder, type Recording } from "../components/VoiceRecorder";
 import { useJobs, usePeople, type TrackedJob } from "../state";
 import type { SourceKind } from "../types";
@@ -293,19 +294,16 @@ export function ConsumePage() {
               </button>
             </div>
             {effectiveMode === "existing" ? (
-              <label className="field">
+              <div className="field">
                 <span>Person</span>
-                <select value={personSlug} onChange={(e) => setPersonSlug(e.target.value)}>
-                  <option value="">Choose a person…</option>
-                  {people.map((p) => (
-                    <option key={p.slug} value={p.slug}>
-                      {p.name}
-                      {p.relationship ? ` — ${p.relationship}` : ""}
-                    </option>
-                  ))}
-                </select>
+                <PersonPicker
+                  value={personSlug}
+                  onChange={setPersonSlug}
+                  label="Person"
+                  placeholder="Choose a person: type a name or nickname…"
+                />
                 {selected?.summary && <small className="muted">{selected.summary}</small>}
-              </label>
+              </div>
             ) : (
               <div className="field-row">
                 <label className="field">

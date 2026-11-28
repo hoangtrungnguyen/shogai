@@ -2,6 +2,7 @@ import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useInbox, useJobs, usePeople, type TrackedJob } from "../state";
 import type { Health } from "../types";
 import { Icon } from "./Icon";
+import { QuickSearch } from "./QuickSearch";
 
 const JOB_LABEL: Record<TrackedJob["kind"], string> = { ingest: "Consume", rebuild: "Rebuild", library: "Library scan" };
 
@@ -61,6 +62,8 @@ export function Sidebar() {
           <small>personal relationship advisor</small>
         </span>
       </Link>
+
+      <QuickSearch />
 
       <nav className="nav">
         <NavLink to="/" end>

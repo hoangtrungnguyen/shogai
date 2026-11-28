@@ -4,6 +4,7 @@ import { streamChat } from "../api";
 import { Avatar } from "../components/Avatar";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
+import { PersonPicker } from "../components/PersonPicker";
 import { usePeople } from "../state";
 import type { ChatMessage, Conversation } from "../types";
 import { timeAgo, uid } from "../util";
@@ -219,18 +220,12 @@ export function AdvisorPage() {
           </span>
         ))}
         {available.length > 0 && (
-          <select
-            className="chip-select"
-            value=""
-            onChange={(e) => e.target.value && setFocus((f) => [...f, e.target.value])}
-          >
-            <option value="">+ person</option>
-            {available.map((p) => (
-              <option key={p.slug} value={p.slug}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <PersonPicker
+            onChange={(slug) => setFocus((f) => (f.includes(slug) ? f : [...f, slug]))}
+            exclude={focus}
+            label="Add a person to the focus"
+            placeholder="person"
+          />
         )}
         {!focus.length && <span className="muted small">none — the advisor looks people up as needed</span>}
       </div>
