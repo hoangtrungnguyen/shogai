@@ -104,8 +104,14 @@ media gallery, raw Markdown editor, *Rebuild profile* (re-merge all sources), de
   middle, so `uyen` finds Uyên without every Nguyễn.
 - The whole name comes first, then names that start with what you typed, then whole words before the start of
   longer ones (`an` lists An before Anh). Ties go to the higher priority. Relationship and tags count too, below names.
-- Enter opens the profile, ⌘Enter (Ctrl+Enter) adds info about them. With nothing typed, it lists the people you
-  opened lately (kept in this browser).
+- **In notes**, below the people: from 3 letters on, the notes that mention every word you typed, one row per
+  source or profile with the line that mentions them. The same rules apply (accents optional, words match from
+  their start), and only what you'd read counts: not the frontmatter, the profile's title or its Source Log. Words
+  as a phrase, written like a name (`Trương`, not `trường`) or with the accents you typed come first, and at most
+  two notes per person come before everyone else's. Note text isn't loaded in the browser, so this part asks the
+  server (`GET /api/search`) once you pause typing; the people never wait for it.
+- Enter opens the profile, or on a note that source (or the profile); ⌘Enter (Ctrl+Enter) adds info about the
+  person. With nothing typed, it lists the people you opened lately (kept in this browser).
 - The same search runs in the browser, on the list already loaded, in the People page filter (which also searches
   summaries), the person pickers on Consume and Advisor, and *Find someone* on Your circle.
 
@@ -291,6 +297,7 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `POST /api/people/{slug}/rebuild` | re-merge all sources (background job) |
 | `GET /api/people/{slug}/sources[/{sN}]`, `DELETE …/{sN}` | source notes |
 | `GET /api/people/{slug}/media[/{file}]` | original uploads |
+| `GET /api/search?q=&limit=` | notes (profiles and sources) that mention every word of `q`, accents optional: one hit per note with a plain-text snippet and highlight `ranges` |
 | `POST /api/ingest` | multipart: `person`, `thoughts`, `files[]`, `manifest` (JSON `[{kind, note}]`), `links` (JSON `[{url, kind, note}]`) → job |
 | `GET /api/graph` | links between people from their References sections (+ entries that match no one) |
 | `POST /api/graph/link` | add the links found in notes and profiles to References sections; returns the new graph |

@@ -21,6 +21,9 @@ import shutil
 import threading
 import unicodedata
 import uuid
+from bisect import bisect_right
+from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -38,6 +41,7 @@ HISTORY_DIR = "history"
 HISTORY_KEEP = 20
 SOURCE_LOG_HEADING = "## Source Log"
 REFERENCES_HEADING = "## References"
+EMPTY_PROFILE_NOTE = "> _Nothing recorded yet."  # how the placeholder of a new, empty profile starts
 FRONTMATTER_ORDER = ["name", "relationship", *PROPERTY_KEYS, "aliases", "tags", "summary", "avatar",
                      "created", "updated", "sources"]
 
@@ -82,6 +86,27 @@ def _fold_char(ch: str) -> str:
         decomposed = unicodedata.normalize("NFKD", ch)
         return "".join(c for c in decomposed if not unicodedata.combining(c))
     return ch
+
+
+class _FoldTable(dict):
+    """A str.translate table for fold(), filled one character at a time."""
+
+    def __missing__(self, code: int) -> str:
+        folded = _fold_char(chr(code)).lower()
+        self[code] = folded
+        return folded
+
+
+_FOLD_TABLE = _FoldTable()
+
+
+def fold(text: str) -> str:
+    """Lowercase without Latin accents, for matching: "Trương Văn Đạt" -> "truong van dat".
+
+    Other scripts keep their marks (が stays が). Line breaks are kept, so folded text has the same lines.
+    """
+    text = unicodedata.normalize("NFC", text or "")
+    return text.lower() if text.isascii() else text.translate(_FOLD_TABLE)
 
 
 def slugify(text: str, max_len: int = 60) -> str:
@@ -346,6 +371,7 @@ class Store:
         self.people_dir.mkdir(parents=True, exist_ok=True)
         self._global_lock = threading.RLock()
         self._locks: dict[str, threading.RLock] = {}
+        self._notes = _NotesIndex(self)
 
     # ------------------------------------------------------------------ paths
     def lock(self, slug: str) -> threading.RLock:
@@ -436,7 +462,7 @@ class Store:
                 "sources": 0,
             }
             body = (
-                f"# {name}\n\n> _Nothing recorded yet. Feed Shōgai photos, personal notes, videos "
+                f"# {name}\n\n{EMPTY_PROFILE_NOTE} Feed Shōgai photos, personal notes, videos "
                 f"or papers about {name} to build this profile._"
             )
             atomic_write(pdir / PROFILE_FILE,
@@ -723,29 +749,32 @@ class Store:
         return path
 
     # ----------------------------------------------------------------- search
+    # Both searches fold accents and case ("truong" finds "Trương", "dat" finds "Đạt") and match each word
+    # from the start of a word, so "uyen" finds Uyên but not every Nguyễn. Words in scripts written without
+    # spaces (Chinese, Japanese…) match anywhere. The text comes from an in-memory index of the notes that
+    # re-reads only the files changed since the last search.
+
     def search(self, query: str, limit: int = 12) -> list[dict[str, Any]]:
-        terms = [t for t in re.findall(r"\w+", (query or "").lower(), flags=re.UNICODE) if len(t) > 1]
+        """Keyword search over every line of every profile and source note (the advisor's search_notes tool).
+
+        Lines with more of the words come first; each hit has the line before and after as context.
+        """
+        terms, _ = _query(query)
         if not terms:
             return []
         hits: list[tuple[int, dict[str, Any]]] = []
-        for person in self.list_people():
-            files: list[tuple[Path, str | None]] = [(self.profile_path(person.slug), None)]
-            for record in self.list_sources(person.slug):
-                files.append((self.person_dir(person.slug) / SOURCES_DIR / record.filename, record.id))
-            for path, source_id in files:
-                lines = path.read_text(encoding="utf-8").splitlines()
-                for i, line in enumerate(lines):
-                    low = line.lower()
-                    matched = sum(1 for t in terms if t in low)
-                    if not matched:
-                        continue
-                    score = matched * 10 + sum(low.count(t) for t in terms)
-                    context = " ".join(x.strip() for x in lines[max(0, i - 1): i + 2] if x.strip())
+        for name, slug, notes in self._notes.people():
+            for note in notes:
+                if not any(t in note.text for t in terms):
+                    continue
+                for i, found in sorted(note.occurrences(terms).items()):
+                    score = len({k for k, _ in found}) * 10 + len(found)
+                    context = " ".join(x.strip() for x in note.lines[max(0, i - 1): i + 2] if x.strip())
                     hits.append((score, {
-                        "person": person.slug,
-                        "name": person.name,
-                        "source_id": source_id,
-                        "file": path.relative_to(self.root).as_posix(),
+                        "person": slug,
+                        "name": name,
+                        "source_id": note.source_id,
+                        "file": note.file,
                         "line": i + 1,
                         "snippet": context[:400],
                     }))
@@ -760,3 +789,301 @@ class Store:
             if len(out) >= limit:
                 break
         return out
+
+    def search_notes(self, query: str, limit: int = 8) -> list[dict[str, Any]]:
+        """The notes that mention every word of the query, best first (the quick search).
+
+        One hit per note (a source, or the profile itself): its best line as plain text, cut around the best
+        match, with where the words start in it (`ranges`, code point offsets). Only what you'd read on the page
+        counts, not the frontmatter, a profile's title (the name) or its Source Log.
+
+        Lines rank by how they match: the words as a phrase, then each word capitalized like a name ("Trương",
+        not "trường"), with the accents you typed, and whole rather than the start of a longer word. A note that
+        mentions the words on several lines gets a little more, ties go to the newer note, and at most two notes
+        per person come before everyone else's best ones, so a common name lists several people.
+        """
+        terms, typed = _query(query)
+        if not terms or limit < 1:
+            return []
+        found: list[tuple[int, str, str, str, _Note, int, str, list[list[int]], int]] = []
+        for name, slug, notes in self._notes.people():
+            for note in notes:
+                if not all(t in note.text for t in terms):
+                    continue
+                best: tuple[int, int, str, list[list[int]], int] | None = None
+                mentions = 0
+                for i in sorted(note.occurrences(terms)):
+                    if not note.content[i]:
+                        continue
+                    plain = _plain(note.lines[i])
+                    folded, spots = _locate(plain, terms)
+                    if len({k for k, _, _ in spots}) < len(terms):
+                        continue  # the words were in markup, e.g. a link target
+                    mentions += 1
+                    score, anchor = _rate(plain, folded, spots, terms, typed)
+                    if best is None or score > best[0]:
+                        best = (score, i, plain, _merge([[s, e] for _, s, e in spots]), anchor)
+                if best:
+                    score, i, plain, ranges, anchor = best
+                    found.append((score + min(mentions - 1, 3), note.date, name, slug, note, i, plain, ranges, anchor))
+        found.sort(key=lambda f: f[1], reverse=True)  # newer first among equals (the sorts are stable)
+        found.sort(key=lambda f: f[0], reverse=True)
+        first, rest, per_person = [], [], Counter[str]()
+        for hit in found:
+            per_person[hit[3]] += 1
+            (first if per_person[hit[3]] <= 2 else rest).append(hit)
+        results = []
+        for _, when, name, slug, note, i, plain, ranges, anchor in (first + rest)[:limit]:
+            snippet, ranges = _cut(plain, ranges, anchor)
+            results.append({
+                "person": slug,
+                "name": name,
+                "source_id": note.source_id,
+                "title": note.title,
+                "kind": note.kind,
+                "date": when,
+                "file": note.file,
+                "line": i + 1,
+                "snippet": snippet,
+                "ranges": ranges,
+            })
+        return results
+
+    def index_notes(self) -> int:
+        """Read every note into the search index now (on startup, so the first search is quick); how many."""
+        return sum(len(notes) for _, _, notes in self._notes.people())
+
+
+# ------------------------------------------------------------------- search
+_TERM_RE = re.compile(r"[^\W_]+")
+MAX_TERMS = 8
+SNIPPET_WIDTH = 160
+SNIPPET_LEAD = 30
+_MD_PREFIX_RE = re.compile(r"^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)*")
+_MD_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+_MD_WIKI_RE = re.compile(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_MD_MARK_RE = re.compile(r"\*\*|__|`|(?<![^\W_])[*_]|[*_](?![^\W_])")
+
+
+def _query(query: str) -> tuple[list[str], list[str | None]]:
+    """The words of a search, folded, without repeats or one-letter words; and each as typed (lowercase) when
+    that had accents ("Trương" -> "truong", "trương"), else None."""
+    terms: list[str] = []
+    typed: list[str | None] = []
+    for word in _TERM_RE.findall(unicodedata.normalize("NFC", query or "").lower()):
+        parts = _TERM_RE.findall(fold(word))
+        for term in parts:
+            if len(term) > 1 and term not in terms:
+                terms.append(term)
+                typed.append(word if len(parts) == 1 and word != term else None)
+    return terms[:MAX_TERMS], typed[:MAX_TERMS]
+
+
+def _find_term(text: str, term: str) -> Iterator[int]:
+    """Where `term` starts a word of the folded `text`. Terms in scripts written without spaces between words
+    (anything that doesn't fold to ASCII, e.g. Chinese or Japanese) match anywhere."""
+    anywhere = not term[0].isascii()
+    i = text.find(term)
+    while i >= 0:
+        if anywhere or i == 0 or not text[i - 1].isalnum():
+            yield i
+        i = text.find(term, i + 1)
+
+
+@dataclass
+class _Note:
+    """A profile or source note, read and folded for searching."""
+
+    stamp: tuple[int, int]  # (mtime_ns, size) of the file when it was read
+    file: str  # relative to the data folder: people/<slug>/sources/s001-….md
+    source_id: str | None  # None for profile.md
+    n: int  # the source's number; 0 for profile.md
+    title: str | None  # the source's title
+    kind: str | None  # the source's kind
+    date: str  # when the source was added, or when the profile last changed
+    name: str  # profile.md: the person's name
+    lines: list[str]
+    text: str  # the lines folded, joined by "\n"
+    starts: list[int]  # where each line starts in `text`
+    content: list[bool]  # per line: part of the note itself (not frontmatter, the profile's title, Source Log…)
+
+    def occurrences(self, terms: list[str]) -> dict[int, list[tuple[int, int]]]:
+        """Line index -> [(term index, offset in `text`)] for every place a term starts a word."""
+        found: dict[int, list[tuple[int, int]]] = {}
+        for k, term in enumerate(terms):
+            for pos in _find_term(self.text, term):
+                found.setdefault(bisect_right(self.starts, pos) - 1, []).append((k, pos))
+        return found
+
+
+def _read_note(raw: str, stamp: tuple[int, int], file: str, slug: str, source: bool) -> _Note | None:
+    raw = unicodedata.normalize("NFC", raw)
+    meta, _ = split_frontmatter(raw)
+    match = _FRONTMATTER_RE.match(raw)
+    lines = raw.splitlines()
+    body = len(raw[: match.start(2)].splitlines()) if match else 0
+    if source:
+        sid = _SOURCE_ID_RE.match(str(meta.get("id") or Path(file).name.split("-", 1)[0]).lower())
+        if not sid:
+            return None  # not a source list_sources() would show
+        n = int(sid.group(1))
+        source_id, title, kind = f"s{n}", str(meta.get("title") or Path(file).stem), str(meta.get("kind") or "text")
+        date, name = str(meta.get("created") or ""), ""
+        first, end = body, len(lines)
+    else:
+        n, source_id, title, kind = 0, None, None, None
+        date, name = str(meta.get("updated") or meta.get("created") or ""), str(meta.get("name") or slug)
+        # The profile itself starts after its title (# Name) and ends at the app-managed Source Log.
+        first = body
+        while first < len(lines) and not lines[first].strip():
+            first += 1
+        if first < len(lines) and lines[first].startswith("# "):
+            first += 1
+        end = next((i for i in range(first, len(lines)) if _SOURCE_LOG_RE.match(lines[i])), len(lines))
+    content = [first <= i < end and not line.startswith(EMPTY_PROFILE_NOTE) for i, line in enumerate(lines)]
+    folded = fold(raw).splitlines()
+    if len(folded) != len(lines):  # folding keeps line breaks, so this shouldn't happen
+        folded = [fold(line) for line in lines]
+    starts, at = [], 0
+    for line in folded:
+        starts.append(at)
+        at += len(line) + 1
+    return _Note(stamp, file, source_id, n, title, kind, date, name, lines, "\n".join(folded), starts, content)
+
+
+class _NotesIndex:
+    """Every profile and source note, folded for searching and kept in memory.
+
+    Each search walks the folders and re-reads only the files whose modification time or size changed since
+    the last one, so edits made outside the app (Obsidian, an editor) count right away.
+    """
+
+    def __init__(self, store: Store):
+        self.store = store
+        self._notes: dict[str, _Note] = {}
+        self._lock = threading.Lock()
+
+    def people(self) -> list[tuple[str, str, list[_Note]]]:
+        """(name, slug, [profile, sources by number]) for everyone, ordered by name like list_people()."""
+        with self._lock:
+            fresh: dict[str, _Note] = {}
+            out: list[tuple[str, str, list[_Note]]] = []
+            try:
+                with os.scandir(self.store.people_dir) as it:
+                    folders = sorted(e.path for e in it if _SLUG_RE.match(e.name) and e.is_dir())
+            except OSError:
+                folders = []
+            for folder in folders:
+                slug = os.path.basename(folder)
+                profile = self._note(os.path.join(folder, PROFILE_FILE), slug, False, fresh)
+                if profile is None:
+                    continue
+                try:
+                    with os.scandir(os.path.join(folder, SOURCES_DIR)) as it:
+                        paths = [e.path for e in it if e.name.startswith("s") and e.name.endswith(".md") and e.is_file()]
+                except OSError:
+                    paths = []
+                sources = [note for note in (self._note(p, slug, True, fresh) for p in paths) if note]
+                out.append((profile.name, slug, [profile, *sorted(sources, key=lambda note: note.n)]))
+            self._notes = fresh  # forget deleted files
+        out.sort(key=lambda person: person[0].lower())
+        return out
+
+    def _note(self, path: str, slug: str, source: bool, fresh: dict[str, _Note]) -> _Note | None:
+        try:
+            st = os.stat(path)
+            stamp = (st.st_mtime_ns, st.st_size)
+            note = self._notes.get(path)
+            if note is None or note.stamp != stamp:
+                raw = Path(path).read_text(encoding="utf-8", errors="replace")
+                note = _read_note(raw, stamp, Path(path).relative_to(self.store.root).as_posix(), slug, source)
+        except OSError:
+            return None
+        if note is not None:
+            fresh[path] = note
+        return note
+
+
+def _plain(line: str) -> str:
+    """A Markdown line as plain text: no heading, quote or list markers, link targets, emphasis or code marks."""
+    text = _MD_PREFIX_RE.sub("", line, count=1)
+    text = _MD_IMAGE_RE.sub(r"\1", text)
+    text = _MD_WIKI_RE.sub(r"\1", text)
+    text = _MD_LINK_RE.sub(r"\1", text)
+    text = _MD_MARK_RE.sub("", text)
+    return " ".join(text.split())
+
+
+def _locate(text: str, terms: list[str]) -> tuple[str, list[tuple[int, int, int]]]:
+    """Fold `text` and find where the terms start words in it: (folded text, [(term index, start, end)]), with
+    start and end as code point offsets in `text`."""
+    owner: list[int] = []
+    pieces: list[str] = []
+    for i, ch in enumerate(text):
+        piece = _FOLD_TABLE[ord(ch)]
+        pieces.append(piece)
+        owner.extend([i] * len(piece))
+    folded = "".join(pieces)
+    spots = []
+    for k, term in enumerate(terms):
+        for pos in _find_term(folded, term):
+            spots.append((k, owner[pos], owner[pos + len(term) - 1] + 1))
+    return folded, spots
+
+
+def _merge(ranges: list[list[int]]) -> list[list[int]]:
+    """The ranges sorted, overlapping ones joined."""
+    out: list[list[int]] = []
+    for start, end in sorted(ranges):
+        if out and start <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], end)
+        else:
+            out.append([start, end])
+    return out
+
+
+def _rate(
+    plain: str, folded: str, spots: list[tuple[int, int, int]], terms: list[str], typed: list[str | None]
+) -> tuple[int, int]:
+    """Score a line that has every word of the query, and say where its best match starts.
+
+    Each word counts its best occurrence: capitalized like a name (+6), with the accents as typed (+8), whole
+    rather than the start of a longer word (+3). The words in order as a phrase add 20; repeats up to 3.
+    """
+    best: dict[int, int] = {}
+    anchor, top = 0, -1
+    for k, start, end in spots:
+        quality = 3 if end >= len(plain) or not plain[end].isalnum() else 0
+        if plain[start].isupper():
+            quality += 6
+        if typed[k] and plain[start:end].lower() == typed[k]:
+            quality += 8
+        best[k] = max(best.get(k, 0), quality)
+        if quality > top or (quality == top and start < anchor):
+            anchor, top = start, quality
+    score = 10 + sum(best.values()) + min(len(spots), 3)
+    if len(terms) > 1 and " " + " ".join(terms) in " " + " ".join(_TERM_RE.findall(folded)):
+        score += 20
+    return score, anchor
+
+
+def _cut(text: str, ranges: list[list[int]], anchor: int, width: int = SNIPPET_WIDTH) -> tuple[str, list[list[int]]]:
+    """At most `width` characters of `text`, cut at spaces and marked with "…". A match further in than twice
+    SNIPPET_LEAD starts the cut about SNIPPET_LEAD characters before it, so it shows within the two lines the
+    quick search has room for, even on a phone."""
+    start = 0
+    if anchor > 2 * SNIPPET_LEAD:
+        start = anchor - SNIPPET_LEAD
+        space = text.find(" ", start, anchor)
+        if space >= 0:
+            start = space + 1
+    end = min(len(text), start + width)
+    if end < len(text):
+        space = text.rfind(" ", anchor + 1, end)
+        if space > start:
+            end = space
+    lead = "…" if start > 0 else ""
+    shift = len(lead) - start
+    kept = [[max(s, start) + shift, min(e, end) + shift] for s, e in ranges if e > start and s < end]
+    return lead + text[start:end] + ("…" if end < len(text) else ""), kept

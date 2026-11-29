@@ -71,6 +71,31 @@ export interface SourceDetail extends SourceRecord {
   markdown: string;
 }
 
+/** A note (a source, or the profile itself) that mentions every word of a search: GET /api/search. */
+export interface NoteHit {
+  person: string;
+  /** The person's name. */
+  name: string;
+  /** null when the words are in the profile. */
+  source_id: string | null;
+  title: string | null;
+  kind: SourceKind | null;
+  /** When the source was added, or when the profile last changed (ISO). */
+  date: string;
+  /** Relative to the data folder. */
+  file: string;
+  line: number;
+  /** The best line as plain text, cut around the match ("…" where cut). */
+  snippet: string;
+  /** Where the words start in the snippet: code point offsets, as Highlight takes them. */
+  ranges: [number, number][];
+}
+
+export interface NoteSearch {
+  query: string;
+  results: NoteHit[];
+}
+
 export interface MediaFile {
   name: string;
   size: number;

@@ -9,6 +9,7 @@ import type {
   JobSnapshot,
   LinkResult,
   MediaFile,
+  NoteSearch,
   Person,
   PersonSummary,
   PublicFileDetail,
@@ -72,6 +73,9 @@ export const api = {
   deleteSource: (slug: string, id: string) =>
     request<{ deleted: string }>(`${p(slug)}/sources/${encodeURIComponent(id)}`, { method: "DELETE" }),
   media: (slug: string) => request<MediaFile[]>(`${p(slug)}/media`),
+  /** The notes that mention every word of `q` (accents optional), one hit per note, best first. */
+  searchNotes: (q: string, limit: number, signal?: AbortSignal) =>
+    request<NoteSearch>(`/api/search?${new URLSearchParams({ q, limit: String(limit) })}`, { signal }),
   jobs: () => request<JobSnapshot[]>("/api/jobs"),
   graph: () => request<GraphData>("/api/graph"),
   linkPeople: () => request<LinkResult>("/api/graph/link", { method: "POST" }),

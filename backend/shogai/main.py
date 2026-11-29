@@ -8,11 +8,12 @@ import logging
 import os
 import shutil
 import tempfile
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -161,6 +162,8 @@ def create_app(
         if public_server:
             await public_server.start()
         relay.start()
+        # Read the notes into the search index in the background, so the first quick search is quick too.
+        threading.Thread(target=store.index_notes, name="index-notes", daemon=True).start()
         yield
         await relay.stop()
         if public_server:
@@ -283,6 +286,12 @@ def create_app(
     @app.get("/api/people/{slug}/media/{name}")
     async def get_media(slug: str, name: str):
         return FileResponse(store.media_file(slug, name))
+
+    # ----------------------------------------------------------------- search
+    @app.get("/api/search")
+    def search_notes(q: str = Query("", max_length=200), limit: int = Query(8, ge=1, le=50)):
+        """The notes (profiles and sources) that mention every word of `q`, accents optional; one hit per note."""
+        return {"query": q, "results": store.search_notes(q, limit)}
 
     # ----------------------------------------------------------------- ingest
     @app.post("/api/ingest", status_code=202)
