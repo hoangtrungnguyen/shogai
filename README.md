@@ -97,6 +97,23 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 **Profiles** (`/people/<slug>`): rendered profile with clickable citations → source drill-down,
 media gallery, raw Markdown editor, *Rebuild profile* (re-merge all sources), delete (moves to `data/.trash`).
 
+**Follow up** (the *Follow up* button on a profile's *Details* card)
+- Opens a dialog with two kinds of follow-up: **Schedule a check-in** (the next time you talk or meet: what, when,
+  how long, a note; *Call*, *Coffee*, *Message* and *Meet up* fill in the title) or **Remind a promise** (something
+  you promised them, with a reminder on the day). Quick dates: tomorrow, in 3 days, next week, in 2 weeks, next month.
+- *Add to Google Calendar* saves the follow-up and opens Google Calendar's new-event page in a new tab, filled in:
+  title, time in your browser's time zone, your note and a link back to the profile. You save the event there, and
+  Google's own notifications remind you. Shōgai has no access to your calendar, so nothing reaches Google until you
+  save; a check-in can also invite the person when their email is known (Google asks before it sends the invite).
+  *Save only* keeps it in Shōgai; the calendar button next to a follow-up adds it to Google Calendar later.
+- The dialog lists the open follow-ups (soonest first, overdue ones in red) and the done ones: tick one off when it's
+  done, or delete it. The *Details* card shows the next one, and the People page shows it on each card (sort by
+  *Next follow-up* to see who is due).
+- The `follow_up` property follows the list: adding a follow-up turns it on, and ticking off or deleting the last open
+  one turns it off. With nothing open, tick *Keep … on my follow-up list* in the dialog to mark someone by hand.
+- The advisor sees each person's next follow-up, and the whole list for the people it reads or you focus on, so you
+  can ask "what did I promise Linh?" or "who should I follow up with this week?".
+
 **Find someone by name** (⌘K / Ctrl+K anywhere, or *Find someone* in the sidebar)
 - Type part of a name or nickname (`aliases` in the frontmatter). Accents and case don't matter: `truong` finds
   Trương. Each word you type matches the start of a word in the name, in any order (`ngoc`, `bao ngoc`,
@@ -126,6 +143,7 @@ data/people/linh-tran/
     s003-academic-shared-novel-activities….md   # includes the fact-check table + web sources
   media/                # original uploads and typed thoughts (SHOGAI_KEEP_MEDIA=true)
   history/              # last 20 versions of profile.md (written before every change)
+  follow-ups.md         # check-ins and promises, a Markdown task list (Gemini never reads or rewrites it)
 data/library/
   resources.md          # academic resources mentioned in the notes (regenerated on every scan)
   .index.json           # per-note scan cache (content hash → mentions)
@@ -151,7 +169,22 @@ blog: https://…                           # url
 related_webs: [https://…]                 # list of urls
 ```
 
-Edit them on the profile's *Details* card or by hand. They are filled automatically, never
+Follow-ups live in `follow-ups.md`, one task per line, so they open as a task list in Obsidian and you can tick or
+edit them in any editor:
+
+```markdown
+# Follow-ups with Linh Tran
+
+- [ ] 2026-12-05 10:00–10:30 · Check-in: Coffee at The Workshop — ask about the new job
+- [ ] 2026-12-10 09:00 · Promise: Send her the 80/20 book
+- [x] 2026-11-20 · Check-in: Call after the move
+```
+
+A line is a follow-up when it is a task (`- [ ]`, or `- [x]` when done). Then come the date, an optional time or time
+range (none means all day), `Check-in:` or `Promise:` (a task without one is a check-in), what it is, and an optional
+note after ` — `. Other lines, such as your own notes, are left as they are.
+
+Edit the properties on the profile's *Details* card or by hand. They are filled automatically, never
 overwriting a value you set, from the person's own notes: note frontmatter (`fb:`, `linked:`, `web:`…),
 labelled lines (`Facebook: …`, `phone:: …`) and bare profile links. A bare link counts only when its handle
 matches the person's name; other links go to `related_webs`. A Facebook, Instagram, LinkedIn or GitHub profile
@@ -291,10 +324,13 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | Method & path | |
 |---|---|
 | `GET /api/health` | version + build stamp, config, Gemini status |
-| `GET/POST /api/people` | list / create (`{name, relationship}`) |
+| `GET/POST /api/people` | list (each with `next_follow_up` and `open_follow_ups`) / create (`{name, relationship}`) |
 | `PATCH /api/people/{slug}/properties` | update priority (whole number ≥ 1; `null` resets it to 4), follow_up, contacts (validated) |
+| `POST /api/people/{slug}/follow-ups` | `{kind: "check-in"\|"promise", title, date, start?, end?, note?}` (`HH:MM` times; no start means all day) → the person, with `added`; turns `follow_up` on |
+| `PATCH /api/people/{slug}/follow-ups/{id}` | `{done}`: tick a follow-up off or reopen it; the last open one done turns `follow_up` off |
+| `DELETE /api/people/{slug}/follow-ups/{id}` | remove the line from `follow-ups.md` (404 when the line was edited meanwhile: reload) |
 | `PUT /api/people/{slug}/aliases` | replace the nicknames (`{aliases: [...]}`, `[]` removes them): trimmed, repeats and the person's own name dropped; at most 12, of 80 characters each (422) |
-| `GET/PUT/DELETE /api/people/{slug}` | read / replace raw Markdown / move to trash |
+| `GET/PUT/DELETE /api/people/{slug}` | read (with its `follow_ups`) / replace raw Markdown / move to trash |
 | `POST /api/people/{slug}/rebuild` | re-merge all sources (background job) |
 | `GET /api/people/{slug}/sources[/{sN}]`, `DELETE …/{sN}` | source notes |
 | `GET /api/people/{slug}/media[/{file}]` | original uploads |

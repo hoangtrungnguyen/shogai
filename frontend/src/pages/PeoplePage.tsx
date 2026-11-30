@@ -4,6 +4,7 @@ import { api } from "../api";
 import { Avatar } from "../components/Avatar";
 import { Highlight } from "../components/Highlight";
 import { Icon } from "../components/Icon";
+import { describeDue, KIND_LABEL, todayIso } from "../followUp";
 import { buildIndex, searchPeople } from "../search";
 import { usePeople } from "../state";
 import type { PersonSummary } from "../types";
@@ -60,12 +61,32 @@ function NewPersonForm({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** The soonest open follow-up on a person's card: "Tomorrow · Lunch with Chi", in red when it's overdue. */
+function NextFollowUp({ person, today }: { person: PersonSummary; today: string }) {
+  const next = person.next_follow_up!;
+  const due = describeDue(next, today);
+  const more = person.open_follow_ups - 1;
+  return (
+    <p
+      className={`person-card-next${due.overdue ? " overdue" : ""}`}
+      title={`Next: ${KIND_LABEL[next.kind]} “${next.title}”, ${[due.date, due.time, due.relative].filter(Boolean).join(" · ")}`}
+    >
+      <Icon name={next.kind === "promise" ? "bell" : "calendar"} size={13} />
+      <strong>{due.short}</strong>
+      <span className="truncate">{next.title}</span>
+      {more > 0 && <span className="more">+{more}</span>}
+    </p>
+  );
+}
+
 export function PeoplePage() {
   const { people, loading, error } = usePeople();
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState("");
   const [followOnly, setFollowOnly] = useState(false);
-  const [sort, setSort] = useState<"name" | "priority" | "updated">("name");
+  const [sort, setSort] = useState<"name" | "priority" | "updated" | "follow-up">("name");
+  const today = todayIso();
+  const overdue = (p: PersonSummary) => !!p.next_follow_up?.date && p.next_follow_up.date < today;
   const needle = query.trim();
   const followCount = people.filter((p) => p.properties.follow_up).length;
   const index = useMemo(() => buildIndex(people), [people]);
@@ -83,6 +104,13 @@ export function PeoplePage() {
         if (better) return better;
       }
       if (sort === "updated") return b.updated.localeCompare(a.updated);
+      if (sort === "follow-up") {
+        // Soonest follow-up first; then people marked for one without a date; then everyone else.
+        const key = (p: PersonSummary) =>
+          p.next_follow_up ? (p.next_follow_up.date ?? "9999") : p.properties.follow_up ? "99999" : "999999";
+        const soon = key(a).localeCompare(key(b));
+        if (soon) return soon;
+      }
       if (sort === "priority" && a.properties.priority !== b.properties.priority)
         return a.properties.priority - b.properties.priority;
       return a.name.localeCompare(b.name);
@@ -149,6 +177,7 @@ export function PeoplePage() {
               <option value="name">Name</option>
               <option value="priority">Priority (1 = highest)</option>
               <option value="updated">Recently updated</option>
+              <option value="follow-up">Next follow-up</option>
             </select>
           </label>
         </div>
@@ -191,13 +220,14 @@ export function PeoplePage() {
                   P{p.properties.priority}
                 </span>
                 {p.properties.follow_up && (
-                  <span className="follow on" title="Follow up">
+                  <span className={`follow on${overdue(p) ? " overdue" : ""}`} title="Follow up">
                     <Icon name="flag" size={13} />
                   </span>
                 )}
               </div>
             </div>
             <p className="person-summary">{p.summary || "No profile yet — add some information."}</p>
+            {p.next_follow_up && <NextFollowUp person={p} today={today} />}
             {p.tags.length > 0 && (
               <div className="tags">
                 {p.tags.slice(0, 5).map((t) => (

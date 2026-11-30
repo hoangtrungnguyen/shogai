@@ -16,7 +16,7 @@ from .config import Settings
 from .gemini import GeminiService
 from .prompts import ADVISOR_SYSTEM
 from .properties import DEFAULT_PRIORITY
-from .store import Store, StoreError
+from .store import Person, Store, StoreError
 
 MAX_TOOL_ROUNDS = 6
 MAX_HISTORY = 40
@@ -66,6 +66,21 @@ TOOL_DECLARATIONS = [
 ]
 
 
+MAX_DONE_SHOWN = 5
+
+
+def follow_ups_block(person: Person) -> str:
+    """The person's follow-ups (follow-ups.md) as text to append to their profile: open ones, a few done."""
+    open_items = [f for f in person.follow_ups if f.open]
+    done = [f for f in person.follow_ups if f.done][:MAX_DONE_SHOWN]
+    if not open_items and not done:
+        return ""
+    lines = ["", "", "## Follow-ups (the user's own list: check-ins they scheduled, promises to keep)"]
+    lines += [f"- [ ] {f.describe()}" for f in open_items]
+    lines += [f"- [x] {f.describe()}" for f in done]
+    return "\n".join(lines)
+
+
 class Advisor:
     def __init__(self, store: Store, gem: GeminiService, settings: Settings):
         self.store = store
@@ -88,6 +103,10 @@ class Advisor:
                 line += f" [priority {p.properties['priority']}]"
             if p.properties.get("follow_up"):
                 line += " [follow up]"
+            open_items = [f for f in p.follow_ups if f.open]
+            if open_items:
+                more = f"; {len(open_items) - 1} more" if len(open_items) > 1 else ""
+                line += f" [next: {open_items[0].describe()}{more}]"
             lines.append(line)
         return len(people), "\n".join(lines) or "(empty — suggest adding someone on the Consume page)"
 
@@ -102,7 +121,8 @@ class Advisor:
             seen.add(slug)
             person = self.store.get(slug)
             blocks.append(
-                f"\n=== PROFILE: {person.name} (id: {slug}) ===\n{person.raw.strip()}\n=== END PROFILE: {person.name} ==="
+                f"\n=== PROFILE: {person.name} (id: {slug}) ===\n{person.raw.strip()}{follow_ups_block(person)}\n"
+                f"=== END PROFILE: {person.name} ==="
             )
         focus_text = ""
         if blocks:
@@ -121,7 +141,8 @@ class Advisor:
                 if not slug:
                     names = ", ".join(p.name for p in self.store.list_people()) or "nobody yet"
                     return {"error": f"No person matching {ref!r}. People in the knowledge base: {names}."}
-                return {"id": slug, "profile": self.store.get(slug).raw}
+                person = self.store.get(slug)
+                return {"id": slug, "profile": person.raw + follow_ups_block(person)}
             if name == "search_notes":
                 results = self.store.search(str(args.get("query", "")), limit=12)
                 return {"results": results} if results else {"results": [], "note": "No matches."}

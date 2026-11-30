@@ -11,7 +11,8 @@ import tempfile
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from datetime import date as Date
+from typing import Any, Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -80,6 +81,21 @@ class PropertiesPatch(BaseModel):
 class AliasesUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     aliases: list[str]  # the whole list: [] removes them all
+
+
+class FollowUpCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["check-in", "promise"]  # a check-in you schedule, or a promise to keep
+    title: str = Field(min_length=1, max_length=200)
+    date: Date
+    start: str | None = Field(default=None, max_length=5)  # HH:MM; none = all day
+    end: str | None = Field(default=None, max_length=5)  # HH:MM, after start
+    note: str = Field(default="", max_length=2000)
+
+
+class FollowUpPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    done: bool
 
 
 class ChatMessage(BaseModel):
@@ -260,6 +276,22 @@ def create_app(
     async def set_aliases(slug: str, body: AliasesUpdate):
         """Replace the nicknames; they are tidied, and the person's own name is left out."""
         return store.set_aliases(slug, body.aliases).to_dict()
+
+    @app.post("/api/people/{slug}/follow-ups", status_code=201)
+    def add_follow_up(slug: str, body: FollowUpCreate):
+        """Add a check-in or a promise to people/<slug>/follow-ups.md; marks the person for follow-up."""
+        person, added = store.add_follow_up(slug, kind=body.kind, title=body.title, day=body.date.isoformat(),
+                                            start=body.start, end=body.end, note=body.note)
+        return {**person.to_dict(), "added": added.to_dict()}
+
+    @app.patch("/api/people/{slug}/follow-ups/{item_id}")
+    def update_follow_up(slug: str, item_id: str, body: FollowUpPatch):
+        """Tick a follow-up off (or reopen it). The last open one done clears the follow-up mark."""
+        return store.set_follow_up_done(slug, item_id, body.done).to_dict()
+
+    @app.delete("/api/people/{slug}/follow-ups/{item_id}")
+    def delete_follow_up(slug: str, item_id: str):
+        return store.delete_follow_up(slug, item_id).to_dict()
 
     @app.delete("/api/people/{slug}")
     async def delete_person(slug: str):

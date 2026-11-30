@@ -8,6 +8,8 @@ import type {
   PersonProperties,
   JobSnapshot,
   LinkResult,
+  FollowUp,
+  FollowUpInput,
   MediaFile,
   NoteSearch,
   Person,
@@ -68,6 +70,14 @@ export const api = {
     request<Person>(`${p(slug)}/properties`, json("PATCH", props)),
   /** Replace the person's nicknames; the server tidies them and leaves out their own name. */
   setAliases: (slug: string, aliases: string[]) => request<Person>(`${p(slug)}/aliases`, json("PUT", { aliases })),
+  /** Add a check-in or a promise to the person's follow-ups.md; it puts them on the follow-up list. */
+  addFollowUp: (slug: string, input: FollowUpInput) =>
+    request<Person & { added: FollowUp }>(`${p(slug)}/follow-ups`, json("POST", input)),
+  /** Tick a follow-up off (or reopen it); the last open one done takes them off the follow-up list. */
+  setFollowUpDone: (slug: string, id: string, done: boolean) =>
+    request<Person>(`${p(slug)}/follow-ups/${encodeURIComponent(id)}`, json("PATCH", { done })),
+  deleteFollowUp: (slug: string, id: string) =>
+    request<Person>(`${p(slug)}/follow-ups/${encodeURIComponent(id)}`, { method: "DELETE" }),
   deletePerson: (slug: string) => request<{ deleted: string }>(p(slug), { method: "DELETE" }),
   rebuild: (slug: string) => request<JobSnapshot>(`${p(slug)}/rebuild`, { method: "POST" }),
   sources: (slug: string) => request<SourceRecord[]>(`${p(slug)}/sources`),

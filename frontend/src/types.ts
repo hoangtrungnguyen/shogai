@@ -13,6 +13,33 @@ export interface PersonProperties {
   related_webs: string[];
 }
 
+export type FollowUpKind = "check-in" | "promise";
+
+/** One line of people/<slug>/follow-ups.md: a check-in you scheduled or a promise to keep. */
+export interface FollowUp {
+  /** From the line's text, so ticking it off keeps the id; it changes when the line is edited. */
+  id: string;
+  kind: FollowUpKind;
+  title: string;
+  /** YYYY-MM-DD; null only for a hand-written line without a date. */
+  date: string | null;
+  /** HH:MM (24-hour); null means all day. */
+  start: string | null;
+  end: string | null;
+  note: string;
+  done: boolean;
+}
+
+/** What the dialog sends to add a follow-up. */
+export interface FollowUpInput {
+  kind: FollowUpKind;
+  title: string;
+  date: string;
+  start: string | null;
+  end: string | null;
+  note: string;
+}
+
 export interface PersonSummary {
   slug: string;
   name: string;
@@ -25,6 +52,9 @@ export interface PersonSummary {
   updated: string;
   source_count: number;
   properties: PersonProperties;
+  open_follow_ups: number;
+  /** The soonest open follow-up. */
+  next_follow_up: FollowUp | null;
 }
 
 /** A link between two people: `source` lists `target` in the References section of their profile. */
@@ -50,6 +80,8 @@ export interface LinkResult {
 }
 
 export interface Person extends PersonSummary {
+  /** Open ones first, soonest first; then done ones, latest first. */
+  follow_ups: FollowUp[];
   body: string;
   raw: string;
 }

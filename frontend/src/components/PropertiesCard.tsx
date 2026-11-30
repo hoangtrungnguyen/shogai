@@ -1,7 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
+import { describeDue, KIND_LABEL, todayIso } from "../followUp";
 import type { Person, PersonProperties } from "../types";
 import { DEFAULT_PRIORITY } from "../util";
+import { FollowUpDialog } from "./FollowUpDialog";
 import { Icon } from "./Icon";
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -57,6 +59,7 @@ export function PropertiesCard({ person, onSaved }: { person: Person; onSaved: (
   const [draft, setDraft] = useState<Draft>(() => toDraft(p));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [following, setFollowing] = useState(false); // the follow-up dialog is open
 
   useEffect(() => {
     if (!editing) setDraft(toDraft(person.properties));
@@ -174,15 +177,7 @@ export function PropertiesCard({ person, onSaved }: { person: Person; onSaved: (
         <span className={`prio${p.priority >= DEFAULT_PRIORITY ? " low" : ""}`} title="Priority: 1 is the highest">
           Priority {p.priority}
         </span>
-        <button
-          type="button"
-          className={`follow ${p.follow_up ? "on" : ""}`}
-          disabled={busy}
-          onClick={() => void save({ follow_up: !p.follow_up })}
-          title={p.follow_up ? "Marked for follow-up — click to clear" : "Mark for follow-up"}
-        >
-          <Icon name="flag" size={14} /> {p.follow_up ? "Follow up" : "No follow-up"}
-        </button>
+        <FollowUpButton person={person} onClick={() => setFollowing(true)} />
         <div className="contact-links">
           {links.map((l, i) => (
             <a
@@ -201,6 +196,42 @@ export function PropertiesCard({ person, onSaved }: { person: Person; onSaved: (
         </button>
       </div>
       {error && <p className="error-text">{error}</p>}
+      {following && <FollowUpDialog person={person} onClose={() => setFollowing(false)} onSaved={onSaved} />}
     </section>
+  );
+}
+
+/** Opens the follow-up dialog; shows the soonest open follow-up, or whether they're marked for one. */
+function FollowUpButton({ person, onClick }: { person: Person; onClick: () => void }) {
+  const next = person.next_follow_up;
+  if (!next) {
+    const on = person.properties.follow_up;
+    return (
+      <button
+        type="button"
+        className={`follow ${on ? "on" : ""}`}
+        onClick={onClick}
+        title={on ? "Marked for follow-up, nothing scheduled — schedule a check-in or a promise" : "Schedule a check-in or remind a promise"}
+        aria-haspopup="dialog"
+      >
+        <Icon name="flag" size={14} /> Follow up
+      </button>
+    );
+  }
+  const due = describeDue(next, todayIso());
+  const more = person.open_follow_ups - 1;
+  const when = [due.date, due.time, due.relative].filter(Boolean).join(" · ");
+  return (
+    <button
+      type="button"
+      className={`follow on next${due.overdue ? " overdue" : ""}`}
+      onClick={onClick}
+      title={`Next: ${KIND_LABEL[next.kind]} “${next.title}”, ${when}${more > 0 ? ` (+${more} more open)` : ""}`}
+      aria-haspopup="dialog"
+    >
+      <Icon name={next.kind === "promise" ? "bell" : "flag"} size={14} /> {due.short}
+      <span className="follow-title">{next.title}</span>
+      {more > 0 && <span>+{more}</span>}
+    </button>
   );
 }

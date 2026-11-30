@@ -1045,6 +1045,37 @@ h4 {
   min-height: 3em;
 }
 
+.person-card-next {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--shu-deep);
+}
+
+.person-card-next .icon {
+  flex: none;
+}
+
+.person-card-next strong {
+  flex: none;
+  font-weight: 600;
+}
+
+.person-card-next .truncate {
+  color: var(--ink-soft);
+}
+
+.person-card-next .more {
+  flex: none;
+  color: var(--muted);
+}
+
+.person-card-next.overdue {
+  color: var(--bad);
+}
+
 .person-card-foot {
   display: flex;
   justify-content: space-between;
@@ -2451,6 +2482,21 @@ h4 {
 .follow span {
   font-weight: 500;
   opacity: 0.75;
+}
+
+.follow .follow-title {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.follow.overdue {
+  background: color-mix(in srgb, var(--bad) 13%, var(--card));
+  color: var(--bad);
+}
+
+button.follow:hover {
+  border-color: var(--shu);
 }
 
 .contact-links {
@@ -3877,5 +3923,362 @@ mark.hl {
 
   .picker.adding .picker-list {
     width: min(330px, calc(100vw - 32px));
+  }
+}
+
+/* -------------------------------------------------------------- follow-ups */
+
+.fu-dialog {
+  width: min(620px, calc(100vw - 32px));
+  max-height: min(88vh, 900px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--shadow-lift);
+  overflow: hidden;
+}
+
+.fu-dialog[open] {
+  animation: qs-rise 0.14s ease-out;
+}
+
+.fu-dialog::backdrop {
+  background: rgba(20, 16, 12, 0.34);
+  animation: qs-fade 0.12s ease-out;
+}
+
+.fu-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+}
+
+.fu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 16px 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.fu-head h2 {
+  font-size: 19px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.fu-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px 18px;
+}
+
+.fu-kinds {
+  display: flex;
+  margin-bottom: 8px;
+}
+
+.fu-kinds button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 7px 12px;
+}
+
+.fu-hint {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.fu-form .field {
+  margin-bottom: 10px;
+}
+
+.fu-optional {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.fu-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 14px;
+}
+
+.fu-chip {
+  padding: 3px 11px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.fu-chip:hover {
+  border-color: var(--shu);
+  color: var(--ink);
+}
+
+.fu-chip.active {
+  border-color: transparent;
+  background: var(--shu-wash);
+  color: var(--shu-deep);
+  font-weight: 600;
+}
+
+.fu-when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0 10px;
+}
+
+.fu-when .fu-date {
+  flex: 1 1 160px;
+}
+
+.fu-when .fu-time {
+  flex: 0 1 120px;
+}
+
+.fu-when .fu-length {
+  flex: 0 1 100px;
+}
+
+.fu-when input,
+.fu-when select {
+  height: 40px;
+}
+
+.fu-when input:disabled,
+.fu-when select:disabled {
+  opacity: 0.5;
+}
+
+.fu-allday,
+.fu-invite,
+.fu-flag {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.fu-allday {
+  height: 40px;
+  margin-bottom: 10px;
+  white-space: nowrap;
+}
+
+.fu-invite {
+  align-items: flex-start;
+  margin: 2px 0 6px;
+}
+
+.fu-allday input,
+.fu-invite input,
+.fu-flag input,
+.fu-item input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--shu);
+  cursor: pointer;
+}
+
+.fu-invite input {
+  margin-top: 2px;
+}
+
+.fu-notice {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 8px 0 0;
+  color: var(--ok);
+  font-size: 13.5px;
+}
+
+.fu-notice .icon {
+  flex: none;
+}
+
+.fu-form .actions {
+  margin-top: 14px;
+}
+
+.fu-list {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.fu-list h3,
+.fu-done summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 8px;
+  font: 600 13px var(--sans);
+  color: var(--ink-soft);
+}
+
+.fu-list h3 span,
+.fu-done summary span {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.fu-done {
+  margin-top: 12px;
+}
+
+.fu-done summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.fu-done summary::-webkit-details-marker {
+  display: none;
+}
+
+.fu-done summary::before {
+  content: "▸";
+  display: inline-block;
+  font-size: 11px;
+  color: var(--muted);
+  transition: transform 0.12s;
+}
+
+.fu-done[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.fu-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fu-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 8px 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--paper);
+}
+
+.fu-item input[type="checkbox"] {
+  margin-top: 2px;
+}
+
+.fu-item-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fu-item-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.fu-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.fu-item-note {
+  font-size: 13px;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.fu-item.overdue {
+  border-color: color-mix(in srgb, var(--bad) 35%, var(--line));
+}
+
+.fu-item.overdue .fu-rel {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.fu-item.done .fu-item-title {
+  font-weight: 500;
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.fu-item .icon-btn.tiny {
+  width: 28px;
+  height: 28px;
+}
+
+.fu-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+  font-size: 13px;
+}
+
+.fu-foot .muted .icon {
+  vertical-align: -2px;
+}
+
+.fu-file {
+  text-align: right;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .fu-body {
+    padding: 14px 14px 16px;
+  }
+
+  .fu-kinds button {
+    padding: 7px 6px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .fu-kinds button .icon {
+    display: none;
+  }
+
+  .fu-file {
+    text-align: left;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fu-dialog[open],
+  .fu-dialog::backdrop {
+    animation: none;
   }
 }

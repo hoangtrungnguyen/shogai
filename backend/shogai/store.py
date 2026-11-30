@@ -32,6 +32,18 @@ from urllib.parse import unquote
 
 import yaml
 
+from .followups import (
+    FOLLOW_UPS_FILE,
+    FollowUp,
+    FollowUpError,
+    add_task,
+    new_file,
+    parse_follow_ups,
+    remove_task,
+    set_done,
+    sort_follow_ups,
+    task_line,
+)
 from .properties import PROPERTY_KEYS, apply_defaults, coerce, coerce_properties, default_properties, is_empty
 
 PROFILE_FILE = "profile.md"
@@ -373,6 +385,7 @@ class Person:
     source_count: int = 0
     properties: dict[str, Any] = field(default_factory=default_properties)
     references: list[str] = field(default_factory=list)  # targets listed under '## References'
+    follow_ups: list[FollowUp] = field(default_factory=list)  # follow-ups.md: open ones first, soonest first
     body: str = ""
     raw: str = ""
 
@@ -389,10 +402,13 @@ class Person:
             "updated": self.updated,
             "source_count": self.source_count,
             "properties": self.properties,
+            "open_follow_ups": sum(1 for f in self.follow_ups if f.open),
+            "next_follow_up": next((f.to_dict() for f in self.follow_ups if f.open), None),
         }
 
     def to_dict(self) -> dict[str, Any]:
-        return {**self.to_summary(), "body": self.body, "raw": self.raw}
+        return {**self.to_summary(), "follow_ups": [f.to_dict() for f in self.follow_ups], "body": self.body,
+                "raw": self.raw}
 
 
 class Store:
@@ -458,6 +474,7 @@ class Store:
             source_count=len(self._source_files(slug)),
             properties=coerce_properties(meta),
             references=reference_targets(split_references(body)[1]),
+            follow_ups=self.list_follow_ups(slug),
             body=body,
             raw=raw,
         )
@@ -565,6 +582,84 @@ class Store:
             if cleaned == person.aliases:
                 return person  # nothing changed: no backup, so history keeps its real versions
             return self.save_profile(slug, meta_updates={"aliases": cleaned})
+
+    # ------------------------------------------------------------- follow-ups
+    # Check-ins and promises live in people/<slug>/follow-ups.md (see followups.py), not in profile.md, so
+    # Gemini never sees or rewrites them. The `follow_up` property follows them: adding one turns it on, and
+    # ticking off or deleting the last open one turns it off. Without open ones, the user sets it by hand.
+
+    def follow_ups_path(self, slug: str) -> Path:
+        return self.person_dir(slug) / FOLLOW_UPS_FILE
+
+    def list_follow_ups(self, slug: str) -> list[FollowUp]:
+        """Open follow-ups first, soonest first; then done ones, latest first."""
+        path = self.follow_ups_path(slug)
+        return sort_follow_ups(parse_follow_ups(path.read_text(encoding="utf-8"))) if path.is_file() else []
+
+    def add_follow_up(
+        self,
+        slug: str,
+        *,
+        kind: str,
+        title: str,
+        day: str,
+        start: str | None = None,
+        end: str | None = None,
+        note: str = "",
+    ) -> tuple[Person, FollowUp]:
+        """Add an open follow-up; returns the person and the new follow-up. Raises InvalidValue for bad values."""
+        try:
+            line = task_line(kind=kind, title=title, day=day, start=start, end=end, note=note)
+        except FollowUpError as exc:
+            raise InvalidValue(str(exc)) from exc
+        with self.lock(slug):
+            person = self.get(slug)
+            path = self.follow_ups_path(slug)
+            text = path.read_text(encoding="utf-8") if path.is_file() else new_file(person.name)
+            text = add_task(text, line)
+            atomic_write(path, text)
+            added = parse_follow_ups(text)[-1]  # add_task puts it after the last task
+            return self._follow_flag(slug, had_open=any(f.open for f in person.follow_ups)), added
+
+    def set_follow_up_done(self, slug: str, item_id: str, done: bool) -> Person:
+        """Tick (or untick) a follow-up in follow-ups.md."""
+        with self.lock(slug):
+            text, item = self._follow_up(slug, item_id)
+            had_open = any(f.open for f in parse_follow_ups(text))
+            if item.done != done:
+                atomic_write(self.follow_ups_path(slug), set_done(text, item, done))
+            return self._follow_flag(slug, had_open=had_open)
+
+    def delete_follow_up(self, slug: str, item_id: str) -> Person:
+        """Remove a follow-up's line from follow-ups.md."""
+        with self.lock(slug):
+            text, item = self._follow_up(slug, item_id)
+            had_open = any(f.open for f in parse_follow_ups(text))
+            atomic_write(self.follow_ups_path(slug), remove_task(text, item))
+            return self._follow_flag(slug, had_open=had_open)
+
+    def _follow_up(self, slug: str, item_id: str) -> tuple[str, FollowUp]:
+        self._require(slug)
+        path = self.follow_ups_path(slug)
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+        for item in parse_follow_ups(text):
+            if item.id == item_id:
+                return text, item
+        raise NotFound("That follow-up isn't in follow-ups.md any more (it was edited or removed). Reload to see the list.")
+
+    def _follow_flag(self, slug: str, *, had_open: bool) -> Person:
+        """Keep the `follow_up` property in step with the open follow-ups; returns the person as saved."""
+        person = self.get(slug)
+        has_open = any(f.open for f in person.follow_ups)
+        flag = person.properties["follow_up"]
+        if has_open and not flag:
+            value = True
+        elif had_open and not has_open and flag:
+            value = False
+        else:
+            return person
+        # A flag that follows the list isn't an edit of the profile: no `updated` change, no history version.
+        return self.save_profile(slug, meta_updates={"follow_up": value}, touch=False, backup=False)
 
     def fill_properties(self, slug: str, found: dict[str, Any]) -> list[str]:
         """Fill only properties that are still empty (never overwrite the user's values).

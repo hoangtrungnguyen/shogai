@@ -29,6 +29,8 @@ function person(name: string, extra: Partial<PersonSummary> & { priority?: numbe
       blog: null,
       related_webs: [],
     },
+    open_follow_ups: 0,
+    next_follow_up: null,
     ...rest,
   };
 }
