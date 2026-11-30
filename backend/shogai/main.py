@@ -40,7 +40,7 @@ from .public import (
     public_router,
 )
 from .relay import Relay, RelayError
-from .store import NotFound, Person, Store, StoreError, atomic_write, now_iso, safe_filename, slugify
+from .store import InvalidValue, NotFound, Person, Store, StoreError, atomic_write, now_iso, safe_filename, slugify
 from .synthesis import Synthesizer
 
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"}
@@ -75,6 +75,11 @@ class PropertiesPatch(BaseModel):
     github: str | None = None
     blog: str | None = None
     related_webs: list[str] | None = None
+
+
+class AliasesUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    aliases: list[str]  # the whole list: [] removes them all
 
 
 class ChatMessage(BaseModel):
@@ -193,6 +198,10 @@ def create_app(
     async def _store_error(_: Request, exc: StoreError):
         return JSONResponse({"detail": str(exc)}, status_code=400)
 
+    @app.exception_handler(InvalidValue)
+    async def _invalid_value(_: Request, exc: InvalidValue):
+        return JSONResponse({"detail": str(exc)}, status_code=422)
+
     @app.exception_handler(IngestError)
     async def _ingest_error(_: Request, exc: IngestError):
         return JSONResponse({"detail": str(exc)}, status_code=400)
@@ -246,6 +255,11 @@ def create_app(
     @app.patch("/api/people/{slug}/properties")
     async def update_properties(slug: str, body: PropertiesPatch):
         return store.update_properties(slug, body.model_dump(exclude_unset=True)).to_dict()
+
+    @app.put("/api/people/{slug}/aliases")
+    async def set_aliases(slug: str, body: AliasesUpdate):
+        """Replace the nicknames; they are tidied, and the person's own name is left out."""
+        return store.set_aliases(slug, body.aliases).to_dict()
 
     @app.delete("/api/people/{slug}")
     async def delete_person(slug: str):

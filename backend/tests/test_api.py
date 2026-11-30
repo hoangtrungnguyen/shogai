@@ -13,6 +13,7 @@ from shogai.config import PROJECT_DIR
 from shogai.ingest import IngestError, detect_kind, link_kind
 from shogai.main import create_app
 from shogai.schemas import ImageAnalysis, Observation, ProfileUpdate, SourceAnalysis
+from shogai.store import split_frontmatter
 
 PNG_1PX = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
@@ -223,3 +224,70 @@ def test_chat_streams_tool_calls_and_text(client):
     assert events[-1]["type"] == "done"
     bad = parse_sse(client.post("/api/chat", json={"messages": [{"role": "assistant", "content": "hi"}]}).text)
     assert bad[0]["type"] == "error"
+
+
+def test_set_aliases_tidies_saves_to_frontmatter_and_removes(client, settings):
+    client.post("/api/people", json={"name": "Nguyễn Thị Na", "relationship": "cousin"})
+    client.patch("/api/people/nguyen-thi-na/properties", json={"priority": 2, "phone": "0912 345 678"})
+    old_stamp = "2020-01-01T00:00:00+00:00"
+    client.app.state.store.save_profile("nguyen-thi-na", meta_updates={"updated": old_stamp}, touch=False)
+    path = settings.data_dir / "people" / "nguyen-thi-na" / "profile.md"
+    backups = lambda: len(list((path.parent / "history").glob("profile-*.md")))  # noqa: E731
+    before = backups()
+
+    resp = client.put("/api/people/nguyen-thi-na/aliases", json={"aliases": [
+        "  Bé   Na ", "", "   ", "bé na", "BÉ NA",  # trimmed and collapsed; blanks and repeats dropped
+        "nguyen thi na", "NGUYỄN THỊ NA",  # the name itself, ignoring case and accents
+    ]})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["aliases"] == ["Bé Na"]
+    text = path.read_text(encoding="utf-8")
+    assert "\naliases: [Bé Na]\n" in text
+    meta, body = split_frontmatter(text)
+    assert meta["name"] == "Nguyễn Thị Na" and meta["relationship"] == "cousin"
+    assert meta["priority"] == 2 and meta["phone"] == "0912 345 678"
+    assert {"created", "tags", "summary", "sources"} <= meta.keys()
+    assert meta["updated"] != old_stamp
+    assert body.lstrip().startswith("# Nguyễn Thị Na") and "## Source Log" in body
+    assert backups() == before + 1  # the previous version is kept in history/
+    assert client.get("/api/people").json()[0]["aliases"] == ["Bé Na"]
+
+    assert client.put("/api/people/nguyen-thi-na/aliases", json={"aliases": ["Bé Na"]}).status_code == 200
+    assert backups() == before + 1  # unchanged: nothing written
+
+    removed = client.put("/api/people/nguyen-thi-na/aliases", json={"aliases": []})
+    assert removed.status_code == 200 and removed.json()["aliases"] == []
+    meta, _ = split_frontmatter(path.read_text(encoding="utf-8"))
+    assert meta["aliases"] == [] and meta["phone"] == "0912 345 678"
+
+
+def test_set_aliases_limits_and_unknown_person(client, settings):
+    client.post("/api/people", json={"name": "Ana"})
+    assert client.put("/api/people/nobody/aliases", json={"aliases": ["Bé Na"]}).status_code == 404
+    path = settings.data_dir / "people" / "ana" / "profile.md"
+    before = path.read_text(encoding="utf-8")
+    too_many = client.put("/api/people/ana/aliases", json={"aliases": [f"Nick {i}" for i in range(13)]})
+    assert too_many.status_code == 422 and "at most 12" in too_many.json()["detail"]
+    too_long = client.put("/api/people/ana/aliases", json={"aliases": ["x" * 81]})
+    assert too_long.status_code == 422 and "80 characters" in too_long.json()["detail"]
+    assert client.put("/api/people/ana/aliases", json={"aliases": "Bé Na"}).status_code == 422  # not a list
+    assert client.put("/api/people/ana/aliases", json={}).status_code == 422
+    assert path.read_text(encoding="utf-8") == before  # refused: nothing written
+
+    # The limits apply to what is left after tidying.
+    fine = [f"Nick {i}" for i in range(11)] + ["nick 0", " ana ", "y" * 80 + "  "]
+    resp = client.put("/api/people/ana/aliases", json={"aliases": fine})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["aliases"] == [f"Nick {i}" for i in range(11)] + ["y" * 80]
+
+
+def test_user_aliases_survive_a_new_body_and_synthesis(client):
+    client.post("/api/people", json={"name": "Ana"})
+    client.put("/api/people/ana/aliases", json={"aliases": ["Bé Na"]})
+    assert client.app.state.store.save_profile("ana", body="# Ana\n\n- A new body").aliases == ["Bé Na"]
+    resp = client.post("/api/ingest", data={"person": "ana", "thoughts": "She loves matcha."})
+    job = wait_job(client, resp.json()["id"])
+    assert job["status"] == "done", job
+    person = client.get("/api/people/ana").json()
+    assert person["aliases"] == ["Bé Na", "Annie"]  # Gemini's alias is added; the user's stays
+    assert "Loves tea" in person["body"]

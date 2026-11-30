@@ -1089,6 +1089,96 @@ h4 {
   max-width: 680px;
 }
 
+/* Nicknames in the profile header: removable chips + an "Add nickname" pill. */
+.aliases {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  font-size: 12.5px;
+}
+
+.aliases-label {
+  color: var(--muted);
+}
+
+.alias {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 1px 3px 1px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.alias button {
+  display: inline-flex;
+  flex: none;
+  padding: 3px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.alias button:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--paper-deep);
+}
+
+.alias button:disabled {
+  cursor: default;
+}
+
+.alias-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 10px 1px 8px;
+  border-radius: 99px;
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+  cursor: text;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.alias-add:focus-within {
+  border-style: solid;
+  border-color: var(--shu);
+  background: var(--card);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--shu) 15%, transparent);
+}
+
+.alias-add input {
+  width: 96px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: inherit;
+  color: var(--ink);
+  transition: width 0.15s;
+}
+
+.alias-add input::placeholder {
+  color: var(--muted);
+}
+
+.alias-add input:focus {
+  width: 160px;
+}
+
+.alias-msg {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .tabs {
   display: flex;
   gap: 4px;

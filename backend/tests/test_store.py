@@ -1,6 +1,6 @@
 import pytest
 
-from shogai.store import NotFound, StoreError, slugify, split_frontmatter, validate_slug
+from shogai.store import NotFound, StoreError, clean_aliases, slugify, split_frontmatter, validate_slug
 
 
 def test_slugify_handles_scripts_and_diacritics():
@@ -113,3 +113,11 @@ def test_media_and_slug_traversal_is_rejected(store):
     for bad in ["../ana", ".hidden", "a/b", ""]:
         with pytest.raises(NotFound):
             validate_slug(bad)
+
+
+def test_clean_aliases_normalizes_unicode_and_skips_the_name():
+    # Decomposed accents (as pasted from some macOS apps) and control characters are tidied away.
+    aliases = ["Be\u0301 Na", "Bé Na", "Na\tNa\n", "Bé\x00Na", "Nguyen-Thi-Na"]
+    assert clean_aliases("Nguyễn Thị Na", aliases) == ["Bé Na", "Na Na"]
+    # A name with no letters is compared as written.
+    assert clean_aliases("🌸", ["🌸", "Hoa"]) == ["Hoa"]

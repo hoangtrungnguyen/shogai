@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, mediaUrl } from "../api";
+import { AliasEditor } from "../components/AliasEditor";
 import { Avatar } from "../components/Avatar";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
@@ -247,10 +248,14 @@ export function PersonPage() {
         <Avatar person={person} size={92} />
         <div className="person-id min0">
           <h1>{person.name}</h1>
-          <p className="rel">
-            {person.relationship || "relationship not set"}
-            {person.aliases.length > 0 && <span className="muted"> · aka {person.aliases.join(", ")}</span>}
-          </p>
+          <p className="rel">{person.relationship || "relationship not set"}</p>
+          <AliasEditor
+            person={person}
+            onSaved={(p) => {
+              setPerson(p);
+              void refresh(); // so search finds the new nickname right away
+            }}
+          />
           {person.summary && <p className="summary">{person.summary}</p>}
           {person.tags.length > 0 && (
             <div className="tags">

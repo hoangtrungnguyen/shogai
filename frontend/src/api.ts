@@ -66,6 +66,8 @@ export const api = {
   savePerson: (slug: string, markdown: string) => request<Person>(p(slug), json("PUT", { markdown })),
   updateProperties: (slug: string, props: Partial<PersonProperties>) =>
     request<Person>(`${p(slug)}/properties`, json("PATCH", props)),
+  /** Replace the person's nicknames; the server tidies them and leaves out their own name. */
+  setAliases: (slug: string, aliases: string[]) => request<Person>(`${p(slug)}/aliases`, json("PUT", { aliases })),
   deletePerson: (slug: string) => request<{ deleted: string }>(p(slug), { method: "DELETE" }),
   rebuild: (slug: string) => request<JobSnapshot>(`${p(slug)}/rebuild`, { method: "POST" }),
   sources: (slug: string) => request<SourceRecord[]>(`${p(slug)}/sources`),

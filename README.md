@@ -293,6 +293,7 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `GET /api/health` | version + build stamp, config, Gemini status |
 | `GET/POST /api/people` | list / create (`{name, relationship}`) |
 | `PATCH /api/people/{slug}/properties` | update priority (whole number ≥ 1; `null` resets it to 4), follow_up, contacts (validated) |
+| `PUT /api/people/{slug}/aliases` | replace the nicknames (`{aliases: [...]}`, `[]` removes them): trimmed, repeats and the person's own name dropped; at most 12, of 80 characters each (422) |
 | `GET/PUT/DELETE /api/people/{slug}` | read / replace raw Markdown / move to trash |
 | `POST /api/people/{slug}/rebuild` | re-merge all sources (background job) |
 | `GET /api/people/{slug}/sources[/{sN}]`, `DELETE …/{sN}` | source notes |

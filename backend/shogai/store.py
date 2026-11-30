@@ -27,7 +27,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 from urllib.parse import unquote
 
 import yaml
@@ -39,6 +39,8 @@ SOURCES_DIR = "sources"
 MEDIA_DIR = "media"
 HISTORY_DIR = "history"
 HISTORY_KEEP = 20
+MAX_ALIASES = 12  # nicknames per person
+MAX_ALIAS_LENGTH = 80  # characters; also keeps `aliases: [...]` on one line (see _represent_list)
 SOURCE_LOG_HEADING = "## Source Log"
 REFERENCES_HEADING = "## References"
 EMPTY_PROFILE_NOTE = "> _Nothing recorded yet."  # how the placeholder of a new, empty profile starts
@@ -73,6 +75,10 @@ class StoreError(Exception):
 
 class NotFound(StoreError):
     pass
+
+
+class InvalidValue(StoreError):
+    """A value outside the allowed limits (the API answers 422)."""
 
 
 def now_iso() -> str:
@@ -296,6 +302,32 @@ def _dedupe(items: list[str]) -> list[str]:
             seen.add(key)
             out.append(item.strip())
     return out
+
+
+def _name_key(text: str) -> str:
+    """How names are compared: case, accents and punctuation ignored (Bé Na = be-na = BE NA)."""
+    return slugify(text, max_len=10_000) or text.casefold()
+
+
+def clean_aliases(name: str, aliases: Iterable[Any]) -> list[str]:
+    """Tidy the nicknames a user gives a person: spaces trimmed and collapsed, blanks dropped, repeats
+    dropped ignoring case, and so is the person's own name (ignoring case and accents too).
+
+    Raises InvalidValue past MAX_ALIASES nicknames or MAX_ALIAS_LENGTH characters in one.
+    """
+    name_key = _name_key(name)
+    kept: list[str] = []
+    for alias in aliases:
+        text = unicodedata.normalize("NFC", str(alias or ""))
+        text = " ".join("".join(" " if unicodedata.category(ch) == "Cc" else ch for ch in text).split())
+        if text and _name_key(text) != name_key:
+            kept.append(text)
+    kept = _dedupe(kept)
+    if any(len(text) > MAX_ALIAS_LENGTH for text in kept):
+        raise InvalidValue(f"A nickname can be at most {MAX_ALIAS_LENGTH} characters long.")
+    if len(kept) > MAX_ALIASES:
+        raise InvalidValue(f"A person can have at most {MAX_ALIASES} nicknames.")
+    return kept
 
 
 @dataclass
@@ -524,6 +556,15 @@ class Store:
         if unknown:
             raise StoreError(f"Unknown properties: {', '.join(sorted(unknown))}")
         return self.save_profile(slug, meta_updates={k: coerce(k, v) for k, v in updates.items()})
+
+    def set_aliases(self, slug: str, aliases: Iterable[Any]) -> Person:
+        """Replace the person's aliases (nicknames) with a tidied copy of `aliases` (see clean_aliases)."""
+        with self.lock(slug):
+            person = self.get(slug)
+            cleaned = clean_aliases(person.name, aliases)
+            if cleaned == person.aliases:
+                return person  # nothing changed: no backup, so history keeps its real versions
+            return self.save_profile(slug, meta_updates={"aliases": cleaned})
 
     def fill_properties(self, slug: str, found: dict[str, Any]) -> list[str]:
         """Fill only properties that are still empty (never overwrite the user's values).
