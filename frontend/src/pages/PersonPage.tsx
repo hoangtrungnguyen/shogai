@@ -133,10 +133,21 @@ function MediaGrid({ slug, media, sources }: { slug: string; media: MediaFile[];
 
 function RawEditor({ person, onSaved }: { person: Person; onSaved: (p: Person) => void }) {
   const [text, setText] = useState(person.raw);
+  const [base, setBase] = useState(person.raw); // the version of profile.md the text started from
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  useEffect(() => setText(person.raw), [person.raw]);
+  if (person.raw !== base && (text === base || text === person.raw)) {
+    // The file changed (a nickname or detail saved above, a rebuild) and nothing is unsaved: show it.
+    setBase(person.raw);
+    setText(person.raw);
+  }
   const dirty = text !== person.raw;
+  const changedOnDisk = person.raw !== base; // ...while there are unsaved edits, which are kept
+
+  function revert() {
+    setText(person.raw);
+    setBase(person.raw);
+  }
 
   async function save() {
     setBusy(true);
@@ -157,9 +168,18 @@ function RawEditor({ person, onSaved }: { person: Person; onSaved: (p: Person) =
         regenerated automatically. A backup of every version is kept in <code>history/</code>.
       </p>
       <textarea value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} />
+      {changedOnDisk && (
+        <div className="banner info small">
+          <Icon name="alert" size={16} />
+          <span>
+            <code>profile.md</code> changed while you were editing. Save Markdown replaces it with your text; Revert
+            drops your edits and shows the new version.
+          </span>
+        </div>
+      )}
       {error && <p className="error-text">{error}</p>}
       <div className="actions">
-        <button type="button" className="btn ghost" disabled={!dirty || busy} onClick={() => setText(person.raw)}>
+        <button type="button" className="btn ghost" disabled={!dirty || busy} onClick={revert}>
           Revert
         </button>
         <button type="button" className="btn primary" disabled={!dirty || busy} onClick={save}>
