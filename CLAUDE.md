@@ -1,0 +1,26 @@
+# Shōgai · 生涯
+
+Personal relation advisor. You feed it what you know about people (notes, photos, video, voice memos, papers, links);
+Gemini turns each input into a cited source note and merges them into one Markdown profile per person
+(`data/people/<slug>/profile.md`). A streaming chat advisor then answers questions about them.
+
+- `backend/` — FastAPI app (`shogai`), Python ≥ 3.11, managed with uv. Gemini via `GEMINI_API_KEY` in `backend/.env`.
+- `frontend/` — Vite + TypeScript UI.
+- `relay/` — separate service where people with a key you gave them ask you questions; the app polls it.
+- `data/` — the Markdown database. Port 8000 has no login and holds all personal data; only 8001 (public page) may be exposed.
+
+## Start
+
+```bash
+cp backend/.env.example backend/.env   # set GEMINI_API_KEY
+./scripts/dev.sh                       # dev: UI http://localhost:5173, API :8000 (hot reload)
+./scripts/start.sh                     # single server: UI + API on http://127.0.0.1:8000
+./scripts/docker.sh                    # Docker deploy (backs up data first)
+```
+
+## Test
+
+```bash
+cd backend && uv run pytest   # offline, Gemini faked
+cd frontend && npm test
+```
