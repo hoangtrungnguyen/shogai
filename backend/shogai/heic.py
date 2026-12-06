@@ -72,6 +72,52 @@ async def convert(src: Path, dest: Path, exe: Path, max_size: int = MAX_SIZE) ->
         raise HeicError("no PNG written")
 
 
+def is_heic(name: str) -> bool:
+    return name.lower().endswith((".heic", ".heif"))
+
+
+PREVIEW_SIZE = 1600  # longest side of a browser preview
+_preview_locks: dict[Path, asyncio.Lock] = {}
+
+
+def _pillow_convert(src: Path, dest: Path, max_size: int) -> None:
+    """Fallback when heic2png is not built: pillow-heif decodes HEIC too, just more slowly."""
+    from PIL import Image, ImageOps
+
+    from . import photo_meta  # noqa: F401 — registers the HEIF opener with Pillow
+
+    with Image.open(src) as im:
+        im = ImageOps.exif_transpose(im)
+        im.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+        im.save(dest, "PNG")
+
+
+async def preview(src: Path, cache_dir: Path, settings: Settings) -> Path:
+    """A PNG copy of a HEIC / HEIF file for browsers, which mostly cannot show HEIC. Made once and
+    kept in cache_dir; made again only when the original is newer. Raises HeicError when it fails."""
+    dest = cache_dir / f"{src.name}.png"
+    lock = _preview_locks.setdefault(dest, asyncio.Lock())
+    async with lock:  # the media tab asks for several at once: convert each file once
+        if dest.is_file() and dest.stat().st_mtime >= src.stat().st_mtime:
+            return dest
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(f".{dest.name}.tmp")
+        try:
+            exe = converter(settings)
+            if exe:
+                await convert(src, tmp, exe, PREVIEW_SIZE)
+            else:
+                await asyncio.to_thread(_pillow_convert, src, tmp, PREVIEW_SIZE)
+            tmp.replace(dest)
+        except HeicError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — a broken file gets the original back, not a 500
+            raise HeicError(str(exc)) from exc
+        finally:
+            tmp.unlink(missing_ok=True)
+    return dest
+
+
 @asynccontextmanager
 async def model_image(
     path: Path,

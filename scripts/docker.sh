@@ -68,14 +68,14 @@ current_version() {
 }
 
 # Archive the data folder into BACKUP_DIR and print the archive's path. It only counts once it
-# has been read back in full. .tmp holds in-flight uploads only.
+# has been read back in full. .tmp holds in-flight uploads only; .cache holds PNG previews that are made again.
 backup() {
   local name tmp
   mkdir -p "$BACKUP_DIR"
   name="$BACKUP_DIR/$(date -u +%Y%m%dT%H%M%SZ)-$1.tar.gz"
   tmp="$name.partial"
   # COPYFILE_DISABLE and --no-xattrs keep macOS metadata out, so archives restore cleanly on Linux too.
-  if COPYFILE_DISABLE=1 tar -czf "$tmp" --no-xattrs --exclude ./.tmp -C "$DATA" . && tar -tzf "$tmp" > /dev/null; then
+  if COPYFILE_DISABLE=1 tar -czf "$tmp" --no-xattrs --exclude ./.tmp --exclude ./.cache -C "$DATA" . && tar -tzf "$tmp" > /dev/null; then
     mv "$tmp" "$name"
     echo "$name"
   else

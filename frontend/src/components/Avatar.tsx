@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { mediaUrl } from "../api";
+import { imageUrl } from "../api";
 import { initials, inkColor } from "../util";
 
 interface Props {
@@ -14,7 +14,7 @@ export function Avatar({ person, size = 40 }: Props) {
     return (
       <img
         className="avatar"
-        src={mediaUrl(person.slug, person.avatar)}
+        src={imageUrl(person.slug, person.avatar)}
         style={style}
         alt=""
         onError={() => setBroken(true)}

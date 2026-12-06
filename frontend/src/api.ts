@@ -167,6 +167,15 @@ export function mediaUrl(slug: string, path: string): string {
   return `${p(slug)}/media/${encodeURIComponent(name)}`;
 }
 
+/** HEIC / HEIF photos (iPhone), which most browsers cannot show. */
+export const isHeic = (path: string): boolean => /\.hei[cf]$/i.test(path);
+
+/** URL for showing a stored photo in an <img>: HEIC / HEIF comes as a PNG preview, others as stored. */
+export function imageUrl(slug: string, path: string): string {
+  const url = mediaUrl(slug, path);
+  return isHeic(path) ? `${url}?preview=1` : url;
+}
+
 /** POST /api/chat and yield server-sent events as they arrive. */
 export function streamChat(
   body: { messages: { role: string; content: string }[]; focus: string[] },

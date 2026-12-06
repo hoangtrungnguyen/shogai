@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import usage
+from . import heic, usage
 from .advisor import Advisor
 from .analyzers import Analyzer, Item
 from .config import BUILD_COMMIT, BUILD_DATE, VERSION, Settings, load_settings
@@ -362,8 +362,16 @@ def create_app(
         return store.list_media(slug)
 
     @app.get("/api/people/{slug}/media/{name}")
-    async def get_media(slug: str, name: str):
-        return FileResponse(store.media_file(slug, name))
+    async def get_media(slug: str, name: str, preview: bool = False):
+        """The stored original. With ?preview=1, a HEIC / HEIF photo comes as PNG, which every browser shows."""
+        path = store.media_file(slug, name)
+        if preview and heic.is_heic(path.name):
+            try:
+                png = await heic.preview(path, settings.data_dir / ".cache" / "previews" / slug, settings)
+                return FileResponse(png, media_type="image/png")
+            except heic.HeicError as exc:
+                logging.getLogger("shogai").warning("No PNG preview for %s: %s", path.name, exc)
+        return FileResponse(path)
 
     # ----------------------------------------------------------------- search
     @app.get("/api/search")

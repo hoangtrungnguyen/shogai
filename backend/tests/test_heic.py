@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -112,3 +113,65 @@ async def test_real_heic2png(tmp_path, settings, heic_file):
     out = tmp_path / "big.png"
     await heic.convert(big, out, heic.converter(settings), max_size=2048)
     assert Image.open(out).size == (2048, 1536)
+
+
+# ------------------------------------------------------------------ browser previews
+
+@contextmanager
+def app_client(settings):
+    from fastapi.testclient import TestClient
+    from test_api import fake_analyzer, fake_synth
+
+    from shogai.main import create_app
+
+    app = create_app(settings=settings, analyzers={k: fake_analyzer for k in ("image", "text", "video", "audio", "academic")},
+                     synthesizer=fake_synth)
+    with TestClient(app) as c:
+        yield c
+
+
+def _stored_heic(client, settings):
+    slug = client.post("/api/people", json={"name": "Mai"}).json()["slug"]
+    media = settings.data_dir / "people" / slug / "media"
+    media.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (300, 200), (200, 100, 50)).save(media / "20261206-120000-abcd-img-1.heic", format="HEIF", exif=exif_bytes())
+    return slug, "20261206-120000-abcd-img-1.heic"
+
+
+@pytest.mark.parametrize("tool", ["fake", "off"])  # heic2png, or pillow-heif when it is not built
+def test_media_preview_is_png_and_cached(tmp_path, settings, tool):
+    s = settings.with_overrides(heic2png=str(fake_converter(tmp_path, WRITES_PNG)) if tool == "fake" else "off")
+    with app_client(s) as client:
+        slug, name = _stored_heic(client, s)
+
+        original = client.get(f"/api/people/{slug}/media/{name}")
+        first = client.get(f"/api/people/{slug}/media/{name}?preview=1")
+        again = client.get(f"/api/people/{slug}/media/{name}?preview=1")
+        listed = client.get(f"/api/people/{slug}/media").json()
+
+    assert not original.content.startswith(b"\x89PNG")  # without ?preview the file is served as stored
+    assert first.status_code == 200 and first.headers["content-type"] == "image/png"
+    assert first.content.startswith(b"\x89PNG") and again.content == first.content
+    assert (s.data_dir / ".cache" / "previews" / slug / f"{name}.png").is_file()
+    assert [m["name"] for m in listed] == [name]  # the preview is not listed as media
+
+
+def test_preview_of_broken_heic_falls_back_to_the_original(settings):
+    s = settings.with_overrides(heic2png="off")
+    with app_client(s) as client:
+        slug, name = _stored_heic(client, s)
+        (s.data_dir / "people" / slug / "media" / name).write_bytes(b"not a photo")
+
+        r = client.get(f"/api/people/{slug}/media/{name}?preview=1")
+
+    assert r.status_code == 200 and r.content == b"not a photo"
+
+
+def test_preview_leaves_other_images_alone(settings):
+    with app_client(settings) as client:
+        slug = client.post("/api/people", json={"name": "Mai"}).json()["slug"]
+        media = settings.data_dir / "people" / slug / "media"
+        media.mkdir(parents=True)
+        (media / "a.jpg").write_bytes(b"jpeg bytes")
+
+        assert client.get(f"/api/people/{slug}/media/a.jpg?preview=1").content == b"jpeg bytes"

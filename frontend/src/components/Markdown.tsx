@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import { Link } from "react-router-dom";
 import remarkGfm from "remark-gfm";
-import { mediaUrl } from "../api";
+import { imageUrl, mediaUrl } from "../api";
 import type { SourceRecord } from "../types";
 
 interface Props {
@@ -91,8 +91,9 @@ export function Markdown({ text, slug, sources, onCite, className }: Props) {
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={components}
-        urlTransform={(url) => {
-          if (slug && /^(\.\.\/)?media\//.test(url)) return mediaUrl(slug, url);
+        urlTransform={(url, key) => {
+          // Images get a PNG preview for HEIC; links still open the original file.
+          if (slug && /^(\.\.\/)?media\//.test(url)) return key === "src" ? imageUrl(slug, url) : mediaUrl(slug, url);
           return defaultUrlTransform(url);
         }}
       >

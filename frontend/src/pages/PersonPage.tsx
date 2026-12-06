@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, mediaUrl } from "../api";
+import { api, imageUrl, mediaUrl } from "../api";
 import { AliasEditor } from "../components/AliasEditor";
 import { Avatar } from "../components/Avatar";
 import { Icon } from "../components/Icon";
@@ -100,7 +100,8 @@ function MediaGrid({ slug, media, sources }: { slug: string; media: MediaFile[];
         const url = mediaUrl(slug, m.path);
         const lower = m.name.toLowerCase();
         let preview;
-        if (/\.(jpe?g|png|webp|gif)$/.test(lower)) preview = <img src={url} alt={m.name} loading="lazy" />;
+        if (/\.(jpe?g|png|webp|gif|heic|heif)$/.test(lower))
+          preview = <img src={imageUrl(slug, m.path)} alt={m.name} loading="lazy" />;
         else if (/\.(mp4|m4v|mov|webm)$/.test(lower) && !audioFiles.has(m.path))
           preview = <video src={url} controls preload="metadata" />;
         else if (/\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|aiff?|weba|webm)$/.test(lower))

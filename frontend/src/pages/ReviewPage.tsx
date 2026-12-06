@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, mediaUrl, streamReview } from "../api";
+import { api, imageUrl, streamReview } from "../api";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { useJobs, usePeople } from "../state";
@@ -82,12 +82,12 @@ function ChangeCard({ change, onUndo }: { change: Correction; onUndo: (c: Correc
 function SourceCard({ slug, source }: { slug: string; source: SourceDetail }) {
   const [open, setOpen] = useState(false);
   const flagged = NOT_ABOUT_RE.test(source.markdown);
-  const image = source.kind === "image" && source.media && !/\.hei[cf]$/i.test(source.media);
+  const image = source.kind === "image" && source.media;
   return (
     <li className={`review-source ${flagged ? "flagged" : ""}`}>
       <button type="button" className="review-source-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         {image ? (
-          <img className="thumb" src={mediaUrl(slug, source.media!)} alt="" loading="lazy" />
+          <img className="thumb" src={imageUrl(slug, source.media!)} alt="" loading="lazy" />
         ) : (
           <span className={`kind-badge k-${source.kind}`}>
             <Icon name={source.kind} size={16} />
