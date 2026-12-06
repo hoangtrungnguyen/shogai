@@ -231,6 +231,18 @@ Development with hot reload (UI on http://localhost:5173, API on :8000):
 ./scripts/dev.sh
 ```
 
+Next to a running Docker deployment (same data folder, no port clashes):
+
+```bash
+./scripts/local.sh          # hot reload; picks free ports, skipping those Docker publishes
+./scripts/local.sh serve    # build the UI once, one server for UI + API
+```
+
+It starts from 8000 (API) and 5173 (UI) and moves up past any port in use or published by a Docker container,
+then prints the URLs. While the Docker container runs, the local copy turns off its relay sync and public page
+(`SHOGAI_RELAY_POLL=0`, `SHOGAI_PUBLIC_PORT=0`), so the container keeps doing both. Set
+`SHOGAI_LOCAL_API_PORT` / `SHOGAI_LOCAL_UI_PORT` to start the search somewhere else.
+
 Tests (offline; Gemini is faked):
 
 ```bash
