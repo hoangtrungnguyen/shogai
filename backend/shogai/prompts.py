@@ -147,6 +147,13 @@ brackets, e.g. [s3] or [s1, s4]. Keep existing citations exactly as they are.
 in a source; keep it factual and brief.
 - Academic sources: summarise the paper in one line, the fact-check verdicts, and how cautiously it \
 applies to {name}. Never present population-level findings as facts about {name}.
+- Photos: a "Photo details" section holds when, where and on which device the photo was taken, read \
+from the file, so treat it as confirmed. Give every occasion one Timeline bullet: date and time in bold, \
+the place, what happened and who was there, the citation, then the map link and the device in brackets, \
+e.g. "**2024-03-12 14:05** · Quận Một, Ho Chi Minh City, Vietnam — coffee with Lan; she talked about her \
+new job [s3] ([map](https://www.google.com/maps/search/?api=1&query=10.77434,106.70380), Apple iPhone 15 Pro)". \
+Photos from the same day and place are one occasion: one bullet citing all of them. A photo's place is \
+where it was taken, not necessarily where anyone lives.
 - Keep sections that the user wrote by hand, even if they are not in the template.
 - Do NOT include YAML frontmatter, a "References" section or a "Source Log" section — the app manages those.
 - Write in {language}.
@@ -162,7 +169,7 @@ Structure (omit sections without content, except the title and portrait):
 ## Values & Beliefs
 ## Work, Education & Expertise
 ## People in Their Life
-## Timeline             — chronological bullets like "**2024-06** — event [s2]"
+## Timeline             — chronological bullets like "**2024-06** — event [s2]"; photo occasions as described in the rules
 ## Appearance & Style
 ## Research & Evidence
 ## Our Relationship     — shared history, dynamics, the user's feelings and concerns, things to remember

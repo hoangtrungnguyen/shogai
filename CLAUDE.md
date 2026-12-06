@@ -7,6 +7,8 @@ Gemini turns each input into a cited source note and merges them into one Markdo
 - `backend/` — FastAPI app (`shogai`), Python ≥ 3.11, managed with uv. Gemini via `GEMINI_API_KEY` in `backend/.env`.
 - `frontend/` — Vite + TypeScript UI.
 - `relay/` — separate service where people with a key you gave them ask you questions; the app polls it.
+- `heic2png/` — Rust CLI (libheif) that turns HEIC photos into PNG before they go to the AI model; the scripts build
+  it when Rust is installed (needs `brew install libheif`), the Dockerfile always does.
 - `data/` — the Markdown database. Port 8000 has no login and holds all personal data; only 8001 (public page) may be exposed.
 
 ## Start
@@ -24,4 +26,5 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
 ```bash
 cd backend && uv run pytest   # offline, Gemini faked
 cd frontend && npm test
+cd heic2png && cargo test
 ```

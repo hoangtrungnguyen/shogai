@@ -7,6 +7,7 @@
 ARG NODE_VERSION=24
 ARG PYTHON_VERSION=3.13
 ARG UV_VERSION=0.11.16
+ARG RUST_VERSION=1
 
 # ------------------------------------------------------------------- UI
 FROM node:${NODE_VERSION}-slim AS web
@@ -19,7 +20,7 @@ RUN npm run build
 # --------------------------------------------------- Python environment
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 
-FROM python:${PYTHON_VERSION}-slim AS backend
+FROM python:${PYTHON_VERSION}-slim-trixie AS backend
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -34,14 +35,34 @@ COPY backend/pyproject.toml backend/uv.lock ./
 COPY backend/shogai ./shogai
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev
 
+# ------------------------------------------------- HEIC -> PNG converter
+# heic2png (Rust + libheif) turns iPhone HEIC photos into PNG before they go to the AI model.
+# Built on the same Debian release (trixie) as the runtime, whose libheif it links against.
+FROM rust:${RUST_VERSION}-slim-trixie AS heic
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libheif-dev pkg-config \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY heic2png/Cargo.toml heic2png/Cargo.lock ./
+COPY heic2png/src ./src
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build --release --locked \
+ && cp target/release/heic2png /usr/local/bin/heic2png
+
 # -------------------------------------------------------------- runtime
-FROM python:${PYTHON_VERSION}-slim AS runtime
+FROM python:${PYTHON_VERSION}-slim-trixie AS runtime
+# libheif and its HEVC decoder plugin, for heic2png.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libheif1 libheif-plugin-libde265 \
+ && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 1000 --user-group shogai \
  && mkdir -p /app/data \
  && chown shogai:shogai /app/data
 WORKDIR /app
 COPY --from=backend /app/backend /app/backend
 COPY --from=web /web/dist /app/frontend/dist
+COPY --from=heic /usr/local/bin/heic2png /usr/local/bin/heic2png
 COPY VERSION /app/VERSION
 ENV PATH="/app/backend/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \

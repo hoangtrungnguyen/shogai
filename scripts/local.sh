@@ -69,6 +69,10 @@ fi
 
 [ -d frontend/node_modules ] || npm --prefix frontend install
 (cd backend && uv sync --quiet)
+# HEIC photos go to the AI model as PNG once the Rust converter is built (needs Rust and libheif).
+CARGO="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
+[ -x "$CARGO" ] && { "$CARGO" build --quiet --release --manifest-path heic2png/Cargo.toml \
+  || echo "heic2png did not build: HEIC photos are sent unconverted"; }
 
 trap 'kill 0' EXIT INT TERM
 

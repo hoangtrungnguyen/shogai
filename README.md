@@ -32,7 +32,7 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 
   | Source | Processor | What Gemini does |
   |---|---|---|
-  | Image | `analyzers/image.py` | Vision: scene, mood, people, visible text (OCR of chats/cards); picks a portrait as avatar |
+  | Image | `analyzers/image.py` | Vision (qwen when `SHOGAI_VISION_API_KEY` is set, else Gemini): scene, mood, people, visible text (OCR of chats/cards); picks a portrait as avatar. Reads when, where and on which device a photo was taken from its metadata, and the profile's Timeline gets the occasion with a map link. HEIC photos go to the model as PNG (`heic2png/`) |
   | Text | `analyzers/text.py` | Extracts every fact, preference, date and feeling from notes, chat exports, documents, web pages |
   | Video / audio | `analyzers/video.py` | Files API upload (or YouTube URL): key moments with timestamps, verbatim quotes, tone |
   | Academic paper | `analyzers/academic.py` | Reads the PDF/URL (how it relates to the person: author / mentioned / topic), then **fact-checks** key claims with Google Search grounding: publication status, authorship, per-claim verdicts, applicability caveats, web sources |
@@ -213,7 +213,9 @@ Hand edits are welcome (keep `name` in the frontmatter); the `## Source Log` sec
 
 ## Run it
 
-Prerequisites: Python ≥ 3.11 with [uv](https://docs.astral.sh/uv/), Node ≥ 20.
+Prerequisites: Python ≥ 3.11 with [uv](https://docs.astral.sh/uv/), Node ≥ 20. For the HEIC → PNG converter
+(`heic2png/`, Rust): [rustup](https://rustup.rs) and libheif (`brew install libheif`). The scripts below build it
+when Rust is installed; without it, HEIC photos go to the model as they are.
 
 ```bash
 cp backend/.env.example backend/.env   # then set GEMINI_API_KEY (already done on this machine)
@@ -247,6 +249,12 @@ Tests (offline; Gemini is faked):
 
 ```bash
 cd backend && uv run pytest
+```
+
+HEIC converter tests:
+
+```bash
+cd heic2png && cargo test
 ```
 
 Frontend tests (name search; Node ≥ 22.18 runs the TypeScript as is):
@@ -324,6 +332,11 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `SHOGAI_MODEL_ANALYZE` | `gemini-flash-latest` | Image / text / video / audio / paper analysis + fact-check |
 | `SHOGAI_MODEL_SYNTHESIZE` | `gemini-flash-latest` | Merging sources into `profile.md` |
 | `SHOGAI_MODEL_ADVISOR` | `gemini-flash-latest` | Chat agent (e.g. `gemini-pro-latest` for deeper answers) |
+| `SHOGAI_VISION_API_KEY` | — | Set it (e.g. your ofox.ai key) to send images to an OpenAI-compatible vision model instead of Gemini |
+| `SHOGAI_VISION_BASE_URL` | `https://api.ofox.ai/v1` | That model's API address |
+| `SHOGAI_MODEL_VISION` | `qwen/qwen3.8-flash` | The vision model |
+| `SHOGAI_HEIC2PNG` | found automatically | Path to the `heic2png` converter; `off` sends HEIC photos to the model as they are |
+| `SHOGAI_USAGE_LOG` | `data/logs/token_usage.csv` | One row per model call (tokens, time); shown on the *Token usage* page |
 | `SHOGAI_*_THINKING` | `low` / `medium` / `medium` | Gemini thinking level per stage |
 | `SHOGAI_LANGUAGE` | `English` | Language profiles and source notes are written in |
 | `SHOGAI_DATA_DIR` | `data` | Database folder (relative to repo root) |
@@ -396,6 +409,11 @@ reply sends your public notes and the question to Gemini. Content you consume is
 sent to the Gemini API for analysis (uploaded video/audio/PDF files are deleted from Gemini right after
 analysis; they would otherwise expire after 48 h). The analyzers are instructed not to infer sensitive
 traits (health, religion, sexuality, politics…) from appearance and not to identify people by their face.
+
+Photo metadata is read on this machine. The place name comes from an offline list (GeoNames), so a photo's GPS
+position is never looked up online. The image model gets the time, device and place name; the source note keeps
+the exact position as a map link, which the profile merge (Gemini) also sees. HEIC photos go to the model as PNG
+without metadata; JPEG, PNG and WebP files go as uploaded, metadata included.
 
 ## Troubleshooting
 

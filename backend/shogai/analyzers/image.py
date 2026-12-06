@@ -1,14 +1,19 @@
 """Image analysis (photos, screenshots, scanned documents).
 
 Uses an OpenAI-compatible vision model (SHOGAI_MODEL_VISION) when SHOGAI_VISION_API_KEY
-is set, otherwise Gemini vision (SHOGAI_MODEL_ANALYZE).
+is set, otherwise Gemini vision (SHOGAI_MODEL_ANALYZE). When and where the photo was taken, and on
+which device, come from the file's metadata (shogai.photo_meta); HEIC photos are converted to PNG
+before they are sent (shogai.heic).
 """
 
 from __future__ import annotations
 
-from .. import vision
+import asyncio
+
+from .. import heic, vision
 from ..config import Settings
 from ..gemini import GeminiError, GeminiService
+from ..photo_meta import read_photo_details
 from ..prompts import ANALYZER_SYSTEM, IMAGE_TASK
 from ..schemas import ImageAnalysis
 from .base import AnalysisResult, Item, StatusFn, SubjectContext, render_source_markdown
@@ -19,42 +24,44 @@ async def analyze_image(
 ) -> AnalysisResult:
     if item.path is None or not item.mime_type:
         raise GeminiError("Image item has no file.")
+    details = await asyncio.to_thread(read_photo_details, item.path)
     prompt = ctx.render() + "\n" + IMAGE_TASK.format(
         filename=item.original or item.label, note=item.note or "(none)"
-    )
+    ) + details.prompt()
     system = ANALYZER_SYSTEM.format(language=settings.language)
 
-    if settings.vision_api_key:
-        model = settings.model_vision
-        await status("Looking at the image…")
-        analysis = await vision.analyze_structured(
-            settings,
-            image_url=await vision.image_data_url(item.path, item.mime_type),
-            prompt=prompt,
-            system=system,
-            schema=ImageAnalysis,
-        )
-    else:
-        model = settings.model_analyze
-        part, uploaded = await gem.file_part(item.path, item.mime_type, status)
-        try:
+    async with heic.model_image(item.path, item.mime_type, settings, status) as (path, mime_type):
+        if settings.vision_api_key:
+            model = settings.model_vision
             await status("Looking at the image…")
-            analysis, _ = await gem.generate_structured(
-                model=model,
-                contents=[part, prompt],
-                schema=ImageAnalysis,
+            analysis = await vision.analyze_structured(
+                settings,
+                image_url=await vision.image_data_url(path, mime_type),
+                prompt=prompt,
                 system=system,
-                task="image",
-                thinking=settings.analyze_thinking,
+                schema=ImageAnalysis,
             )
-        finally:
-            await gem.delete_file(uploaded)
+        else:
+            model = settings.model_analyze
+            part, uploaded = await gem.file_part(path, mime_type, status)
+            try:
+                await status("Looking at the image…")
+                analysis, _ = await gem.generate_structured(
+                    model=model,
+                    contents=[part, prompt],
+                    schema=ImageAnalysis,
+                    system=system,
+                    task="image",
+                    thinking=settings.analyze_thinking,
+                )
+            finally:
+                await gem.delete_file(uploaded)
 
     return AnalysisResult(
         item=item,
         analysis=analysis,
-        markdown=render_source_markdown(item, analysis, ctx.name),
+        markdown=render_source_markdown(item, analysis, ctx.name, details=details.markdown()),
         model=model,
-        extra_meta={"image_type": analysis.image_type},
+        extra_meta={"image_type": analysis.image_type, **details.meta()},
         is_portrait=bool(analysis.is_portrait and analysis.about_subject),
     )

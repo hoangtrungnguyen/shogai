@@ -76,6 +76,7 @@ class Settings:
     public_url: str | None  # the address visitors use (e.g. a tunnel), shown in the app
     relay_poll: float  # seconds between syncs with your Shōgai Relay; 0 = only when you press Sync
     usage_log: Path | None = None  # token-usage CSV; None means data_dir/logs/token_usage.csv
+    heic2png: str = ""  # the HEIC -> PNG converter; "" finds it, "off" sends HEIC photos unconverted
 
     def with_overrides(self, **kwargs) -> "Settings":
         return replace(self, **kwargs)
@@ -123,4 +124,5 @@ def load_settings() -> Settings:
         public_url=_env("SHOGAI_PUBLIC_URL", "").rstrip("/") or None,
         relay_poll=float(_env("SHOGAI_RELAY_POLL", "60")),
         usage_log=_resolve_dir(usage_log) if (usage_log := _env("SHOGAI_USAGE_LOG", "")) else None,
+        heic2png=_env("SHOGAI_HEIC2PNG", ""),
     )

@@ -117,6 +117,7 @@ def render_source_markdown(
     fact_check: FactCheck | None = None,
     fact_check_error: str | None = None,
     web: list[dict[str, str]] | None = None,
+    details: list[str] | None = None,
 ) -> str:
     out: list[str] = [f"# {analysis.title}", "", f"**Summary.** {analysis.summary}", ""]
     if item.note:
@@ -124,6 +125,8 @@ def render_source_markdown(
     embeds = _media_embed(item)
     if embeds:
         out += embeds + [""]
+    if details:
+        out += details
     if not analysis.about_subject:
         out += [f"> ⚠️ Gemini judged that this source does not appear to concern {subject_name}.", ""]
 
