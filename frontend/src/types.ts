@@ -229,7 +229,22 @@ export interface ChatMessage {
   content: string;
   tools?: string[];
   error?: string;
+  /** Review chat: the edits the agent made to the stored data while answering. */
+  changes?: Correction[];
 }
+
+/** One edit the review agent made: a passage of profile.md or a source note, a saved note, a removed source. */
+export interface Correction {
+  id: string;
+  kind: "profile" | "source" | "note" | "remove";
+  label: string;
+  source_id: string | null;
+  old: string;
+  new: string;
+  undone: boolean;
+}
+
+export type ReviewEvent = ChatEvent | { type: "change"; change: Correction };
 
 export interface Conversation {
   id: string;

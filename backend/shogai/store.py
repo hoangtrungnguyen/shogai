@@ -839,6 +839,53 @@ class Store:
                 url=url,
             )
 
+    def source_path(self, slug: str, source_id: str) -> Path:
+        record, _ = self.get_source(slug, source_id)
+        return self.person_dir(slug) / SOURCES_DIR / record.filename
+
+    def write_source(self, slug: str, source_id: str, text: str) -> SourceRecord:
+        """Replace a source note (frontmatter and analysis) with edited Markdown; the old one goes to history/."""
+        with self.lock(slug):
+            record, old = self.get_source(slug, source_id)
+            meta, _ = split_frontmatter(text)
+            if str(meta.get("id") or "").strip().lower() != record.id:
+                raise InvalidValue(f"The frontmatter of {record.id} must keep 'id: {record.id}'.")
+            hdir = self.person_dir(slug) / HISTORY_DIR
+            hdir.mkdir(parents=True, exist_ok=True)
+            atomic_write(hdir / f"{record.id}-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.md", old)
+            atomic_write(self.person_dir(slug) / SOURCES_DIR / record.filename, text)
+            self.save_profile(slug, backup=False, touch=False)  # the Source Log shows its title and summary
+            return self.get_source(slug, record.id)[0]
+
+    def trash_source(self, slug: str, source_id: str) -> Path:
+        """Move a source note to the trash (the Source Log drops it); return where it went."""
+        with self.lock(slug):
+            record, _ = self.get_source(slug, source_id)
+            src = self.person_dir(slug) / SOURCES_DIR / record.filename
+            trash = self.trash_dir / f"{slug}-sources"
+            trash.mkdir(parents=True, exist_ok=True)
+            target = trash / f"{now_iso().replace(':', '')}-{record.filename}"
+            shutil.move(str(src), str(target))
+            self.save_profile(slug)
+            return target
+
+    def restore_source(self, slug: str, trashed: Path, filename: str) -> SourceRecord:
+        """Put a source note moved to the trash by `trash_source` back."""
+        with self.lock(slug):
+            self._require(slug)
+            dest = self.person_dir(slug) / SOURCES_DIR / filename
+            if not trashed.is_file():
+                raise NotFound("The removed source is no longer in the trash.")
+            record = self._read_source_record(trashed)
+            if record is None:
+                raise InvalidValue("The removed source has no valid id.")
+            if dest.exists() or any(r.n == record.n for r in self.list_sources(slug)):
+                raise InvalidValue(f"Another source already uses {record.id}; cannot restore it.")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(trashed), str(dest))
+            self.save_profile(slug)
+            return self.get_source(slug, record.id)[0]
+
     def _render_source_log(self, slug: str) -> str:
         records = [r for r in (self._read_source_record(p) for p in self._source_files(slug)) if r]
         records.sort(key=lambda r: r.n)

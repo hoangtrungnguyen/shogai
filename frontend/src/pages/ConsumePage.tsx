@@ -103,9 +103,22 @@ function JobPanel({ job }: { job: TrackedJob }) {
           {job.result.failed.length > 0 && (
             <p className="warn small">{job.result.failed.length} source(s) failed and were skipped.</p>
           )}
-          <Link className="btn primary" to={`/people/${encodeURIComponent(job.person)}`}>
-            Open {job.personName}’s profile <Icon name="arrow" size={16} />
-          </Link>
+          <div className="result-actions">
+            <Link className="btn primary" to={`/people/${encodeURIComponent(job.person)}`}>
+              Open {job.personName}’s profile <Icon name="arrow" size={16} />
+            </Link>
+            {job.result.sources.length > 0 && (
+              <Link
+                className="btn"
+                to={`/people/${encodeURIComponent(job.person)}/review?${new URLSearchParams({
+                  job: job.id,
+                  sources: job.result.sources.map((s) => s.id).join(","),
+                })}`}
+              >
+                <Icon name="chat" size={16} /> Review &amp; correct with AI
+              </Link>
+            )}
+          </div>
         </div>
       )}
       {job.status === "error" && <div className="banner error">{job.error}</div>}

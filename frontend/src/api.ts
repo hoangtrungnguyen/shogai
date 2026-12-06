@@ -1,5 +1,7 @@
 import type {
   ChatEvent,
+  Correction,
+  ReviewEvent,
   GraphData,
   Health,
   UsageSummary,
@@ -123,6 +125,9 @@ export const api = {
     request<{ key: RelayKey; relay: RelayInfo }>("/api/relay/keys", json("POST", { label })),
   relayRevokeKey: (id: string) => request<RelayInfo>(`/api/relay/keys/${encodeURIComponent(id)}`, { method: "DELETE" }),
   relaySync: () => request<RelaySyncResult>("/api/relay/sync", { method: "POST" }),
+  /** Revert one edit the review agent made (refused with 409 while a later edit of the same file stands). */
+  undoCorrection: (id: string) =>
+    request<Correction>(`/api/corrections/${encodeURIComponent(id)}/undo`, { method: "POST" }),
 };
 
 /** What the public page uses: the same routes the public listener serves (read-only). */
@@ -163,11 +168,24 @@ export function mediaUrl(slug: string, path: string): string {
 }
 
 /** POST /api/chat and yield server-sent events as they arrive. */
-export async function* streamChat(
+export function streamChat(
   body: { messages: { role: string; content: string }[]; focus: string[] },
   signal?: AbortSignal,
 ): AsyncGenerator<ChatEvent> {
-  const res = await fetch("/api/chat", { ...json("POST", body), signal });
+  return streamEvents<ChatEvent>("/api/chat", body, signal);
+}
+
+/** The review chat about a person: the agent corrects their profile and source notes as it answers. */
+export function streamReview(
+  slug: string,
+  body: { messages: { role: string; content: string }[]; sources: string[] },
+  signal?: AbortSignal,
+): AsyncGenerator<ReviewEvent> {
+  return streamEvents<ReviewEvent>(`${p(slug)}/review`, body, signal);
+}
+
+async function* streamEvents<T>(url: string, body: unknown, signal?: AbortSignal): AsyncGenerator<T> {
+  const res = await fetch(url, { ...json("POST", body), signal });
   if (!res.ok || !res.body) {
     let detail = res.statusText;
     try {
@@ -193,7 +211,7 @@ export async function* streamChat(
         .filter((line) => line.startsWith("data:"))
         .map((line) => line.slice(5).trimStart())
         .join("\n");
-      if (data) yield JSON.parse(data) as ChatEvent;
+      if (data) yield JSON.parse(data) as T;
     }
   }
 }

@@ -26,6 +26,7 @@ from . import usage
 from .advisor import Advisor
 from .analyzers import Analyzer, Item
 from .config import BUILD_COMMIT, BUILD_DATE, VERSION, Settings, load_settings
+from .corrections import ConflictError, Corrector
 from .gemini import GeminiService, friendly_error
 from .graph import build_graph, link_people
 from .ingest import IngestError, IngestPipeline, IngestRequest, detect_kind, link_kind
@@ -110,6 +111,11 @@ class ChatRequest(BaseModel):
     focus: list[str] = []
 
 
+class ReviewRequest(BaseModel):
+    messages: list[ChatMessage]
+    sources: list[str] = []  # the source ids under review (those a consume just added)
+
+
 class PublicFileWrite(BaseModel):
     markdown: str = Field(max_length=1_000_000)
 
@@ -165,6 +171,7 @@ def create_app(
     jobs = JobManager()
     pipeline = IngestPipeline(store, gem, settings, analyzers=analyzers, synthesizer=synthesizer)
     advisor = Advisor(store, gem, settings)
+    corrector = Corrector(store, gem, settings)
     library = Library(store, gem, settings)
     tmp_root = settings.data_dir / ".tmp"
     folder = PublicFolder(settings.public_root, store.trash_dir)
@@ -211,6 +218,10 @@ def create_app(
     @app.exception_handler(NotFound)
     async def _not_found(_: Request, exc: NotFound):
         return JSONResponse({"detail": str(exc)}, status_code=404)
+
+    @app.exception_handler(ConflictError)
+    async def _conflict(_: Request, exc: ConflictError):
+        return JSONResponse({"detail": str(exc)}, status_code=409)
 
     @app.exception_handler(StoreError)
     async def _store_error(_: Request, exc: StoreError):
@@ -343,11 +354,7 @@ def create_app(
     @app.delete("/api/people/{slug}/sources/{source_id}")
     async def delete_source(slug: str, source_id: str):
         record, _ = store.get_source(slug, source_id)
-        src = store.person_dir(slug) / "sources" / record.filename
-        trash = store.trash_dir / f"{slug}-sources"
-        trash.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(src), str(trash / f"{now_iso().replace(':', '')}-{record.filename}"))
-        store.save_profile(slug)  # refresh the Source Log
+        store.trash_source(slug, record.id)
         return {"deleted": record.id}
 
     @app.get("/api/people/{slug}/media")
@@ -514,6 +521,27 @@ def create_app(
                 yield sse({"type": "error", "message": friendly_error(exc)})
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+    # ------------------------------------------------------------ review chat
+    @app.post("/api/people/{slug}/review")
+    async def review_chat(slug: str, body: ReviewRequest):
+        require_gemini()
+        store.get(slug)
+        messages = [m.model_dump() for m in body.messages]
+
+        async def stream():
+            try:
+                async for event in corrector.chat(slug, messages, body.sources):
+                    yield sse(event)
+            except Exception as exc:  # noqa: BLE001
+                yield sse({"type": "error", "message": friendly_error(exc)})
+
+        return StreamingResponse(stream(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+    @app.post("/api/corrections/{change_id}/undo")
+    def undo_correction(change_id: str):
+        change = corrector.undo(change_id)
+        return change.to_event()["change"]
 
     # ---------------------------------------------------- about me (public)
     # The public routes also live here, so the public page can be tried on localhost (/ask.html).

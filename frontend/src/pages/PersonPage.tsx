@@ -7,6 +7,7 @@ import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { PropertiesCard } from "../components/PropertiesCard";
 import { rememberPerson } from "../recent";
+import { latestBatch } from "../review";
 import { useJobs, usePeople } from "../state";
 import type { MediaFile, Person, SourceDetail, SourceRecord } from "../types";
 import { formatBytes, KIND_META, timeAgo } from "../util";
@@ -224,6 +225,7 @@ export function PersonPage() {
   }, [load, finishedJobs]);
 
   const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
+  const reviewIds = useMemo(() => latestBatch(sources), [sources]);
   const setTab = (t: Tab) => setParams(t === "profile" ? {} : { tab: t });
   const cite = useCallback((id: string) => setParams({ tab: "sources", source: id }), [setParams]);
 
@@ -294,6 +296,15 @@ export function PersonPage() {
           <Link className="btn" to={`/advisor?focus=${encodeURIComponent(slug)}`}>
             <Icon name="chat" size={16} /> Ask advisor
           </Link>
+          {reviewIds.length > 0 && (
+            <Link
+              className="btn"
+              to={`/people/${encodeURIComponent(slug)}/review?sources=${reviewIds.join(",")}`}
+              title={`Chat with the AI to correct what it took from the latest sources (${reviewIds.join(", ")})`}
+            >
+              <Icon name="sparkle" size={16} /> Review AI analysis
+            </Link>
+          )}
           <Link className="btn" to={`/circle?focus=${encodeURIComponent(slug)}`}>
             <Icon name="graph" size={16} /> Show in circle
           </Link>

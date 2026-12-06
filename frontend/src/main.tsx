@@ -10,6 +10,7 @@ import { MePage } from "./pages/MePage";
 import { PeoplePage } from "./pages/PeoplePage";
 import { PersonPage } from "./pages/PersonPage";
 import { RequestsPage } from "./pages/RequestsPage";
+import { ReviewPage } from "./pages/ReviewPage";
 import { UsagePage } from "./pages/UsagePage";
 import { AppProvider } from "./state";
 import "./styles.css";
@@ -35,6 +36,7 @@ function App() {
           <Routes>
             <Route path="/" element={<PeoplePage />} />
             <Route path="/people/:slug" element={<PersonPage />} />
+            <Route path="/people/:slug/review" element={<ReviewPage />} />
             <Route path="/circle" element={<CirclePage />} />
             <Route path="/consume" element={<ConsumePage />} />
             <Route path="/advisor" element={<AdvisorPage />} />

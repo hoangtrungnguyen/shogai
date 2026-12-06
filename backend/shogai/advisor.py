@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 
 from google.genai import types
 
@@ -174,55 +174,87 @@ class Advisor:
 
     # -------------------------------------------------------------------- chat
     async def chat(self, messages: list[dict[str, str]], focus: list[str]) -> AsyncIterator[dict[str, Any]]:
-        contents: list[types.Content] = []
-        for msg in messages[-MAX_HISTORY:]:
-            text = (msg.get("content") or "").strip()
-            if not text:
-                continue
-            role = "model" if msg.get("role") == "assistant" else "user"
-            contents.append(types.Content(role=role, parts=[types.Part(text=text)]))
-        if not contents or contents[-1].role != "user":
-            yield {"type": "error", "message": "The last message must come from the user."}
-            return
+        async for event in tool_chat(
+            self.gem,
+            model=self.settings.model_advisor,
+            thinking=self.settings.advisor_thinking,
+            task="advisor",
+            system=self.system_prompt(focus),
+            declarations=TOOL_DECLARATIONS,
+            messages=messages,
+            execute=lambda name, args: (self.execute_tool(name, args), []),
+            label=self.tool_label,
+        ):
+            yield event
 
-        config = types.GenerateContentConfig(
-            system_instruction=self.system_prompt(focus),
-            tools=[types.Tool(function_declarations=TOOL_DECLARATIONS)],
-            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-        )
-        for _round in range(MAX_TOOL_ROUNDS + 1):
-            stream = await self.gem.stream(
-                model=self.settings.model_advisor,
-                contents=contents,
-                config=config,
-                thinking=self.settings.advisor_thinking,
-                task="advisor",
+
+# A tool runs in a worker thread and returns (response for the model, extra events for the UI).
+ToolExecutor = Callable[[str, dict[str, Any]], tuple[dict[str, Any], list[dict[str, Any]]]]
+
+
+async def tool_chat(
+    gem: GeminiService,
+    *,
+    model: str,
+    thinking: str | None,
+    task: str,
+    system: str,
+    declarations: list[types.FunctionDeclaration],
+    messages: list[dict[str, str]],
+    execute: ToolExecutor,
+    label: Callable[[str, dict[str, Any]], str],
+    max_rounds: int = MAX_TOOL_ROUNDS,
+) -> AsyncIterator[dict[str, Any]]:
+    """Stream a Gemini chat that may call tools: yields text, tool, (extra) and done/error events."""
+    contents: list[types.Content] = []
+    for msg in messages[-MAX_HISTORY:]:
+        text = (msg.get("content") or "").strip()
+        if not text:
+            continue
+        role = "model" if msg.get("role") == "assistant" else "user"
+        contents.append(types.Content(role=role, parts=[types.Part(text=text)]))
+    if not contents or contents[-1].role != "user":
+        yield {"type": "error", "message": "The last message must come from the user."}
+        return
+
+    config = types.GenerateContentConfig(
+        system_instruction=system,
+        tools=[types.Tool(function_declarations=declarations)],
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+    )
+    # The last round has tools switched off, so a long run of lookups still ends with an answer.
+    last_config = config.model_copy(update={"tool_config": types.ToolConfig(
+        function_calling_config=types.FunctionCallingConfig(mode=types.FunctionCallingConfigMode.NONE))})
+    for _round in range(max_rounds + 1):
+        stream = await gem.stream(model=model, contents=contents, config=last_config if _round == max_rounds else config,
+                                  thinking=thinking, task=task)
+        parts: list[types.Part] = []
+        calls: list[types.FunctionCall] = []
+        async for chunk in stream:
+            candidate = (chunk.candidates or [None])[0]
+            if candidate is None or candidate.content is None or not candidate.content.parts:
+                continue
+            for part in candidate.content.parts:
+                parts.append(part)  # keep as-is: thought signatures must round-trip
+                if part.function_call:
+                    calls.append(part.function_call)
+                elif part.text and not part.thought:
+                    yield {"type": "text", "delta": part.text}
+        if not calls:
+            break
+        if _round == max_rounds:
+            yield {"type": "text", "delta": "\n\n_(Stopped: too many lookups in one answer.)_"}
+            break
+        contents.append(types.Content(role="model", parts=parts))
+        responses = []
+        for call in calls:
+            args = dict(call.args or {})
+            yield {"type": "tool", "name": call.name, "label": label(call.name or "", args)}
+            result, events = await asyncio.to_thread(execute, call.name or "", args)
+            for event in events:
+                yield event
+            responses.append(
+                types.Part(function_response=types.FunctionResponse(id=call.id, name=call.name, response=result))
             )
-            parts: list[types.Part] = []
-            calls: list[types.FunctionCall] = []
-            async for chunk in stream:
-                candidate = (chunk.candidates or [None])[0]
-                if candidate is None or candidate.content is None or not candidate.content.parts:
-                    continue
-                for part in candidate.content.parts:
-                    parts.append(part)  # keep as-is: thought signatures must round-trip
-                    if part.function_call:
-                        calls.append(part.function_call)
-                    elif part.text and not part.thought:
-                        yield {"type": "text", "delta": part.text}
-            if not calls:
-                break
-            if _round == MAX_TOOL_ROUNDS:
-                yield {"type": "text", "delta": "\n\n_(Stopped: too many lookups in one answer.)_"}
-                break
-            contents.append(types.Content(role="model", parts=parts))
-            responses = []
-            for call in calls:
-                args = dict(call.args or {})
-                yield {"type": "tool", "name": call.name, "label": self.tool_label(call.name or "", args)}
-                result = await asyncio.to_thread(self.execute_tool, call.name or "", args)
-                responses.append(
-                    types.Part(function_response=types.FunctionResponse(id=call.id, name=call.name, response=result))
-                )
-            contents.append(types.Content(role="user", parts=responses))
-        yield {"type": "done"}
+        contents.append(types.Content(role="user", parts=responses))
+    yield {"type": "done"}
