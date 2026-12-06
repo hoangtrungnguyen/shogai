@@ -261,7 +261,7 @@ One image holds the built UI and the API (http://127.0.0.1:8000). It reads `back
 folder (`./data`), so Docker and the scripts above share the same database. Needs Docker with Compose v2.
 
 ```bash
-./scripts/docker.sh             # deploy this checkout as shogai:<VERSION> (first time: mkdir data)
+./scripts/docker.sh             # deploy the main branch as shogai:<VERSION> (first time: mkdir data)
 ./scripts/docker.sh logs -f     # any other arguments go to `docker compose`
 ./scripts/docker.sh down
 ```
@@ -272,7 +272,12 @@ folder (`./data`), so Docker and the scripts above share the same database. Need
 
 ### Deploys keep your data
 
-`./scripts/docker.sh` deploys in this order and stops at the first problem:
+`./scripts/docker.sh` always deploys the committed `main` branch, whatever branch this folder is on: it builds from a
+temporary checkout of `main` (its code, `VERSION` and `docker-compose.yml`), so your branch and uncommitted changes
+stay as they are and are not deployed. `SHOGAI_DEPLOY_BRANCH` picks another local branch. If GitHub's `main` is ahead
+of your local `main`, it says so and deploys the local one (`git fetch origin main:main` brings it up to date).
+
+It deploys in this order and stops at the first problem:
 
 1. Builds the new image while the current version keeps serving, then checks there's free disk space for the
    backup (up to the data folder's size). If not, it stops here and the current version keeps running.
@@ -302,11 +307,11 @@ an empty database.
 ### Versions
 
 `VERSION` at the repo root is the release version. `./scripts/docker.sh` tags each build `shogai:<VERSION>` (and moves
-`shogai:latest` to it), and stamps the git commit (`-dirty` when the checkout has uncommitted changes) and the build
+`shogai:latest` to it), and stamps the git commit of `main` and the build
 time. The running version shows in the sidebar footer (hover it for commit and build time), in `GET /api/health`
 (`version`, `commit`, `built_at`) and as OCI labels (`docker inspect shogai:0.1.0`).
 
-- **Release:** set `VERSION` (e.g. `0.2.0`), then run `./scripts/docker.sh`. Earlier images stay: `docker images shogai`.
+- **Release:** set `VERSION` (e.g. `0.2.0`) and commit it to `main`, then run `./scripts/docker.sh`. Earlier images stay: `docker images shogai`.
 - `SHOGAI_IMAGE` renames the image (default `shogai`), e.g. `ghcr.io/you/shogai` before `./scripts/docker.sh push`.
 - Plain `docker compose up -d --build` works too, but takes no backup and tags the build `shogai:latest` only,
   without commit or build time.

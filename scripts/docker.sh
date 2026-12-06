@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Docker mode for Shōgai: versioned builds, and deploys that back up the data before anything changes.
 #
-#   ./scripts/docker.sh [deploy]       build shogai:<VERSION>; stop the running version (its running jobs
-#                                      finish first); back up the data folder; start the new version
+#   ./scripts/docker.sh [deploy]       build the main branch as shogai:<VERSION>; stop the running version (its
+#                                      running jobs finish first); back up the data folder; start the new version.
+#                                      The build uses a temporary checkout of main, so this folder's branch and
+#                                      uncommitted changes are left alone (and are not deployed).
 #   ./scripts/docker.sh backup         back up the data folder now
 #   ./scripts/docker.sh restore FILE   stop Shōgai and put a backup in place (the current data is backed up first)
 #   ./scripts/docker.sh logs -f        anything else goes to `docker compose` (ps, down, build, …)
 #
 # Environment: SHOGAI_DATA_PATH (data folder, default ./data), SHOGAI_BACKUP_PATH (default ./backups),
 # SHOGAI_BACKUP_KEEP (newest backups kept, default 20; 0 keeps all), SHOGAI_PORT (default 8000),
-# SHOGAI_PUBLIC_PORT (the public page, default 8001).
+# SHOGAI_PUBLIC_PORT (the public page, default 8001), SHOGAI_DEPLOY_BRANCH (branch to deploy, default main).
 # Run an older image: SHOGAI_VERSION=0.1.0 docker compose up -d --no-build
 set -euo pipefail
 CALLER_DIR="$PWD"
@@ -23,7 +25,12 @@ die() { echo "$*" >&2; exit 1; }
 VERSION="$(tr -d '[:space:]' < VERSION)"
 [[ "$VERSION" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] \
   || die "VERSION must be a valid image tag (letters, digits, '.', '_', '-'), got: '$VERSION'"
+VERSION_OVERRIDE="${SHOGAI_VERSION:-}"
 export SHOGAI_VERSION="${SHOGAI_VERSION:-$VERSION}"
+DEPLOY_BRANCH="${SHOGAI_DEPLOY_BRANCH:-main}"
+
+# docker compose for this checkout; deploy points it at the deployed branch's compose file.
+COMPOSE=(docker compose)
 
 BACKUP_DIR="${SHOGAI_BACKUP_PATH:-backups}"
 case "$BACKUP_DIR" in /*) ;; *) BACKUP_DIR="$ROOT/$BACKUP_DIR" ;; esac
@@ -38,7 +45,7 @@ export SHOGAI_COMMIT SHOGAI_BUILD_DATE
 
 # The host folder mounted at /app/data, exactly as docker compose resolves it.
 require_data_dir() {
-  DATA="$(docker compose config | awk '
+  DATA="$("${COMPOSE[@]}" config | awk '
     /^[[:space:]]*source:/ { src = $0; sub(/^[[:space:]]*source:[[:space:]]*/, "", src) }
     /^[[:space:]]*target:[[:space:]]*\/app\/data[[:space:]]*$/ { found = src }
     END { print found }')"
@@ -48,12 +55,12 @@ require_data_dir() {
 }
 
 has_data() { [ -n "$(ls -A "$DATA")" ]; }
-is_running() { [ -n "$(docker compose ps -q --status running shogai 2>/dev/null)" ]; }
+is_running() { [ -n "$("${COMPOSE[@]}" ps -q --status running shogai 2>/dev/null)" ]; }
 
 # Version of the existing container (running or stopped), if there is one.
 current_version() {
   local id v=""
-  id="$(docker compose ps -a -q shogai 2>/dev/null | head -n 1)" || true
+  id="$("${COMPOSE[@]}" ps -a -q shogai 2>/dev/null | head -n 1)" || true
   [ -n "$id" ] || return 0
   v="$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$id" 2>/dev/null)" || true
   [ "$v" != "<no value>" ] || v=""
@@ -100,33 +107,67 @@ prune() {
 
 stop_running() {
   echo "Stopping Shōgai${1:+ $1}; running jobs get up to 5 minutes to finish…"
-  docker compose stop
+  "${COMPOSE[@]}" stop
+}
+
+# Check out $DEPLOY_BRANCH into a temporary folder (removed on exit) and use it for the build: its code,
+# VERSION and docker-compose.yml. This folder's branch, files and uncommitted changes are not touched.
+checkout_deploy_branch() {
+  git rev-parse --git-dir > /dev/null 2>&1 || die "Deploy builds the $DEPLOY_BRANCH branch, but $ROOT is not a git checkout."
+  git rev-parse --verify --quiet "refs/heads/$DEPLOY_BRANCH^{commit}" > /dev/null \
+    || die "No local branch '$DEPLOY_BRANCH' to deploy (set SHOGAI_DEPLOY_BRANCH)."
+  # Tell, don't change: a main that is behind GitHub is deployed as it is.
+  if git fetch --quiet origin "$DEPLOY_BRANCH" 2> /dev/null; then
+    local behind
+    behind="$(git rev-list --count "$DEPLOY_BRANCH..FETCH_HEAD" 2> /dev/null || echo 0)"
+    [ "$behind" = 0 ] || echo "Note: local $DEPLOY_BRANCH is $behind commit(s) behind origin/$DEPLOY_BRANCH; deploying local $DEPLOY_BRANCH. To include them: git fetch origin $DEPLOY_BRANCH:$DEPLOY_BRANCH"
+  fi
+  if [ "$(git symbolic-ref --quiet --short HEAD 2> /dev/null)" = "$DEPLOY_BRANCH" ] && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    echo "Note: uncommitted changes in this folder are not deployed; only committed $DEPLOY_BRANCH is."
+  fi
+
+  SRC="$(mktemp -d "${TMPDIR:-/tmp}/shogai-deploy.XXXXXX")"
+  trap 'git -C "$ROOT" worktree remove --force "$SRC" 2> /dev/null || rm -rf "$SRC"; git -C "$ROOT" worktree prune 2> /dev/null || true' EXIT
+  git worktree add --quiet --detach "$SRC" "$DEPLOY_BRANCH" || die "Could not check out $DEPLOY_BRANCH for the build."
+  # docker-compose.yml reads backend/.env; the secret is linked, never copied (and .dockerignore keeps it out of the image).
+  ln -s "$ROOT/backend/.env" "$SRC/backend/.env"
+
+  VERSION="$(tr -d '[:space:]' < "$SRC/VERSION")"
+  [[ "$VERSION" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] \
+    || die "VERSION on $DEPLOY_BRANCH must be a valid image tag (letters, digits, '.', '_', '-'), got: '$VERSION'"
+  if [ -n "$VERSION_OVERRIDE" ] && [ "$VERSION_OVERRIDE" != "$VERSION" ]; then
+    die "Deploy builds the version in $DEPLOY_BRANCH's VERSION ($VERSION). To run the existing $VERSION_OVERRIDE image:
+  SHOGAI_VERSION=$VERSION_OVERRIDE docker compose up -d --no-build"
+  fi
+  SHOGAI_VERSION="$VERSION"
+  SHOGAI_COMMIT="$(git rev-parse --short "$DEPLOY_BRANCH")"
+  export SHOGAI_VERSION SHOGAI_COMMIT
+  # The branch's compose file, with relative paths (backend/.env, ./data) resolved in this folder.
+  COMPOSE=(docker compose -f "$SRC/docker-compose.yml" --project-directory "$ROOT")
 }
 
 deploy() {
-  if [ "$SHOGAI_VERSION" != "$VERSION" ]; then
-    die "Deploy builds the version in VERSION ($VERSION). To run the existing $SHOGAI_VERSION image:
-  SHOGAI_VERSION=$SHOGAI_VERSION docker compose up -d --no-build"
-  fi
+  checkout_deploy_branch
   require_data_dir
   local previous archive="" was_running=""
   previous="$(current_version)"
 
-  echo "Building Shōgai $VERSION ($SHOGAI_COMMIT); the running version keeps serving meanwhile…"
-  docker compose build
+  echo "Building Shōgai $VERSION from $DEPLOY_BRANCH ($SHOGAI_COMMIT); the running version keeps serving meanwhile…"
+  # Built from the temporary checkout, so the build context is the branch's committed files only.
+  docker compose -f "$SRC/docker-compose.yml" --project-directory "$SRC" build
 
   if has_data; then require_backup_space; fi
   if is_running; then was_running=1; stop_running "$previous"; fi
   if has_data; then
     if ! archive="$(backup "deploy-${previous:+$previous-}to-$VERSION")"; then
-      [ -z "$was_running" ] || docker compose start
+      [ -z "$was_running" ] || "${COMPOSE[@]}" start
       die "Backup failed, so nothing was deployed${was_running:+ (the previous version is starting again)}; the data folder is unchanged."
     fi
     echo "Backed up data → $archive"
     prune
   fi
 
-  if ! docker compose up -d --wait --wait-timeout 120; then
+  if ! "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout 120; then
     echo >&2
     echo "Shōgai $VERSION did not become healthy. Logs: ./scripts/docker.sh logs --tail 50" >&2
     if [ -n "$archive" ]; then
@@ -136,7 +177,7 @@ deploy() {
     fi
     exit 1
   fi
-  echo "Shōgai $VERSION ($SHOGAI_COMMIT) → http://127.0.0.1:${SHOGAI_PORT:-8000}"
+  echo "Shōgai $VERSION ($DEPLOY_BRANCH $SHOGAI_COMMIT) → http://127.0.0.1:${SHOGAI_PORT:-8000}"
   echo "Public page → http://127.0.0.1:${SHOGAI_PUBLIC_PORT:-8001}"
 }
 
@@ -172,7 +213,7 @@ restore() {
   tar -xzf "$file" -C "$DATA" \
     || die "Restore failed part-way.${safety:+ Your previous data is in $safety:  ./scripts/docker.sh restore '$safety'}"
   echo "Restored $(basename "$file") into $DATA. Shōgai is stopped; start it with one of:"
-  echo "  ./scripts/docker.sh                                         this checkout ($VERSION)"
+  echo "  ./scripts/docker.sh                                         build and start $DEPLOY_BRANCH"
   echo "  SHOGAI_VERSION=<version> docker compose up -d --no-build    an image you built before"
 }
 

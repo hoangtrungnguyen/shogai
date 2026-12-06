@@ -1,6 +1,6 @@
 # Shōgai in Docker: UI + API on http://127.0.0.1:8000, the public page on http://127.0.0.1:8001
 #
-#   ./scripts/docker.sh                  deploy: build shogai:<VERSION>, stop the running version
+#   ./scripts/docker.sh                  deploy main: build shogai:<VERSION>, stop the running version
 #                                        (running jobs finish first), back up the data, start the new one
 #   ./scripts/docker.sh backup           back up the data folder now
 #   ./scripts/docker.sh restore FILE     put a backup back (the current data is backed up first)

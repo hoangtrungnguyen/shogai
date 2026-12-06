@@ -15,7 +15,7 @@ Gemini turns each input into a cited source note and merges them into one Markdo
 cp backend/.env.example backend/.env   # set GEMINI_API_KEY
 ./scripts/dev.sh                       # dev: UI http://localhost:5173, API :8000 (hot reload)
 ./scripts/start.sh                     # single server: UI + API on http://127.0.0.1:8000
-./scripts/docker.sh                    # Docker deploy (backs up data first)
+./scripts/docker.sh                    # Docker deploy of the main branch (backs up data first)
 ./scripts/local.sh                     # from source beside Docker: free ports, relay/public page left to Docker
 ```
 
