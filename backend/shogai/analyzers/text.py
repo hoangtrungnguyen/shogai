@@ -48,6 +48,7 @@ async def analyze_text(
             model=settings.model_analyze,
             contents=contents,
             schema=SourceAnalysis,
+            task="text",
             system=ANALYZER_SYSTEM.format(language=settings.language),
             tools=tools,
             thinking=settings.analyze_thinking,

@@ -12,6 +12,7 @@ import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from datetime import date as Date
+from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
@@ -21,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+from . import usage
 from .advisor import Advisor
 from .analyzers import Analyzer, Item
 from .config import BUILD_COMMIT, BUILD_DATE, VERSION, Settings, load_settings
@@ -242,6 +244,7 @@ def create_app(
             "gemini_configured": gem.configured,
             "models": {
                 "analyze": settings.model_analyze,
+                "image": settings.model_vision if settings.vision_api_key else settings.model_analyze,
                 "synthesize": settings.model_synthesize,
                 "advisor": settings.model_advisor,
             },
@@ -250,6 +253,28 @@ def create_app(
             "data_dir": str(settings.data_dir),
             "people": len(store.list_people()),
         }
+
+    # ------------------------------------------------------------------ usage
+    @app.get("/api/usage")
+    async def token_usage(limit: int = 200, since: str | None = None):
+        """Token usage per model, task, day and hour, plus the most recent calls (newest first).
+
+        `since` (ISO 8601) keeps only calls from that moment on.
+        """
+        start = None
+        if since:
+            try:
+                start = datetime.fromisoformat(since)
+            except ValueError:
+                raise HTTPException(422, "since must be an ISO 8601 date-time.")
+        return await asyncio.to_thread(usage.summary, settings.usage_log_path, max(0, min(limit, 5000)), start)
+
+    @app.get("/api/usage.csv")
+    async def token_usage_csv():
+        path = settings.usage_log_path
+        if not path.exists():
+            raise HTTPException(404, "No model calls logged yet.")
+        return FileResponse(path, media_type="text/csv", filename="token_usage.csv")
 
     # ----------------------------------------------------------------- people
     @app.get("/api/people")

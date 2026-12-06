@@ -43,6 +43,7 @@ async def analyze_academic(
             model=settings.model_analyze,
             contents=contents,
             schema=AcademicExtraction,
+            task="academic",
             system=ANALYZER_SYSTEM.format(language=settings.language),
             tools=tools,
             thinking=settings.analyze_thinking,
@@ -67,6 +68,7 @@ async def analyze_academic(
         )
         fact, fresp = await gem.generate_structured(
             model=settings.model_analyze,
+            task="academic_factcheck",
             contents=FACT_CHECK_TASK.format(
                 paper_title=paper.paper_title,
                 authors=", ".join(paper.authors) or "unknown",

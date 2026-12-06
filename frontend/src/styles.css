@@ -446,6 +446,34 @@ h4 {
   min-width: 0;
 }
 
+/* Models in use: one row each, aligned with the status text (dot 8px + gap 8px). */
+.side-models {
+  flex-basis: 100%;
+  list-style: none;
+  margin: 0;
+  padding: 0 0 2px 16px;
+  display: grid;
+  gap: 3px;
+}
+
+.side-models li {
+  display: grid;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.side-model {
+  color: var(--ink-soft);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-model-uses {
+  font-size: 11px;
+}
+
 /* Own line, aligned with the status text (dot 8px + gap 8px). */
 .side-version {
   flex-basis: 100%;
@@ -1537,6 +1565,389 @@ h4 {
 
 .md tr:last-child td {
   border-bottom: 0;
+}
+
+/* ------------------------------------------------------------------- usage */
+
+.usage-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 28px;
+}
+
+.usage-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+
+.usage-stat-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.usage-stat-value {
+  font-size: 24px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.usage-stat-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.usage-section {
+  margin-bottom: 26px;
+}
+
+.usage-section h2 {
+  font-size: 18px;
+  margin: 0 0 10px;
+}
+
+.usage-section .table-wrap {
+  background: var(--card);
+}
+
+.usage-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13.5px;
+}
+
+.usage-table th,
+.usage-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.usage-table th {
+  background: var(--paper);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.usage-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.usage-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.usage-key {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.usage-provider {
+  display: block;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.usage-errors,
+.usage-error-text {
+  color: var(--bad);
+}
+
+.usage-error-text {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 12px;
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Usage charts. Series colors: dataviz reference slots 1-3 (blue, orange, aqua), validated for
+   colour-blind separation against --card in both themes. Light orange/aqua sit under 3:1 on the
+   card, so every value is also in the tooltip and in the Overview tables. */
+.usage-charts {
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --uc-grid: var(--line);
+  display: grid;
+  gap: 16px;
+  transition: opacity 0.2s;
+}
+
+@media (prefers-color-scheme: dark) {
+  .usage-charts {
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+  }
+}
+
+.usage-charts.refreshing {
+  opacity: 0.6;
+}
+
+.usage-charts > .segmented {
+  justify-self: start;
+  margin-bottom: 0;
+}
+
+.uc-card {
+  position: relative;
+  padding: 16px 18px 18px;
+  min-width: 0;
+}
+
+.uc-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.uc-head h3 {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.uc-sub {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.uc-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+.uc-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.uc-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.uc-grid2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+/* columns over time */
+.uc-plot {
+  position: relative;
+  height: 220px;
+  margin-left: 46px;
+}
+
+.uc-grid {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--uc-grid);
+}
+
+.uc-grid span {
+  position: absolute;
+  right: calc(100% + 8px);
+  top: -8px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.uc-cols {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+
+.uc-col {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  border-radius: 6px 6px 0 0;
+  outline: none;
+}
+
+.uc-col.hover,
+.uc-col:focus-visible {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.uc-vstack {
+  width: min(24px, 70%);
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+}
+
+.uc-vstack .uc-seg {
+  flex-basis: 0;
+  min-height: 1px;
+}
+
+.uc-vstack .uc-seg:last-child {
+  border-radius: 4px 4px 0 0;
+}
+
+.uc-xaxis {
+  display: flex;
+  margin-left: 46px;
+  padding-top: 6px;
+}
+
+.uc-xaxis span {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: visible;
+}
+
+/* horizontal bars */
+.uc-rows {
+  display: grid;
+  gap: 4px;
+}
+
+.uc-row {
+  display: grid;
+  gap: 4px;
+  padding: 6px 8px;
+  margin: 0 -8px;
+  border-radius: 8px;
+  outline: none;
+}
+
+.uc-row.hover,
+.uc-row:focus-visible {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.uc-row-name {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uc-track {
+  position: relative;
+  height: 16px;
+  margin-right: 64px; /* room for the total at the bar's tip (positioned in % of this box) */
+  display: block;
+}
+
+.uc-hstack {
+  display: flex;
+  height: 100%;
+  gap: 2px;
+  min-width: 2px;
+}
+
+.uc-hstack .uc-seg {
+  flex-basis: 0;
+  min-width: 1px;
+}
+
+.uc-hstack .uc-seg:last-child {
+  border-radius: 0 4px 4px 0;
+}
+
+.uc-tip-value {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* tooltip */
+.uc-tip {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  min-width: 160px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+.uc-tip-title {
+  margin-bottom: 6px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.uc-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.uc-tip-row strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.uc-key-line {
+  width: 12px;
+  height: 2px;
+  border-radius: 1px;
+  flex: none;
+}
+
+.uc-tip-foot {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
 }
 
 /* ----------------------------------------------------------------- consume */

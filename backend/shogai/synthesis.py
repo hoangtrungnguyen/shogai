@@ -48,6 +48,7 @@ async def synthesize_profile(
         model=settings.model_synthesize,
         contents=prompt,
         schema=ProfileUpdate,
+        task="synthesize",
         system=SYNTHESIS_SYSTEM.format(name=person.name, language=settings.language),
         thinking=settings.synthesize_thinking,
     )

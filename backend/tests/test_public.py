@@ -19,7 +19,7 @@ class FakeDraftGem:
     def __init__(self):
         self.calls = []
 
-    async def generate_text(self, *, model, contents, system=None, tools=None, thinking=None):
+    async def generate_text(self, *, model, contents, system=None, tools=None, thinking=None, task=""):
         self.calls.append({"contents": contents, "system": system})
         return "  Hi! I work on [your project].\n", None
 

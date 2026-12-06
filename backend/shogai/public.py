@@ -522,6 +522,7 @@ async def draft_reply(gem: "GeminiService", settings: Settings, folder: PublicFo
         contents=contents,
         system=REPLY_DRAFT_SYSTEM.format(owner=owner, notes=folder.context()),
         thinking="low",
+        task="public_reply",
     )
     return text.strip()
 

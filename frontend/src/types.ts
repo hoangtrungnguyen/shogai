@@ -140,11 +140,46 @@ export interface Health {
   commit: string | null;
   built_at: string | null;
   gemini_configured: boolean;
-  models: { analyze: string; synthesize: string; advisor: string };
+  models: { analyze: string; image?: string; synthesize: string; advisor: string };
   language: string;
   keep_media: boolean;
   data_dir: string;
   people: number;
+}
+
+export interface UsageTotals {
+  key: string;
+  calls: number;
+  errors: number;
+  input_tokens: number;
+  output_tokens: number;
+  reasoning_tokens: number;
+  total_tokens: number;
+  duration_ms: number;
+}
+
+export interface UsageCall {
+  timestamp: string;
+  provider: string;
+  model: string;
+  task: string;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  reasoning_tokens: number | null;
+  total_tokens: number | null;
+  duration_ms: number | null;
+  status: "ok" | "error";
+  error: string;
+}
+
+export interface UsageSummary {
+  path: string;
+  overall: UsageTotals;
+  by_model: UsageTotals[];
+  by_task: UsageTotals[];
+  by_day: UsageTotals[];
+  by_hour: UsageTotals[];
+  recent: UsageCall[];
 }
 
 export interface JobSnapshot {

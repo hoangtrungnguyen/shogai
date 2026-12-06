@@ -2,6 +2,7 @@ import type {
   ChatEvent,
   GraphData,
   Health,
+  UsageSummary,
   InfoRequest,
   LibraryData,
   MeInfo,
@@ -61,6 +62,8 @@ const r = (id: string) => `/api/requests/${encodeURIComponent(id)}`;
 
 export const api = {
   health: () => request<Health>("/api/health"),
+  usage: (limit = 200, since?: string) =>
+    request<UsageSummary>(`/api/usage?limit=${limit}${since ? `&since=${encodeURIComponent(since)}` : ""}`),
   people: () => request<PersonSummary[]>("/api/people"),
   person: (slug: string) => request<Person>(p(slug)),
   createPerson: (body: { name: string; relationship?: string; aliases?: string[]; tags?: string[] }) =>

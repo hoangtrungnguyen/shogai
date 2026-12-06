@@ -57,6 +57,9 @@ class Settings:
     model_analyze: str
     model_synthesize: str
     model_advisor: str
+    vision_api_key: str | None  # set -> images go to an OpenAI-compatible vision model instead of Gemini
+    vision_base_url: str
+    model_vision: str
     analyze_thinking: str
     synthesize_thinking: str
     advisor_thinking: str
@@ -72,6 +75,7 @@ class Settings:
     public_port: int  # 0 turns the public listener off
     public_url: str | None  # the address visitors use (e.g. a tunnel), shown in the app
     relay_poll: float  # seconds between syncs with your Shōgai Relay; 0 = only when you press Sync
+    usage_log: Path | None = None  # token-usage CSV; None means data_dir/logs/token_usage.csv
 
     def with_overrides(self, **kwargs) -> "Settings":
         return replace(self, **kwargs)
@@ -79,6 +83,10 @@ class Settings:
     @property
     def public_root(self) -> Path:
         return self.public_dir or self.data_dir / "public"
+
+    @property
+    def usage_log_path(self) -> Path:
+        return self.usage_log or self.data_dir / "logs" / "token_usage.csv"
 
 
 def load_settings() -> Settings:
@@ -96,6 +104,9 @@ def load_settings() -> Settings:
         model_analyze=_env("SHOGAI_MODEL_ANALYZE", "gemini-flash-latest"),
         model_synthesize=_env("SHOGAI_MODEL_SYNTHESIZE", "gemini-flash-latest"),
         model_advisor=_env("SHOGAI_MODEL_ADVISOR", "gemini-flash-latest"),
+        vision_api_key=(os.environ.get("SHOGAI_VISION_API_KEY") or os.environ.get("OFOX_API_KEY") or "").strip() or None,
+        vision_base_url=_env("SHOGAI_VISION_BASE_URL", "https://api.ofox.ai/v1"),
+        model_vision=_env("SHOGAI_MODEL_VISION", "qwen/qwen3.8-flash"),
         analyze_thinking=_env("SHOGAI_ANALYZE_THINKING", "low"),
         synthesize_thinking=_env("SHOGAI_SYNTHESIZE_THINKING", "medium"),
         advisor_thinking=_env("SHOGAI_ADVISOR_THINKING", "medium"),
@@ -111,4 +122,5 @@ def load_settings() -> Settings:
         public_port=int(_env("SHOGAI_PUBLIC_PORT", "8001")),
         public_url=_env("SHOGAI_PUBLIC_URL", "").rstrip("/") or None,
         relay_poll=float(_env("SHOGAI_RELAY_POLL", "60")),
+        usage_log=_resolve_dir(usage_log) if (usage_log := _env("SHOGAI_USAGE_LOG", "")) else None,
     )

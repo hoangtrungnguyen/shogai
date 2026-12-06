@@ -105,7 +105,7 @@ class PromptGem:
     async def file_part(self, path, mime_type, status=None, force_upload=False):
         return f"<{mime_type}>", None
 
-    async def generate_structured(self, *, model, contents, schema, system, thinking=None):
+    async def generate_structured(self, *, model, contents, schema, system, thinking=None, task=""):
         self.prompts.append(contents[1])
         return MediaAnalysis(title="Memo", summary="s", about_subject=True, observations=[]), None
 

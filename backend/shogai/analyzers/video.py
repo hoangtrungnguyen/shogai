@@ -32,6 +32,7 @@ async def analyze_media(
             model=settings.model_analyze,
             contents=[part, prompt],
             schema=MediaAnalysis,
+            task=item.kind,
             system=ANALYZER_SYSTEM.format(language=settings.language),
             thinking=settings.analyze_thinking,
         )

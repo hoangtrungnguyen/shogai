@@ -14,6 +14,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel, ValidationError
 
+from . import usage
 from .config import Settings
 
 T = TypeVar("T", bound=BaseModel)
@@ -129,18 +130,41 @@ class GeminiService:
         return self._client
 
     # ------------------------------------------------------------- generation
+    def _log_usage(self, model: str, task: str, usage_metadata: Any, started: float,
+                   error: BaseException | None = None) -> None:
+        usage.record(
+            self.settings.usage_log_path,
+            provider="gemini",
+            model=model,
+            task=task,
+            tokens=usage.gemini_tokens(usage_metadata),
+            duration_s=time.monotonic() - started,
+            error=error,
+        )
+
+    async def _call(self, model: str, contents: Any, config: types.GenerateContentConfig,
+                    task: str) -> types.GenerateContentResponse:
+        started = time.monotonic()
+        try:
+            resp = await self.client.aio.models.generate_content(model=model, contents=contents, config=config)
+        except Exception as exc:
+            self._log_usage(model, task, None, started, exc)
+            raise
+        self._log_usage(model, task, resp.usage_metadata, started)
+        return resp
+
     async def _generate(self, model: str, contents: Any, config: types.GenerateContentConfig,
-                        thinking: str | None) -> types.GenerateContentResponse:
+                        thinking: str | None, task: str = "") -> types.GenerateContentResponse:
         thinking_cfg = _thinking_config(model, thinking)
         if thinking_cfg is not None:
             config = config.model_copy(update={"thinking_config": thinking_cfg})
         try:
-            return await self.client.aio.models.generate_content(model=model, contents=contents, config=config)
+            return await self._call(model, contents, config, task)
         except genai_errors.ClientError as exc:
             # Some models don't accept thinking_level; retry once without it.
             if thinking_cfg is not None and exc.code == 400 and "thinking" in str(exc).lower():
                 config = config.model_copy(update={"thinking_config": None})
-                return await self.client.aio.models.generate_content(model=model, contents=contents, config=config)
+                return await self._call(model, contents, config, task)
             raise
 
     async def generate_structured(
@@ -153,6 +177,7 @@ class GeminiService:
         tools: list[types.Tool] | None = None,
         thinking: str | None = None,
         temperature: float | None = None,
+        task: str = "",
     ) -> tuple[T, types.GenerateContentResponse]:
         config = types.GenerateContentConfig(
             system_instruction=system,
@@ -161,7 +186,7 @@ class GeminiService:
             tools=tools or None,
             temperature=temperature,
         )
-        resp = await self._generate(model, contents, config, thinking)
+        resp = await self._generate(model, contents, config, thinking, task)
         parsed = resp.parsed
         if isinstance(parsed, schema):
             return parsed, resp
@@ -181,20 +206,42 @@ class GeminiService:
         system: str | None = None,
         tools: list[types.Tool] | None = None,
         thinking: str | None = None,
+        task: str = "",
     ) -> tuple[str, types.GenerateContentResponse]:
         config = types.GenerateContentConfig(system_instruction=system, tools=tools or None)
-        resp = await self._generate(model, contents, config, thinking)
+        resp = await self._generate(model, contents, config, thinking, task)
         text = resp.text
         if not text:
             raise GeminiError(describe_empty_response(resp))
         return text, resp
 
     async def stream(self, *, model: str, contents: Any, config: types.GenerateContentConfig,
-                     thinking: str | None = None):
+                     thinking: str | None = None, task: str = ""):
         thinking_cfg = _thinking_config(model, thinking)
         if thinking_cfg is not None:
             config = config.model_copy(update={"thinking_config": thinking_cfg})
-        return await self.client.aio.models.generate_content_stream(model=model, contents=contents, config=config)
+        started = time.monotonic()
+        try:
+            chunks = await self.client.aio.models.generate_content_stream(model=model, contents=contents, config=config)
+        except Exception as exc:
+            self._log_usage(model, task, None, started, exc)
+            raise
+        return self._logged_stream(chunks, model, task, started)
+
+    async def _logged_stream(self, chunks: Any, model: str, task: str, started: float):
+        """Pass chunks through; log usage once (the last chunk carries the totals)."""
+        last_usage = None
+        error: BaseException | None = None
+        try:
+            async for chunk in chunks:
+                if chunk.usage_metadata is not None:
+                    last_usage = chunk.usage_metadata
+                yield chunk
+        except Exception as exc:
+            error = exc
+            raise
+        finally:
+            self._log_usage(model, task, last_usage, started, error)
 
     # ------------------------------------------------------------------ files
     async def file_part(self, path: Path, mime_type: str, status: StatusFn | None = None,

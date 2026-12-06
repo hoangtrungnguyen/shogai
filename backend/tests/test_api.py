@@ -53,7 +53,7 @@ class FakeGem:
     def __init__(self):
         self.calls = []
 
-    async def stream(self, *, model, contents, config, thinking=None):
+    async def stream(self, *, model, contents, config, thinking=None, task=""):
         self.calls.append(contents)
         round_no = len(self.calls)
 
@@ -291,3 +291,29 @@ def test_user_aliases_survive_a_new_body_and_synthesis(client):
     person = client.get("/api/people/ana").json()
     assert person["aliases"] == ["Bé Na", "Annie"]  # Gemini's alias is added; the user's stays
     assert "Loves tea" in person["body"]
+
+
+def test_usage_endpoint_summarises_the_log(client, settings):
+    from shogai import usage
+
+    assert client.get("/api/usage").json()["overall"]["calls"] == 0
+    assert client.get("/api/usage.csv").status_code == 404
+
+    log = settings.usage_log_path
+    usage.record(log, provider="vision", model="qwen/x", task="image",
+                 tokens={"input_tokens": 100, "output_tokens": 50, "reasoning_tokens": 40, "total_tokens": 150},
+                 duration_s=2)
+    usage.record(log, provider="gemini", model="g", task="synthesize",
+                 tokens={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15})
+    usage.record(log, provider="gemini", model="g", task="advisor", error="boom")
+
+    data = client.get("/api/usage", params={"limit": 2}).json()
+    assert data["overall"]["calls"] == 3 and data["overall"]["errors"] == 1
+    assert data["overall"]["total_tokens"] == 165
+    assert [m["key"] for m in data["by_model"]] == ["vision · qwen/x", "gemini · g"]
+    assert data["by_model"][1]["calls"] == 2
+    assert [r["task"] for r in data["recent"]] == ["advisor", "synthesize"]  # newest first, limited
+    assert data["recent"][0]["input_tokens"] is None
+
+    csv_resp = client.get("/api/usage.csv")
+    assert csv_resp.status_code == 200 and csv_resp.text.startswith("timestamp,provider")

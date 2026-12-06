@@ -89,6 +89,9 @@ export function Sidebar() {
             </span>
           )}
         </NavLink>
+        <NavLink to="/usage" title="Tokens each model call used, from data/logs/token_usage.csv">
+          <Icon name="chart" /> Token usage
+        </NavLink>
       </nav>
 
       <NavLink to="/circle" className="circle-btn" title="See how the people in your circle are linked">
@@ -112,8 +115,18 @@ export function Sidebar() {
       <div className="side-foot" title={health?.data_dir}>
         <span className={`dot ${health?.gemini_configured ? "ok" : "bad"}`} />
         <span className="side-status">
-          {health ? (health.gemini_configured ? `Gemini · ${health.models.analyze}` : "Gemini key missing") : "Backend offline"}
+          {health ? (health.gemini_configured ? "Models" : "Gemini key missing") : "Backend offline"}
         </span>
+        {health && (
+          <ul className="side-models">
+            {modelSet(health.models).map(({ model, uses }) => (
+              <li key={model} title={`${model}: ${uses.join(", ")}`}>
+                <span className="side-model">{model}</span>
+                <span className="side-model-uses">{uses.join(" · ")}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         {health && (
           <span className="side-version" title={buildStamp(health)}>
             v{health.version}
@@ -122,4 +135,22 @@ export function Sidebar() {
       </div>
     </aside>
   );
+}
+
+/** Each distinct model in use, with what it does — e.g. qwen for images, Gemini for the rest. */
+export function modelSet(models: Health["models"]): { model: string; uses: string[] }[] {
+  const roles: [string | undefined, string][] = [
+    [models.image ?? models.analyze, "images"],
+    [models.analyze, "notes, video, audio, papers"],
+    [models.synthesize, "profiles"],
+    [models.advisor, "chat"],
+  ];
+  const out: { model: string; uses: string[] }[] = [];
+  for (const [model, use] of roles) {
+    if (!model) continue;
+    const entry = out.find((e) => e.model === model);
+    if (entry) entry.uses.push(use);
+    else out.push({ model, uses: [use] });
+  }
+  return out;
 }

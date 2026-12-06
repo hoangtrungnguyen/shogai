@@ -308,6 +308,7 @@ class Library:
             model=self.settings.model_analyze,
             contents=LIBRARY_TASK.format(notes="\n\n".join(blocks)),
             schema=LibraryExtraction,
+            task="library",
             system=LIBRARY_SYSTEM.format(language=self.settings.language),
             thinking="medium",
         )

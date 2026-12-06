@@ -10,6 +10,7 @@ import { MePage } from "./pages/MePage";
 import { PeoplePage } from "./pages/PeoplePage";
 import { PersonPage } from "./pages/PersonPage";
 import { RequestsPage } from "./pages/RequestsPage";
+import { UsagePage } from "./pages/UsagePage";
 import { AppProvider } from "./state";
 import "./styles.css";
 
@@ -40,6 +41,7 @@ function App() {
             <Route path="/resources" element={<LibraryPage />} />
             <Route path="/me" element={<MePage />} />
             <Route path="/requests" element={<RequestsPage />} />
+            <Route path="/usage" element={<UsagePage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </main>

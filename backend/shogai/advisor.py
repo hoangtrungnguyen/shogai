@@ -196,6 +196,7 @@ class Advisor:
                 contents=contents,
                 config=config,
                 thinking=self.settings.advisor_thinking,
+                task="advisor",
             )
             parts: list[types.Part] = []
             calls: list[types.FunctionCall] = []
