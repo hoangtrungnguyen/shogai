@@ -292,6 +292,18 @@ Peak RAM by context size (weights included), all 13 behaviour cases passing at e
 
 `python3 scripts/local-llm-bench.py --ctx 4096,8192,16384,32768` repeats this; each size gets a fresh server.
 
+**Internet tools.** While this computer is online, the local model gets `open_url` (read a web page) and, when a
+search provider is set up, `web_search`. Offline, it gets neither and answers from what it knows. Search providers,
+first one set wins: `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`, `SHOGAI_SEARXNG_URL` (your own SearXNG), or
+`SHOGAI_WEB_CONTACT` (your email or URL), which turns on Wikipedia search because Wikimedia requires contact details
+in the User-Agent. Only public internet addresses can be opened: links to this computer (including this app's API on
+`:8000`) or the local network are refused at every redirect. Queries and opened links leave your machine;
+`SHOGAI_LOCAL_WEB=off` turns the tools off.
+
+```bash
+cd backend && uv run python -m shogai.local_llm "What is Hội An known for?"
+```
+
 ## Run with Docker
 
 One image holds the built UI and the API (http://127.0.0.1:8000). It reads `backend/.env` and mounts the data

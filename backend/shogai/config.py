@@ -77,6 +77,13 @@ class Settings:
     relay_poll: float  # seconds between syncs with your Shōgai Relay; 0 = only when you press Sync
     usage_log: Path | None = None  # token-usage CSV; None means data_dir/logs/token_usage.csv
     heic2png: str = ""  # the HEIC -> PNG converter; "" finds it, "off" sends HEIC photos unconverted
+    local_llm_url: str = "http://127.0.0.1:8095/v1"  # the local model (./scripts/local-llm.sh)
+    local_web: str = "auto"  # internet tools for the local model: "auto" = while online, "off" = never
+    brave_search_key: str | None = None  # web_search providers, first one set wins; else Wikipedia with a contact
+    tavily_key: str | None = None
+    searxng_url: str | None = None
+    wikipedia_lang: str = "en"
+    web_contact: str | None = None  # your email or URL in the User-Agent (Wikimedia requires one); never sent unset
 
     def with_overrides(self, **kwargs) -> "Settings":
         return replace(self, **kwargs)
@@ -125,4 +132,11 @@ def load_settings() -> Settings:
         relay_poll=float(_env("SHOGAI_RELAY_POLL", "60")),
         usage_log=_resolve_dir(usage_log) if (usage_log := _env("SHOGAI_USAGE_LOG", "")) else None,
         heic2png=_env("SHOGAI_HEIC2PNG", ""),
+        local_llm_url=_env("SHOGAI_LOCAL_LLM_URL", "http://127.0.0.1:8095/v1"),
+        local_web=_env("SHOGAI_LOCAL_WEB", "auto").lower(),
+        brave_search_key=os.environ.get("BRAVE_SEARCH_API_KEY", "").strip() or None,
+        tavily_key=os.environ.get("TAVILY_API_KEY", "").strip() or None,
+        searxng_url=os.environ.get("SHOGAI_SEARXNG_URL", "").strip() or None,
+        wikipedia_lang=_env("SHOGAI_WIKIPEDIA_LANG", "en"),
+        web_contact=os.environ.get("SHOGAI_WEB_CONTACT", "").strip() or None,
     )
