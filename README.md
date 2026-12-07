@@ -263,6 +263,27 @@ Frontend tests (name search; Node ≥ 22.18 runs the TypeScript as is):
 cd frontend && npm test
 ```
 
+### Local AI model (work in progress, offline)
+
+A local model will take over from Gemini for private, offline use (TSK-002). The runtime is llama.cpp's
+`llama-server` serving Qwen3.5-0.8B (Q4_K_M, 533 MB) through an OpenAI-compatible API, capped to stay under
+**1 GB of RAM**. The app does not call it yet.
+
+```bash
+brew install llama.cpp
+./scripts/local-llm.sh                    # downloads the model once to ~/.cache/shogai/models, serves http://127.0.0.1:8095/v1
+python3 scripts/local-llm-bench.py        # RAM and tokens/sec of the running server
+```
+
+The script caps memory: an 8k-token context (`SHOGAI_LOCAL_LLM_CTX`), one slot, no extra prompt cache in RAM,
+two context checkpoints and thinking turned off (`SHOGAI_LOCAL_LLM_REASONING=on` turns it on). Port 8090 belongs to
+the relay container, hence 8095 (`SHOGAI_LOCAL_LLM_PORT`). Extra arguments go to `llama-server`.
+
+Measured on an Apple M4 (16 GB), Metal: 887 MB at most (379 MB peak footprint + 508 MB of weights mapped from the
+GGUF file, which Activity Monitor does not show), about 45 tokens/s generated, about 500 tokens/s on a
+6.5k-token prompt, and valid JSON for a Vietnamese note under a JSON schema 3/3 times. CPU only
+(`--n-gpu-layers 0`) is slower and goes over 1 GB; loading without mmap (`--load-mode none`) peaks at 1 GB.
+
 ## Run with Docker
 
 One image holds the built UI and the API (http://127.0.0.1:8000). It reads `backend/.env` and mounts the data
