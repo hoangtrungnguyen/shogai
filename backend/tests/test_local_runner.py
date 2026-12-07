@@ -101,6 +101,15 @@ def test_reasons_it_cannot_run_here(settings, tmp_path, fake_script, monkeypatch
     assert "brew install llama.cpp" in LocalRunner(settings, script=fake_script).unavailable()
 
 
+def test_in_docker_it_points_to_the_host(settings, fake_script):
+    docker = LocalRunner(settings.with_overrides(local_llm_url="http://host.docker.internal:8095/v1"),
+                         script=fake_script)
+    assert "runs in Docker" in docker.unavailable()
+    assert not docker.state()["can_manage"]
+    with pytest.raises(RunnerError, match="stop it there"):
+        docker.stop()
+
+
 def test_api_starts_reports_and_stops(settings, fake_script, monkeypatch):
     monkeypatch.setattr(model_choices, "local_status", offline)
     monkeypatch.setattr(local_runner, "SCRIPT", fake_script)

@@ -30,6 +30,12 @@ services:
       # The public page listens on all interfaces inside the container; `ports` below decides who reaches it.
       SHOGAI_PUBLIC_HOST: 0.0.0.0
       SHOGAI_PUBLIC_PORT: "8001"
+      # The local AI model (./scripts/local-llm.sh) runs on the host, not in the image; the container reaches it
+      # through host.docker.internal. Docker Desktop (Mac, Windows) forwards that to the host's 127.0.0.1.
+      # On Linux it reaches the host's bridge address, so llama-server must listen there too (not just 127.0.0.1).
+      SHOGAI_LOCAL_LLM_URL: http://host.docker.internal:${SHOGAI_LOCAL_LLM_PORT:-8095}/v1
+    extra_hosts:
+      - "host.docker.internal:host-gateway" # built in on Docker Desktop; needed on Linux
     ports:
       # Localhost only: the app has no login and holds personal data.
       - "127.0.0.1:${SHOGAI_PORT:-8000}:8000"

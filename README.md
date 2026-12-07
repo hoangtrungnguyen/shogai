@@ -248,7 +248,8 @@ Next to a running Docker deployment (same data folder, no port clashes):
 It starts from 8000 (API) and 5173 (UI) and moves up past any port in use or published by a Docker container,
 then prints the URLs. While the Docker container runs, the local copy turns off its relay sync and public page
 (`SHOGAI_RELAY_POLL=0`, `SHOGAI_PUBLIC_PORT=0`), so the container keeps doing both. Set
-`SHOGAI_LOCAL_API_PORT` / `SHOGAI_LOCAL_UI_PORT` to start the search somewhere else.
+`SHOGAI_LOCAL_API_PORT` / `SHOGAI_LOCAL_UI_PORT` to start the search somewhere else. If a job is set to the local
+AI model and it isn't running, `local.sh` starts it in the background first (see *Local AI model*).
 
 Tests (offline; Gemini is faked):
 
@@ -293,6 +294,12 @@ saved and used for the next start. The app runs `./scripts/local-llm.sh` for you
 `data/logs/local-llm.log`); the model keeps running when the backend stops, so use *Stop* to free its memory. Only a
 `llama-server` on the model's port is ever stopped. The backend reads the size from the running server and sizes
 its prompts to it, so a server you start yourself with `SHOGAI_LOCAL_LLM_CTX` is followed too.
+
+`./scripts/local.sh` and `./scripts/docker.sh` (deploy) start the model for you when a job is set to it (Models page
+or `backend/.env`) and nothing listens on its port yet: `./scripts/local-llm.sh ensure` launches it in the
+background at the context size saved on the Models page, logging to `data/logs/local-llm.log`. It keeps running
+after Ctrl-C or a redeploy, shared by Docker and the scripts; *Stop* on the Models page (or
+`pkill -f 'llama-server --model'`) ends it. `SHOGAI_LOCAL_LLM_AUTOSTART=off` never starts it, `on` always does.
 
 The defaults come from `backend/.env`:
 
@@ -373,6 +380,10 @@ folder (`./data`), so Docker and the scripts above share the same database. Need
 - The ports are published on `127.0.0.1` only: 8000 for the app, 8001 for the public page. Stop
   `./scripts/start.sh` first, or pick other ports: `SHOGAI_PORT=8080 SHOGAI_PUBLIC_PORT=8081 ./scripts/docker.sh`.
 - On Linux, the data folder must be writable by uid 1000 (or set `user:` in `docker-compose.yml`).
+- The local AI model is not in the image: it runs on the host (`./scripts/local-llm.sh`, which deploy starts when a
+  job is set to it), and the container reaches it at `http://host.docker.internal:8095/v1`. The Models page in Docker
+  switches jobs and shows the model's state, but can't start, stop or resize it: do that on the host. This works as
+  is on Docker Desktop (Mac, Windows); on Linux, `llama-server` must also listen on the Docker bridge address.
 
 ### Deploys keep your data
 
@@ -429,6 +440,7 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `SHOGAI_PROVIDER_<JOB>` | — | Per job: `TEXT`, `IMAGE`, `SYNTHESIZE`, `ADVISOR`, `REVIEW`, `LIBRARY`, `REPLY` = `gemini` or `local` |
 | `SHOGAI_LOCAL_LLM_URL` | `http://127.0.0.1:8095/v1` | The local model's API (`./scripts/local-llm.sh`) |
 | `SHOGAI_LOCAL_LLM_CTX` | `8192` | Its context window; set the same value for the script and the backend |
+| `SHOGAI_LOCAL_LLM_AUTOSTART` | `auto` | Whether `local.sh` / `docker.sh` start the local model: `auto` (when a job uses it), `on`, `off` |
 | `SHOGAI_MODEL_ANALYZE` | `gemini-flash-latest` | Image / text / video / audio / paper analysis + fact-check |
 | `SHOGAI_MODEL_SYNTHESIZE` | `gemini-flash-latest` | Merging sources into `profile.md` |
 | `SHOGAI_MODEL_ADVISOR` | `gemini-flash-latest` | Chat agent (e.g. `gemini-pro-latest` for deeper answers) |

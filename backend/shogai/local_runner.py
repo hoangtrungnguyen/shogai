@@ -21,6 +21,8 @@ from .config import PROJECT_DIR, Settings
 
 SCRIPT = PROJECT_DIR / "scripts" / "local-llm.sh"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+DOCKER_HOST = "host.docker.internal"
+IN_DOCKER = Path("/.dockerenv").exists()
 
 # Context sizes offered on the Models page, with the peak RAM measured for each (VisionPsy2-850M with its vision
 # projector, Apple M4, Metal; weights included). The budget is 1 GB.
@@ -72,10 +74,17 @@ class LocalRunner:
             return None
         return url.port or (443 if url.scheme == "https" else 80)
 
+    def _elsewhere(self, verb: str) -> str:
+        """Why the model at SHOGAI_LOCAL_LLM_URL can't be managed from here."""
+        if IN_DOCKER or urlparse(self.settings.local_llm_url).hostname == DOCKER_HOST:
+            return (f"Shōgai runs in Docker and the local model on the host computer, so {verb} it there: "
+                    "./scripts/docker.sh deploy and ./scripts/local.sh start it when a job uses it.")
+        return f"SHOGAI_LOCAL_LLM_URL points to another machine; {verb} the model there."
+
     def unavailable(self) -> str | None:
         """Why the app can't start the local model here, or None."""
         if self.port is None:
-            return "SHOGAI_LOCAL_LLM_URL points to another machine; start the model there."
+            return self._elsewhere("start")
         if not self.script.is_file():
             return f"{self.script.name} is missing (the app runs from a build without the scripts folder)."
         if shutil.which("llama-server") is None:
@@ -106,7 +115,7 @@ class LocalRunner:
     def stop(self) -> None:
         """Stop the local model: the process this backend started, and any llama-server on the port."""
         if self.port is None:
-            raise RunnerError("SHOGAI_LOCAL_LLM_URL points to another machine; stop the model there.")
+            raise RunnerError(self._elsewhere("stop"))
         with self._lock:
             self._stop()
 

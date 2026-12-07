@@ -12,6 +12,9 @@
 # Environment: SHOGAI_DATA_PATH (data folder, default ./data), SHOGAI_BACKUP_PATH (default ./backups),
 # SHOGAI_BACKUP_KEEP (newest backups kept, default 20; 0 keeps all), SHOGAI_PORT (default 8000),
 # SHOGAI_PUBLIC_PORT (the public page, default 8001), SHOGAI_DEPLOY_BRANCH (branch to deploy, default main).
+# The local AI model runs on this Mac, not in the container: deploy starts it if a job is set to it
+# (./scripts/local-llm.sh ensure; SHOGAI_LOCAL_LLM_AUTOSTART=off to skip), and the container reaches it at
+# host.docker.internal.
 # Run an older image: SHOGAI_VERSION=0.1.0 docker compose up -d --no-build
 set -euo pipefail
 CALLER_DIR="$PWD"
@@ -166,6 +169,10 @@ deploy() {
     echo "Backed up data → $archive"
     prune
   fi
+
+  # The local model lives on the host (no llama.cpp in the image); start it if a job uses it.
+  [ ! -x "$ROOT/scripts/local-llm.sh" ] || SHOGAI_DATA_DIR="$DATA" "$ROOT/scripts/local-llm.sh" ensure \
+    || echo "The local model did not start; jobs set to it will fail (see the Models page)." >&2
 
   if ! "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout 120; then
     echo >&2

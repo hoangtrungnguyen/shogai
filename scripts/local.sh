@@ -11,6 +11,10 @@
 # Data: the same data folder as Docker (SHOGAI_DATA_DIR, default ./data). While the Docker container
 # runs, this copy leaves the relay sync and the public page to it (SHOGAI_RELAY_POLL=0,
 # SHOGAI_PUBLIC_PORT=0), so requests are not synced twice and the public port stays Docker's.
+#
+# Local AI model: if a job is set to it (Models page, or SHOGAI_PROVIDER*=local in backend/.env) and it isn't
+# running, it is started in the background (./scripts/local-llm.sh ensure). It keeps running after Ctrl-C, shared
+# with Docker; stop it on the Models page. SHOGAI_LOCAL_LLM_AUTOSTART=off never starts it, =on always does.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -73,6 +77,8 @@ fi
 CARGO="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
 [ -x "$CARGO" ] && { "$CARGO" build --quiet --release --manifest-path heic2png/Cargo.toml \
   || echo "heic2png did not build: HEIC photos are sent unconverted"; }
+
+./scripts/local-llm.sh ensure || echo "The local model did not start; jobs set to it will fail (see the Models page)."
 
 trap 'kill 0' EXIT INT TERM
 

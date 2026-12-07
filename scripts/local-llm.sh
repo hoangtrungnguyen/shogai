@@ -7,6 +7,8 @@
 #   ./scripts/local-llm.sh            download the model if missing, then run the server (foreground)
 #   ./scripts/local-llm.sh download   only download the model
 #   ./scripts/local-llm.sh serve ARGS  extra llama-server flags, e.g. --n-gpu-layers 0 (CPU only)
+#   ./scripts/local-llm.sh ensure     start it in the background if a job is set to the local model and it isn't
+#                                     running yet (used by local.sh and docker.sh); it keeps running afterwards
 #   python3 scripts/local-llm-bench.py  measure RAM and tokens/sec of the running server
 #
 # Needs llama.cpp: brew install llama.cpp
@@ -20,6 +22,7 @@
 #   SHOGAI_LOCAL_LLM_IMAGE_TOKENS  most tokens one image may take (default 1024); big photos are scaled down to fit
 #   SHOGAI_LOCAL_LLM_REASONING  on | off (default off: faster, and structured JSON needs no thinking)
 #   SHOGAI_LOCAL_LLM_THINK_BUDGET  most thinking tokens when a request turns thinking on (default 512)
+#   SHOGAI_LOCAL_LLM_AUTOSTART  for ensure: auto (default: only when a job uses the local model) | on | off
 set -euo pipefail
 
 die() { echo "$*" >&2; exit 1; }
@@ -27,9 +30,9 @@ die() { echo "$*" >&2; exit 1; }
 MODE="${1:-serve}"
 [ $# -gt 0 ] && shift
 case "$MODE" in
-  serve | download) ;;
-  -h | --help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-  *) die "Unknown mode '$MODE' (use: serve, download)" ;;
+  serve | download | ensure) ;;
+  -h | --help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  *) die "Unknown mode '$MODE' (use: serve, download, ensure)" ;;
 esac
 
 REPO="qvac/VisionPsy2-850M-GGUF"
@@ -44,6 +47,69 @@ CTX="${SHOGAI_LOCAL_LLM_CTX:-8192}"
 IMAGE_TOKENS="${SHOGAI_LOCAL_LLM_IMAGE_TOKENS:-1024}"
 REASONING="${SHOGAI_LOCAL_LLM_REASONING:-off}"
 THINK_BUDGET="${SHOGAI_LOCAL_LLM_THINK_BUDGET:-512}"
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+# ---------------------------------------------------------------- ensure
+# Does any job run on the local model (the Models page's choice, else backend/.env)? Prints "yes"/"no", the
+# context size picked on the Models page ("-" if none) and SHOGAI_LOCAL_LLM_AUTOSTART (backend/.env, else the shell).
+wanted() {
+  python3 - "$ROOT/backend/.env" "$1/settings/models.json" <<'PY'
+import json, os, sys
+
+JOBS = ("text", "image", "synthesize", "advisor", "review", "library", "reply")
+env = dict(os.environ)
+try:  # backend/.env wins over the shell, as in the backend (load_dotenv with override=True)
+    for line in open(sys.argv[1], encoding="utf-8"):
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            env[key.strip().removeprefix("export ").strip()] = value.split(" #")[0].strip().strip("'\"")
+except OSError:
+    pass
+try:
+    saved = json.load(open(sys.argv[2], encoding="utf-8"))
+except (OSError, ValueError):
+    saved = {}
+providers = saved.get("providers") or {}
+default = (env.get("SHOGAI_PROVIDER") or "gemini").lower()
+local = any((providers.get(j) or env.get(f"SHOGAI_PROVIDER_{j.upper()}") or default).lower() == "local" for j in JOBS)
+context = (saved.get("local") or {}).get("context")
+print("yes" if local else "no", context if isinstance(context, int) else "-",
+      (env.get("SHOGAI_LOCAL_LLM_AUTOSTART") or "auto").lower())
+PY
+}
+
+ensure() {
+  local data="${SHOGAI_DATA_DIR:-data}" want context autostart log
+  case "$data" in /*) ;; *) data="$ROOT/$data" ;; esac
+  if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t > /dev/null 2>&1; then
+    echo "Local model: already running on :$PORT"
+    return 0
+  fi
+  read -r want context autostart < <(wanted "$data")
+  case "$autostart" in auto | on) ;; off) return 0 ;; *) die "SHOGAI_LOCAL_LLM_AUTOSTART must be auto, on or off" ;; esac
+  if [ "$autostart" = auto ] && [ "$want" != yes ]; then
+    return 0  # no job uses it: don't take 1 GB of RAM
+  fi
+  if ! command -v llama-server > /dev/null; then
+    echo "Local model: not started; llama.cpp is not installed (brew install llama.cpp)" >&2
+    return 0
+  fi
+  [ "$context" = - ] || export SHOGAI_LOCAL_LLM_CTX="$context"  # the size picked on the Models page
+  mkdir -p "$data/logs"
+  log="$data/logs/local-llm.log"
+  # A session of its own, so the caller's Ctrl-C (local.sh kills its process group) leaves it running,
+  # like a start from the Models page. Stop it there, or: pkill -f 'llama-server --model'
+  python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$ROOT/scripts/local-llm.sh" serve \
+    < /dev/null > "$log" 2>&1 &
+  echo "Local model: starting on http://127.0.0.1:$PORT (context ${SHOGAI_LOCAL_LLM_CTX:-$CTX}; log $log)"
+}
+
+if [ "$MODE" = ensure ]; then
+  ensure
+  exit 0
+fi
 
 file_size() { stat -f %z "$1" 2>/dev/null || stat -c %s "$1"; }
 sha256() { { shasum -a 256 "$1" 2>/dev/null || sha256sum "$1"; } | cut -d' ' -f1; }
