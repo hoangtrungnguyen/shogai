@@ -18,6 +18,7 @@ from . import local_llm
 from .advisor import tool_chat
 from .config import Settings
 from .gemini import GeminiService
+from .observations import ObservationItem, section_bounds, replace_observations
 from .prompts import CORRECTION_SYSTEM
 from .store import (
     SOURCE_LOG_HEADING,
@@ -150,6 +151,15 @@ def _profile_key(raw: str) -> tuple[Any, str]:
     return sorted(meta.items(), key=lambda kv: kv[0]), strip_source_log(body).strip()
 
 
+def _observation_text(markdown: str) -> str:
+    """The observations section without the "corrected on" stamp, to compare and to show as a diff."""
+    bounds = section_bounds(markdown)
+    if not bounds:
+        return ""
+    lines = markdown[bounds[0] : bounds[2]].splitlines()
+    return "\n".join(line for line in lines if not line.startswith("_Corrected by the user on ")).strip()
+
+
 class Corrector:
     def __init__(self, store: Store, gem: GeminiService, settings: Settings):
         self.store = store
@@ -265,6 +275,20 @@ class Corrector:
         change = self._record(Change(id="", slug=slug, kind="remove", label=f"Removed source {record.id}",
                                      source_id=record.id, old=record.title, path=trashed, filename=record.filename))
         return {"ok": True, "removed": record.id, "change_id": change.id}, [change.to_event()]
+
+    def set_observations(self, slug: str, sid: str, observations: list[ObservationItem]) -> Change | None:
+        """The user's own correction of a source's observations (made in the app, not by the agent): undoable
+        like the agent's edits. None when nothing changed."""
+        with self.store.lock(slug):
+            record, before = self.store.get_source(slug, sid)
+            edited = replace_observations(before, observations)
+            if _observation_text(edited) == _observation_text(before):
+                return None
+            self.store.write_source(slug, record.id, edited)
+            after = self.store.source_path(slug, record.id).read_text(encoding="utf-8")
+        return self._record(Change(id="", slug=slug, kind="source", label=f"Corrected the observations of {record.id}",
+                                   source_id=record.id, old=_observation_text(before), new=_observation_text(after),
+                                   before=before, after=after))
 
     def _record(self, change: Change) -> Change:
         with self._lock:

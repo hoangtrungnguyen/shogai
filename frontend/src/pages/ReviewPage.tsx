@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, imageUrl, streamReview } from "../api";
+import { ChangeCard } from "../components/ChangeCard";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { useJobs, usePeople } from "../state";
 import type { ChatMessage, Correction, Person, SourceDetail } from "../types";
-import { forModel, latestBatch, trimDiff } from "../review";
+import { forModel, latestBatch } from "../review";
 import { KIND_META } from "../util";
 
 const STORE_PREFIX = "shogai.review.";
@@ -29,54 +30,6 @@ function save(key: string, messages: ChatMessage[]) {
   } catch {
     /* storage full or blocked: the chat still works, it just isn't kept */
   }
-}
-
-function ChangeCard({ change, onUndo }: { change: Correction; onUndo: (c: Correction) => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const showDiff = change.kind === "profile" || change.kind === "source";
-  const diff = useMemo(() => (showDiff ? trimDiff(change.old, change.new) : null), [showDiff, change.old, change.new]);
-  return (
-    <div className={`change-card ${change.undone ? "undone" : ""}`}>
-      <div className="change-head">
-        <Icon name={change.kind === "remove" ? "trash" : change.kind === "note" ? "text" : "edit"} size={14} />
-        <span className="grow strong">{change.label}</span>
-        {change.undone ? (
-          <span className="muted small">undone</span>
-        ) : (
-          <button
-            type="button"
-            className="btn ghost small"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              setError(undefined);
-              try {
-                await onUndo(change);
-              } catch (e) {
-                setError(errMsg(e));
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            <Icon name="back" size={13} /> {busy ? "Undoing…" : "Undo"}
-          </button>
-        )}
-      </div>
-      {showDiff && diff && (
-        <div className="diff">
-          {diff.before > 0 && <span className="muted">… {diff.before} unchanged line{diff.before === 1 ? "" : "s"}</span>}
-          {diff.old && <del>{diff.old}</del>}
-          {diff.new && <ins>{diff.new}</ins>}
-          {diff.after > 0 && <span className="muted">… {diff.after} unchanged line{diff.after === 1 ? "" : "s"}</span>}
-        </div>
-      )}
-      {change.kind === "note" && change.new && <div className="diff"><ins>{change.new}</ins></div>}
-      {change.kind === "remove" && change.old && <div className="diff"><del>{change.old}</del></div>}
-      {error && <p className="warn small">{error}</p>}
-    </div>
-  );
 }
 
 function SourceCard({ slug, source }: { slug: string; source: SourceDetail }) {

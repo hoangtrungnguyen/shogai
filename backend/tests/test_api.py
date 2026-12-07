@@ -170,6 +170,8 @@ def test_ingest_end_to_end_with_partial_failure(client):
     result = job["result"]
     assert [s["id"] for s in result["sources"]] == ["s1", "s2", "s3", "s4"]
     assert [f["id"] for f in result["failed"]] == ["i3"]  # broken.png
+    items = [s["item"] for s in result["sources"]]  # each note names the consumed item it came from
+    assert len(set(items)) == 4 and "i3" not in items
     assert SYNTH_CALLS == [["s1", "s2", "s3", "s4"]]
 
     person = client.get("/api/people/ana").json()

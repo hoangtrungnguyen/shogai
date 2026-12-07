@@ -32,6 +32,7 @@ from .gemini import GeminiService, friendly_error
 from .graph import build_graph, link_people
 from .ingest import IngestError, IngestPipeline, IngestRequest, detect_kind, link_kind
 from .jobs import JobManager
+from .observations import ObservationItem, corrected_on, parse_observations
 from .library import Library
 from .properties import migrate_properties
 from .public import (
@@ -123,6 +124,14 @@ class LocalStartBody(BaseModel):
 class ReviewRequest(BaseModel):
     messages: list[ChatMessage]
     sources: list[str] = []  # the source ids under review (those a consume just added)
+
+
+class IntentionWrite(BaseModel):
+    markdown: str = Field(max_length=100_000)
+
+
+class ObservationsWrite(BaseModel):
+    observations: list[ObservationItem] = Field(max_length=300)
 
 
 class PublicFileWrite(BaseModel):
@@ -367,6 +376,11 @@ def create_app(
         """Replace the nicknames; they are tidied, and the person's own name is left out."""
         return store.set_aliases(slug, body.aliases).to_dict()
 
+    @app.put("/api/people/{slug}/intention")
+    def put_intention(slug: str, body: IntentionWrite):
+        """Save the user's intention for this relationship (people/<slug>/intention.md); empty removes it."""
+        return store.set_intention(slug, body.markdown).to_dict()
+
     @app.post("/api/people/{slug}/follow-ups", status_code=201)
     def add_follow_up(slug: str, body: FollowUpCreate):
         """Add a check-in or a promise to people/<slug>/follow-ups.md; marks the person for follow-up."""
@@ -405,6 +419,27 @@ def create_app(
         record, markdown = store.get_source(slug, source_id)
         return {**record.to_dict(), "markdown": markdown}
 
+    @app.get("/api/people/{slug}/sources/{source_id}/observations")
+    async def get_observations(slug: str, source_id: str):
+        record, markdown = store.get_source(slug, source_id)
+        return {
+            "source": record.to_dict(),
+            "observations": [o.model_dump() for o in parse_observations(markdown)],
+            "corrected": corrected_on(markdown),
+        }
+
+    @app.put("/api/people/{slug}/sources/{source_id}/observations")
+    def put_observations(slug: str, source_id: str, body: ObservationsWrite):
+        """Replace the observations of a source note with the user's corrected list (undoable)."""
+        change = corrector.set_observations(slug, source_id, body.observations)
+        record, markdown = store.get_source(slug, source_id)
+        return {
+            "source": record.to_dict(),
+            "observations": [o.model_dump() for o in parse_observations(markdown)],
+            "corrected": corrected_on(markdown),
+            "change": change.to_event()["change"] if change else None,
+        }
+
     @app.delete("/api/people/{slug}/sources/{source_id}")
     async def delete_source(slug: str, source_id: str):
         record, _ = store.get_source(slug, source_id)
@@ -426,6 +461,12 @@ def create_app(
             except heic.HeicError as exc:
                 logging.getLogger("shogai").warning("No PNG preview for %s: %s", path.name, exc)
         return FileResponse(path)
+
+    @app.delete("/api/people/{slug}/media/{name}")
+    def delete_media(slug: str, name: str):
+        """Move a stored original and the source notes made from it to data/.trash."""
+        result = store.trash_media(slug, name)
+        return {k: v for k, v in result.items() if k != "trashed"}
 
     # ----------------------------------------------------------------- search
     @app.get("/api/search")

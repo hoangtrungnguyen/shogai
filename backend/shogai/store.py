@@ -51,6 +51,8 @@ SOURCES_DIR = "sources"
 MEDIA_DIR = "media"
 HISTORY_DIR = "history"
 HISTORY_KEEP = 20
+INTENTION_FILE = "intention.md"  # the user's own intention for the relationship; no AI model rewrites it
+MAX_INTENTION_CHARS = 20_000
 MAX_ALIASES = 12  # nicknames per person
 MAX_ALIAS_LENGTH = 80  # characters; also keeps `aliases: [...]` on one line (see _represent_list)
 SOURCE_LOG_HEADING = "## Source Log"
@@ -386,6 +388,8 @@ class Person:
     properties: dict[str, Any] = field(default_factory=default_properties)
     references: list[str] = field(default_factory=list)  # targets listed under '## References'
     follow_ups: list[FollowUp] = field(default_factory=list)  # follow-ups.md: open ones first, soonest first
+    intention: str = ""  # intention.md: what the user wants for / from this relationship
+    intention_updated: str = ""
     body: str = ""
     raw: str = ""
 
@@ -407,8 +411,9 @@ class Person:
         }
 
     def to_dict(self) -> dict[str, Any]:
-        return {**self.to_summary(), "follow_ups": [f.to_dict() for f in self.follow_ups], "body": self.body,
-                "raw": self.raw}
+        return {**self.to_summary(), "follow_ups": [f.to_dict() for f in self.follow_ups],
+                "intention": self.intention, "intention_updated": self.intention_updated or None,
+                "body": self.body, "raw": self.raw}
 
 
 class Store:
@@ -461,6 +466,7 @@ class Store:
         raw = path.read_text(encoding="utf-8")
         meta, body = split_frontmatter(raw)
         body = strip_source_log(body).strip()
+        intention, intention_updated = self.read_intention(slug)
         return Person(
             slug=slug,
             name=str(meta.get("name") or slug),
@@ -475,6 +481,8 @@ class Store:
             properties=coerce_properties(meta),
             references=reference_targets(split_references(body)[1]),
             follow_ups=self.list_follow_ups(slug),
+            intention=intention,
+            intention_updated=intention_updated,
             body=body,
             raw=raw,
         )
@@ -587,6 +595,45 @@ class Store:
     # Check-ins and promises live in people/<slug>/follow-ups.md (see followups.py), not in profile.md, so
     # Gemini never sees or rewrites them. The `follow_up` property follows them: adding one turns it on, and
     # ticking off or deleting the last open one turns it off. Without open ones, the user sets it by hand.
+
+    # ------------------------------------------------------------- intention
+    # intention.md holds what the user wants for this relationship, in their own words. It is theirs alone:
+    # the synthesizer and the review agent never see or rewrite it; the advisor reads it.
+
+    def intention_path(self, slug: str) -> Path:
+        return self.person_dir(slug) / INTENTION_FILE
+
+    def read_intention(self, slug: str) -> tuple[str, str]:
+        """(text, when it was last saved); empty strings when there is none."""
+        path = self.intention_path(slug)
+        if not path.is_file():
+            return "", ""
+        meta, body = split_frontmatter(path.read_text(encoding="utf-8"))
+        return body.strip(), str(meta.get("updated") or "")
+
+    def set_intention(self, slug: str, text: str) -> Person:
+        """Save the user's intention (empty removes it); the previous version goes to history/."""
+        text = (text or "").replace("\r\n", "\n").strip()
+        if len(text) > MAX_INTENTION_CHARS:
+            raise InvalidValue(f"The intention is too long (at most {MAX_INTENTION_CHARS} characters).")
+        with self.lock(slug):
+            self._require(slug)
+            path = self.intention_path(slug)
+            if path.is_file():
+                old = path.read_text(encoding="utf-8")
+                if split_frontmatter(old)[1].strip() == text:
+                    return self.get(slug)
+                hdir = self.person_dir(slug) / HISTORY_DIR
+                hdir.mkdir(parents=True, exist_ok=True)
+                atomic_write(hdir / f"intention-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.md", old)
+                versions = sorted(hdir.glob("intention-*.md"))
+                for stale in versions[:-HISTORY_KEEP]:
+                    stale.unlink(missing_ok=True)
+            if text:
+                atomic_write(path, join_frontmatter({"updated": now_iso()}, text))
+            else:
+                path.unlink(missing_ok=True)
+        return self.get(slug)
 
     def follow_ups_path(self, slug: str) -> Path:
         return self.person_dir(slug) / FOLLOW_UPS_FILE
@@ -930,6 +977,26 @@ class Store:
         if path.parent != mdir or not path.is_file():
             raise NotFound(f"No media file {name!r}")
         return path
+
+    def trash_media(self, slug: str, name: str) -> dict[str, Any]:
+        """Move a stored original to the trash, with the source notes made from it (the Source Log drops
+        them; a rebuild drops their facts from the profile). It also stops being the profile picture."""
+        with self.lock(slug):
+            path = self.media_file(slug, name)
+            rel = f"{MEDIA_DIR}/{path.name}"
+            sources = [r.id for r in self.list_sources(slug) if str(r.media or "").removeprefix("../") == rel]
+            for sid in sources:
+                self.trash_source(slug, sid)
+            trash = self.trash_dir / f"{slug}-media"
+            trash.mkdir(parents=True, exist_ok=True)
+            target = trash / f"{now_iso().replace(':', '')}-{path.name}"
+            shutil.move(str(path), str(target))
+            avatar_cleared = str(self.get(slug).avatar or "").removeprefix("../") == rel
+            if avatar_cleared:
+                self.save_profile(slug, meta_updates={"avatar": None}, touch=False)
+        preview = self.root / ".cache" / "previews" / slug / f"{path.name}.png"  # a HEIC's PNG preview
+        preview.unlink(missing_ok=True)
+        return {"deleted": path.name, "trashed": str(target), "sources": sources, "avatar_cleared": avatar_cleared}
 
     # ----------------------------------------------------------------- search
     # Both searches fold accents and case ("truong" finds "Trương", "dat" finds "Đạt") and match each word

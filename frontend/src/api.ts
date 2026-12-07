@@ -29,8 +29,10 @@ import type {
   RequestStatus,
   SourceDetail,
   SourceKind,
+  SourceObservations,
   SourceRecord,
 } from "./types";
+import type { Observation } from "./observations";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -81,6 +83,9 @@ export const api = {
   createPerson: (body: { name: string; relationship?: string; aliases?: string[]; tags?: string[] }) =>
     request<Person>("/api/people", json("POST", body)),
   savePerson: (slug: string, markdown: string) => request<Person>(p(slug), json("PUT", { markdown })),
+  /** Save the user's intention for the relationship (intention.md); empty removes it. */
+  setIntention: (slug: string, markdown: string) =>
+    request<Person>(`${p(slug)}/intention`, json("PUT", { markdown })),
   updateProperties: (slug: string, props: Partial<PersonProperties>) =>
     request<Person>(`${p(slug)}/properties`, json("PATCH", props)),
   /** Replace the person's nicknames; the server tidies them and leaves out their own name. */
@@ -99,7 +104,22 @@ export const api = {
   source: (slug: string, id: string) => request<SourceDetail>(`${p(slug)}/sources/${encodeURIComponent(id)}`),
   deleteSource: (slug: string, id: string) =>
     request<{ deleted: string }>(`${p(slug)}/sources/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  /** The observations the AI model wrote in a source note, as data to correct. */
+  observations: (slug: string, id: string) =>
+    request<SourceObservations>(`${p(slug)}/sources/${encodeURIComponent(id)}/observations`),
+  /** Replace them with the user's corrected list; `change` (undoable) is null when nothing changed. */
+  saveObservations: (slug: string, id: string, observations: Observation[]) =>
+    request<SourceObservations & { change: Correction | null }>(
+      `${p(slug)}/sources/${encodeURIComponent(id)}/observations`,
+      json("PUT", { observations }),
+    ),
   media: (slug: string) => request<MediaFile[]>(`${p(slug)}/media`),
+  /** Move a stored original, and the source notes made from it, to data/.trash. */
+  deleteMedia: (slug: string, name: string) =>
+    request<{ deleted: string; sources: string[]; avatar_cleared: boolean }>(
+      `${p(slug)}/media/${encodeURIComponent(name)}`,
+      { method: "DELETE" },
+    ),
   /** The notes that mention every word of `q` (accents optional), one hit per note, best first. */
   searchNotes: (q: string, limit: number, signal?: AbortSignal) =>
     request<NoteSearch>(`/api/search?${new URLSearchParams({ q, limit: String(limit) })}`, { signal }),

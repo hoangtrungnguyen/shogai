@@ -220,6 +220,7 @@ class IngestPipeline:
 
         await job.emit({"type": "stage", "stage": "saving", "message": "Saving source notes…"})
         docs = []
+        item_ids: dict[str, str] = {}  # which consumed item each note came from, to open its observations
         avatar = None
         for result in ordered:
             item = result.item
@@ -236,6 +237,7 @@ class IngestPipeline:
                 extra={"model": result.model, **result.extra_meta},
             )
             docs.append((record, result.markdown))
+            item_ids[record.id] = item.id
             if result.is_portrait and item.media and avatar is None:
                 avatar = item.media
 
@@ -267,7 +269,7 @@ class IngestPipeline:
             "result": {
                 "person": slug,
                 "name": person.name,
-                "sources": [r.to_dict() for r, _ in docs],
+                "sources": [{**r.to_dict(), "item": item_ids[r.id]} for r, _ in docs],
                 "changes": update.changes + link_changes,
                 "failed": failed,
             },

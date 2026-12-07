@@ -8,6 +8,7 @@ from typing import Any, Awaitable, Callable
 
 from ..config import Settings
 from ..gemini import GeminiService
+from ..observations import CATEGORY_LABELS, observation_line  # noqa: F401 — CATEGORY_LABELS re-exported
 from ..prompts import SUBJECT_CONTEXT
 from ..schemas import (
     AcademicExtraction,
@@ -18,22 +19,6 @@ from ..schemas import (
 )
 
 StatusFn = Callable[[str], Awaitable[None]]
-
-CATEGORY_LABELS = {
-    "identity": "Identity",
-    "personality": "Personality",
-    "communication": "Communication",
-    "interests": "Interests",
-    "preferences": "Preferences",
-    "values": "Values",
-    "work_education": "Work & education",
-    "relationships": "Relationships",
-    "life_events": "Life events",
-    "appearance": "Appearance",
-    "health_wellbeing": "Health & wellbeing",
-    "relationship_with_user": "Our relationship",
-    "other": "Other",
-}
 
 VERDICT_LABELS = {
     "supported": "✅ supported",
@@ -153,13 +138,7 @@ def render_source_markdown(
 
     if analysis.observations:
         out += ["## Observations", ""]
-        for obs in analysis.observations:
-            label = CATEGORY_LABELS.get(obs.category, obs.category)
-            when = f" _(when: {obs.when})_" if obs.when else ""
-            lock = " 🔒" if obs.sensitive else ""
-            out.append(
-                f"- **{label}** · {obs.certainty} — {obs.statement}{when}{lock}  \n  _Evidence:_ {obs.evidence}"
-            )
+        out += [observation_line(obs) for obs in analysis.observations]
         out.append("")
 
     if isinstance(analysis, ImageAnalysis) and analysis.visible_text:

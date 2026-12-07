@@ -86,6 +86,22 @@ def follow_ups_block(person: Person) -> str:
     return "\n".join(lines)
 
 
+INTENTION_HINT_CHARS = 100
+
+
+def intention_block(person: Person) -> str:
+    """The user's intention for the relationship (intention.md), to append to their profile."""
+    if not person.intention:
+        return ""
+    return "\n\n## My intention (the user's own words: what they want for this relationship)\n" + person.intention
+
+
+def intention_hint(person: Person) -> str:
+    """Its first line, shortened, for the people index."""
+    first = next((line.strip(" #-*>\t") for line in person.intention.splitlines() if line.strip(" #-*>\t")), "")
+    return first if len(first) <= INTENTION_HINT_CHARS else first[: INTENTION_HINT_CHARS - 1].rstrip() + "…"
+
+
 def local_profile(raw: str, cap: int) -> str:
     """A profile for the local model's small context: without the Source Log (only the list of sources), and cut
     to ``cap`` characters if still too long."""
@@ -122,6 +138,8 @@ class Advisor:
                 line += f" [priority {p.properties['priority']}]"
             if p.properties.get("follow_up"):
                 line += " [follow up]"
+            if p.intention:
+                line += f" [intention: {intention_hint(p)}]"
             open_items = [f for f in p.follow_ups if f.open]
             if open_items:
                 more = f"; {len(open_items) - 1} more" if len(open_items) > 1 else ""
@@ -176,7 +194,7 @@ class Advisor:
             if local:
                 profile = local_profile(profile, cap)
             blocks.append(
-                f"\n=== PROFILE: {person.name} (id: {slug}) ===\n{profile}{follow_ups_block(person)}\n"
+                f"\n=== PROFILE: {person.name} (id: {slug}) ===\n{profile}{intention_block(person)}{follow_ups_block(person)}\n"
                 f"=== END PROFILE: {person.name} ==="
             )
         focus_text = ""
@@ -203,7 +221,7 @@ class Advisor:
                     names = ", ".join(p.name for p in self.store.list_people()) or "nobody yet"
                     return {"error": f"No person matching {ref!r}. People in the knowledge base: {names}."}
                 person = self.store.get(slug)
-                return {"id": slug, "profile": person.raw + follow_ups_block(person)}
+                return {"id": slug, "profile": person.raw + intention_block(person) + follow_ups_block(person)}
             if name == "search_notes":
                 results = self.store.search(str(args.get("query", "")), limit=12)
                 return {"results": results} if results else {"results": [], "note": "No matches."}

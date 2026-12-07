@@ -1,3 +1,5 @@
+import type { Observation } from "./observations";
+
 export type SourceKind = "image" | "text" | "video" | "audio" | "academic";
 
 export interface PersonProperties {
@@ -82,6 +84,9 @@ export interface LinkResult {
 export interface Person extends PersonSummary {
   /** Open ones first, soonest first; then done ones, latest first. */
   follow_ups: FollowUp[];
+  /** The user's intention for the relationship (intention.md); "" when none. */
+  intention: string;
+  intention_updated: string | null;
   body: string;
   raw: string;
 }
@@ -126,6 +131,14 @@ export interface NoteHit {
 export interface NoteSearch {
   query: string;
   results: NoteHit[];
+}
+
+/** GET /api/people/{slug}/sources/{id}/observations */
+export interface SourceObservations {
+  source: SourceRecord;
+  observations: Observation[];
+  /** The day the user last corrected them (YYYY-MM-DD), if ever. */
+  corrected: string | null;
 }
 
 export interface MediaFile {
@@ -245,7 +258,8 @@ export interface JobSnapshot {
 export interface JobResult {
   person: string;
   name: string;
-  sources: SourceRecord[];
+  /** `item`: the consumed item (plan id) each note came from. */
+  sources: (SourceRecord & { item?: string })[];
   changes: string[];
   failed: { id: string; message: string }[];
 }

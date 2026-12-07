@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ingest } from "../api";
 import { Icon } from "../components/Icon";
+import { ObservationEditor } from "../components/ObservationEditor";
 import { PersonPicker } from "../components/PersonPicker";
 import { VoiceRecorder, type Recording } from "../components/VoiceRecorder";
 import { useJobs, usePeople, type TrackedJob } from "../state";
@@ -53,6 +54,16 @@ function StatusIcon({ status }: { status: string }) {
 }
 
 function JobPanel({ job }: { job: TrackedJob }) {
+  const [openItem, setOpenItem] = useState<string | null>(null);
+  // Once the notes are saved, each consumed item knows its source note: its observations can be corrected.
+  // (A job from before notes named their item: the notes follow the analysed items in order.)
+  const sourceOf = (itemId: string): string | undefined => {
+    const sources = job.result?.sources ?? [];
+    const named = sources.find((s) => s.item === itemId);
+    if (named || sources.some((s) => s.item)) return named?.id;
+    const done = job.items.filter((i) => i.status === "done");
+    return done.length === sources.length ? sources[done.findIndex((i) => i.id === itemId)]?.id : undefined;
+  };
   return (
     <section className="card job-panel">
       <header className="job-panel-head">
@@ -72,10 +83,30 @@ function JobPanel({ job }: { job: TrackedJob }) {
               <div className="min0 grow">
                 <div className="truncate strong">{it.label}</div>
                 <div className="muted small">
-                  {it.status === "done" ? `${it.message} · ${it.observations ?? 0} observations` : it.message}
+                  {it.status !== "done" ? (
+                    it.message
+                  ) : sourceOf(it.id) ? (
+                    <>
+                      {it.message} ·{" "}
+                      <button
+                        type="button"
+                        className="link-btn obs-toggle"
+                        aria-expanded={openItem === it.id}
+                        title="See what the AI model observed, and correct it"
+                        onClick={() => setOpenItem(openItem === it.id ? null : it.id)}
+                      >
+                        {it.observations ?? 0} observations <Icon name="edit" size={12} />
+                      </button>
+                    </>
+                  ) : (
+                    `${it.message} · ${it.observations ?? 0} observations`
+                  )}
                 </div>
                 {it.status === "done" && it.aboutSubject === false && (
                   <div className="warn small">Gemini thinks this is not about {job.personName}.</div>
+                )}
+                {openItem === it.id && sourceOf(it.id) && (
+                  <ObservationEditor slug={job.person} sourceId={sourceOf(it.id)!} personName={job.personName} />
                 )}
               </div>
               <StatusIcon status={it.status} />

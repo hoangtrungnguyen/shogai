@@ -2,9 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, imageUrl, mediaUrl } from "../api";
 import { AliasEditor } from "../components/AliasEditor";
+import { DeleteMediaDialog } from "../components/DeleteMediaDialog";
+import { IntentionPanel } from "../components/IntentionPanel";
 import { Avatar } from "../components/Avatar";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
+import { ObservationDialog } from "../components/ObservationDialog";
+import { ObservationEditor } from "../components/ObservationEditor";
 import { PropertiesCard } from "../components/PropertiesCard";
 import { rememberPerson } from "../recent";
 import { latestBatch } from "../review";
@@ -12,7 +16,7 @@ import { useJobs, usePeople } from "../state";
 import type { MediaFile, Person, SourceDetail, SourceRecord } from "../types";
 import { formatBytes, KIND_META, timeAgo } from "../util";
 
-type Tab = "profile" | "sources" | "media" | "markdown";
+type Tab = "profile" | "intention" | "sources" | "media" | "markdown";
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const stripFrontmatter = (md: string) => md.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
@@ -20,18 +24,23 @@ const stripFrontmatter = (md: string) => md.replace(/^---\r?\n[\s\S]*?\r?\n---\r
 function SourceItem({
   slug,
   source,
+  personName,
   open,
   onToggle,
   onDeleted,
+  onChanged,
 }: {
   slug: string;
   source: SourceRecord;
+  personName: string;
   open: boolean;
   onToggle: () => void;
   onDeleted: () => void;
+  onChanged: () => void;
 }) {
   const [detail, setDetail] = useState<SourceDetail>();
   const [error, setError] = useState<string>();
+  const [correcting, setCorrecting] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -75,8 +84,22 @@ function SourceItem({
       {open && (
         <div className="source-body">
           {error && <p className="error-text">{error}</p>}
+          {correcting && (
+            <ObservationEditor
+              slug={slug}
+              sourceId={source.id}
+              personName={personName}
+              onChanged={() => {
+                setDetail(undefined); // shown again from the corrected note
+                onChanged();
+              }}
+            />
+          )}
           {detail ? <Markdown text={stripFrontmatter(detail.markdown)} slug={slug} /> : !error && <p className="muted">Loading…</p>}
           <div className="actions">
+            <button type="button" className="btn ghost small" onClick={() => setCorrecting((c) => !c)}>
+              <Icon name="edit" size={14} /> {correcting ? "Hide corrections" : "Correct observations"}
+            </button>
             <button type="button" className="btn ghost danger small" onClick={remove}>
               <Icon name="trash" size={14} /> Delete source
             </button>
@@ -87,10 +110,34 @@ function SourceItem({
   );
 }
 
-function MediaGrid({ slug, media, sources }: { slug: string; media: MediaFile[]; sources: SourceRecord[] }) {
+function MediaGrid({
+  slug,
+  media,
+  sources,
+  avatar,
+  profileBody,
+  onObserve,
+  onDeleted,
+}: {
+  slug: string;
+  media: MediaFile[];
+  sources: SourceRecord[];
+  /** The profile picture (media/…), which a delete clears. */
+  avatar: string | null;
+  /** The profile body: a delete shows which lines lose their source. */
+  profileBody: string;
+  /** Open what the AI model observed in the file (its source note), to correct it. */
+  onObserve: (sourceId: string) => void;
+  onDeleted: () => void;
+}) {
+  const [deleting, setDeleting] = useState<MediaFile | null>(null);
   // A .webm may hold sound only (recorded voice memos): its source says whether it was read as audio.
   const audioFiles = useMemo(
     () => new Set(sources.filter((s) => s.kind === "audio" && s.media).map((s) => s.media)),
+    [sources],
+  );
+  const sourceOf = useMemo(
+    () => new Map(sources.filter((s) => s.media).map((s) => [s.media!.replace(/^(\.\.\/)?/, ""), s])),
     [sources],
   );
   if (!media.length) return <p className="muted center pad">No original files stored for this person.</p>;
@@ -99,9 +146,21 @@ function MediaGrid({ slug, media, sources }: { slug: string; media: MediaFile[];
       {media.map((m) => {
         const url = mediaUrl(slug, m.path);
         const lower = m.name.toLowerCase();
+        const source = sourceOf.get(m.path);
         let preview;
         if (/\.(jpe?g|png|webp|gif|heic|heif)$/.test(lower))
-          preview = <img src={imageUrl(slug, m.path)} alt={m.name} loading="lazy" />;
+          preview = source ? (
+            <button
+              type="button"
+              className="media-observe"
+              title={`See and correct what the AI model observed (${source.id})`}
+              onClick={() => onObserve(source.id)}
+            >
+              <img src={imageUrl(slug, m.path)} alt={m.name} loading="lazy" />
+            </button>
+          ) : (
+            <img src={imageUrl(slug, m.path)} alt={m.name} loading="lazy" />
+          );
         else if (/\.(mp4|m4v|mov|webm)$/.test(lower) && !audioFiles.has(m.path))
           preview = <video src={url} controls preload="metadata" />;
         else if (/\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|aiff?|weba|webm)$/.test(lower))
@@ -124,11 +183,42 @@ function MediaGrid({ slug, media, sources }: { slug: string; media: MediaFile[];
               <a href={url} target="_blank" rel="noreferrer" className="truncate">
                 {m.name.replace(/^\d{8}-\d{6}-[0-9a-f]{4}-/, "")}
               </a>
-              <span className="muted">{formatBytes(m.size)}</span>
+              {source ? (
+                <button
+                  type="button"
+                  className="link-btn obs-link"
+                  title="See and correct what the AI model observed"
+                  onClick={() => onObserve(source.id)}
+                >
+                  {source.id} · observations
+                </button>
+              ) : (
+                <span className="muted">{formatBytes(m.size)}</span>
+              )}
+              <button
+                type="button"
+                className="icon-btn tiny danger"
+                title="Delete this file"
+                aria-label={`Delete ${m.name}`}
+                onClick={() => setDeleting(m)}
+              >
+                <Icon name="trash" size={14} />
+              </button>
             </figcaption>
           </figure>
         );
       })}
+      {deleting && (
+        <DeleteMediaDialog
+          slug={slug}
+          file={deleting}
+          sources={sources.filter((s) => s.media?.replace(/^(\.\.\/)?/, "") === deleting.path)}
+          profileBody={profileBody}
+          isAvatar={avatar?.replace(/^\.\.\//, "") === deleting.path}
+          onDeleted={onDeleted}
+          onClose={() => setDeleting(null)}
+        />
+      )}
     </div>
   );
 }
@@ -197,6 +287,7 @@ export function PersonPage() {
   const [params, setParams] = useSearchParams();
   const tab = (params.get("tab") as Tab) || "profile";
   const openSource = params.get("source");
+  const observing = params.get("obs");
   const navigate = useNavigate();
   const { refresh } = usePeople();
   const { jobs, track } = useJobs();
@@ -341,6 +432,7 @@ export function PersonPage() {
         {(
           [
             ["profile", "Profile"],
+            ["intention", "Intention"],
             ["sources", `Sources · ${sources.length}`],
             ["media", `Media · ${media.length}`],
             ["markdown", "Markdown"],
@@ -362,6 +454,16 @@ export function PersonPage() {
         </article>
       )}
 
+      {tab === "intention" && (
+        <IntentionPanel
+          person={person}
+          onSaved={(p) => {
+            setPerson(p);
+            void refresh();
+          }}
+        />
+      )}
+
       {tab === "sources" && (
         <div className="sources">
           {!sources.length && (
@@ -377,6 +479,8 @@ export function PersonPage() {
                 key={s.id}
                 slug={slug}
                 source={s}
+                personName={person.name}
+                onChanged={() => void load()}
                 open={openSource === s.id}
                 onToggle={() => setParams(openSource === s.id ? { tab: "sources" } : { tab: "sources", source: s.id })}
                 onDeleted={() => {
@@ -389,7 +493,30 @@ export function PersonPage() {
         </div>
       )}
 
-      {tab === "media" && <MediaGrid slug={slug} media={media} sources={sources} />}
+      {tab === "media" && (
+        <MediaGrid
+          slug={slug}
+          media={media}
+          sources={sources}
+          avatar={person.avatar}
+          profileBody={person.body}
+          onObserve={(id) => setParams({ tab: "media", obs: id })}
+          onDeleted={() => {
+            void load();
+            void refresh();
+          }}
+        />
+      )}
+      {tab === "media" && observing && sourceMap.get(observing) && (
+        <ObservationDialog
+          key={observing}
+          slug={slug}
+          source={sourceMap.get(observing)!}
+          personName={person.name}
+          onChanged={() => void load()}
+          onClose={() => setParams({ tab: "media" }, { replace: true })}
+        />
+      )}
 
       {tab === "markdown" && (
         <RawEditor
