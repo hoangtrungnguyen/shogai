@@ -375,7 +375,8 @@ def case_full_context(run: Run) -> Case:
 
 
 def case_over_context(run: Run) -> Case:
-    prompt = _filler(run, run.n_ctx + 1000)
+    # Repeated filler tokenizes a little shorter than one copy times n, so overshoot clearly.
+    prompt = _filler(run, int(run.n_ctx * 1.25))
     start = time.monotonic()
     status, r = chat(run.base, {"messages": [{"role": "user", "content": prompt}], "max_tokens": 10})
     err = r.get("error", {})

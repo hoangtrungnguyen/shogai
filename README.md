@@ -284,6 +284,14 @@ GGUF file, which Activity Monitor does not show), about 45 tokens/s generated, a
 6.5k-token prompt, and valid JSON for a Vietnamese note under a JSON schema 3/3 times. CPU only
 (`--n-gpu-layers 0`) is slower and goes over 1 GB; loading without mmap (`--load-mode none`) peaks at 1 GB.
 
+Peak RAM by context size (weights included), all 13 behaviour cases passing at each size:
+
+| Context | 4k | 8k (default) | 16k | 32k |
+|---|---|---|---|---|
+| Peak RAM | 805 MB | 899 MB | 959 MB | 1178 MB (over) |
+
+`python3 scripts/local-llm-bench.py --ctx 4096,8192,16384,32768` repeats this; each size gets a fresh server.
+
 ## Run with Docker
 
 One image holds the built UI and the API (http://127.0.0.1:8000). It reads `backend/.env` and mounts the data
