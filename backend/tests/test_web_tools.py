@@ -239,7 +239,10 @@ async def test_chat_stops_offering_tools_after_max_rounds(settings):
 
 async def test_chat_shrinks_tool_results_when_context_overflows(settings):
     req = httpx.Request("POST", "http://local/v1/chat/completions")
-    overflow = openai.BadRequestError("exceed_context_size_error", response=httpx.Response(400, request=req), body=None)
+    message = "request (9715 tokens) exceeds the available context size (8192 tokens), try increasing it"
+    overflow = openai.BadRequestError(  # as llama-server sends it: the type is only in the body
+        f"Error code: 400 - {message}", response=httpx.Response(400, request=req),
+        body={"code": 400, "message": message, "type": "exceed_context_size_error"})
     model = FakeModel([_reply(calls=[_call("open_url", {"url": "https://example.com"})]), overflow, _reply("ok")])
 
     async def execute(name, args):

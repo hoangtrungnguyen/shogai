@@ -66,15 +66,20 @@ class ChatResult:
     steps: list[ToolStep] = field(default_factory=list)
 
 
-_clients: dict[str, AsyncOpenAI] = {}
+_clients: dict[tuple[str, int], AsyncOpenAI] = {}
 
 
 def make_client(settings: Settings) -> AsyncOpenAI:
-    # llama-server needs no key; the client library wants one anyway.
-    if settings.local_llm_url not in _clients:
-        _clients[settings.local_llm_url] = AsyncOpenAI(base_url=settings.local_llm_url, api_key="local",
-                                                       timeout=5 * 60, max_retries=0)
-    return _clients[settings.local_llm_url]
+    """One client per URL and event loop: its connection pool belongs to the loop that opened it."""
+    try:
+        loop = id(asyncio.get_running_loop())
+    except RuntimeError:
+        loop = 0
+    key = (settings.local_llm_url, loop)
+    if key not in _clients:
+        # llama-server needs no key; the client library wants one anyway.
+        _clients[key] = AsyncOpenAI(base_url=settings.local_llm_url, api_key="local", timeout=5 * 60, max_retries=0)
+    return _clients[key]
 
 
 def web_tools_for(settings: Settings) -> WebTools | None:
@@ -94,8 +99,15 @@ def _shrink_tool_results(messages: list[dict[str, Any]]) -> bool:
     return shrunk
 
 
+def _is_context_overflow(exc: openai.APIStatusError) -> bool:
+    """llama-server's "prompt longer than the context" error: the type sits in the error body, not the message."""
+    body = exc.body if isinstance(exc.body, dict) else {}
+    return ("exceed_context_size" in str(getattr(exc, "type", "") or body.get("type") or "")
+            or "exceeds the available context size" in str(exc))
+
+
 def _too_long(settings: Settings) -> str:
-    return (f"Too long for the local model: the request doesn't fit its {settings.local_ctx:,}-token context. "
+    return (f"Too long for the local model: the request doesn't fit its {settings.local_context:,}-token context. "
             "Raise SHOGAI_LOCAL_LLM_CTX (more RAM) and restart ./scripts/local-llm.sh, or use Gemini for this job.")
 
 
@@ -119,7 +131,7 @@ async def _complete(client: AsyncOpenAI, settings: Settings, messages: list[dict
                                 "Start it with ./scripts/local-llm.sh") from exc
         except openai.BadRequestError as exc:
             _log(settings, task, started, error=exc)
-            if "exceed_context_size" in str(exc):
+            if _is_context_overflow(exc):
                 if attempt == 0 and _shrink_tool_results(messages):
                     continue
                 raise LocalLLMError(_too_long(settings)) from exc

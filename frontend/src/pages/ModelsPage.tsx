@@ -1,0 +1,303 @@
+import { useCallback, useEffect, useState } from "react";
+import { api } from "../api";
+import { Icon } from "../components/Icon";
+import { usePeople } from "../state";
+import type { ContextOption, LocalModelStatus, ModelJob, ModelsInfo, Provider } from "../types";
+
+// "gemini" means the cloud: Gemini, or for photos the vision model set by SHOGAI_VISION_API_KEY.
+const PROVIDER_NAME: Record<Provider, string> = { gemini: "Cloud", local: "Local" };
+
+/** What is wrong with running this job where it is set to run, if anything. */
+function jobWarning(job: ModelJob, info: ModelsInfo): string | undefined {
+  if (job.provider === "gemini" && !job.cloud_ready) return "No Gemini key: add GEMINI_API_KEY to backend/.env.";
+  if (job.provider === "local" && info.local.starting) return "The local model is starting…";
+  if (job.provider === "local" && !info.local.reachable) return "The local model isn't running.";
+  if (job.job === "image" && job.provider === "local" && info.local.vision === false)
+    return "The local model was started without vision (SHOGAI_LOCAL_LLM_VISION=off).";
+  return undefined;
+}
+
+const k = (tokens: number) => `${Math.round(tokens / 1024)}k`;
+
+function optionLabel(o: ContextOption, budgetMb: number): string {
+  const ram = o.ram_mb ? ` · ${o.ram_mb.toLocaleString()} MB` : "";
+  return `${k(o.tokens)} tokens${ram}${o.over_budget ? ` (over ${budgetMb / 1000} GB)` : ""}`;
+}
+
+function LocalCard({
+  local,
+  busy,
+  onStart,
+  onStop,
+}: {
+  local: LocalModelStatus;
+  busy: boolean;
+  onStart: (tokens: number) => void;
+  onStop: () => void;
+}) {
+  const [picked, setPicked] = useState(local.saved_context ?? local.context);
+  const option = local.options.find((o) => o.tokens === picked);
+  const running = local.reachable || local.starting;
+  const failed = local.exit_code !== null && !!local.log_tail;
+  let action = "Start";
+  if (running) action = picked === local.context ? "Restart" : `Restart with ${k(picked)}`;
+
+  return (
+    <div className="card models-provider">
+      <div className="models-provider-head">
+        <span className={`dot ${local.reachable ? "ok" : local.starting ? "idle" : "bad"}`} />
+        <strong>Local</strong>
+        <span className="muted">on this computer</span>
+      </div>
+      {local.reachable ? (
+        <p>
+          <code>{local.model ?? local.name}</code> at <code>{local.url}</code>
+          {local.vision === true && " · sees images"}
+          {local.vision === false && " · no vision"}
+          {" · "}
+          <strong>{local.context.toLocaleString()}</strong>-token context
+        </p>
+      ) : local.starting ? (
+        <p>Starting… loading the model (the first start also downloads it, about 580 MB).</p>
+      ) : (
+        <p>Not running.</p>
+      )}
+
+      {local.can_manage ? (
+        <div className="models-context">
+          <label>
+            <span className="muted">Context window</span>
+            <select value={picked} disabled={busy} onChange={(e) => setPicked(Number(e.target.value))}>
+              {local.options.map((o) => (
+                <option key={o.tokens} value={o.tokens}>
+                  {optionLabel(o, local.budget_mb)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className="btn small primary" disabled={busy} onClick={() => onStart(picked)}>
+            <Icon name="refresh" size={14} /> {action}
+          </button>
+          {running && (
+            <button type="button" className="btn small ghost" disabled={busy} onClick={onStop}>
+              <Icon name="stop" size={14} /> Stop
+            </button>
+          )}
+        </div>
+      ) : (
+        <p className="muted">
+          {local.unavailable} To change the context, start it yourself:{" "}
+          <code>SHOGAI_LOCAL_LLM_CTX={picked} ./scripts/local-llm.sh</code>
+        </p>
+      )}
+      {option?.over_budget && (
+        <p className="models-warning">
+          <Icon name="alert" size={13} /> Above the {local.budget_mb / 1000} GB memory budget.
+        </p>
+      )}
+      {failed && (
+        <div className="banner error small models-log">
+          <Icon name="alert" size={14} />
+          <div>
+            <span>The local model stopped (exit code {local.exit_code}). End of data/logs/local-llm.log:</span>
+            <pre>{local.log_tail}</pre>
+          </div>
+        </div>
+      )}
+      <p className="muted">
+        Private and works offline, but finds about a third of what Gemini finds in a note. A bigger context fits more
+        of your circle and longer notes, and takes more memory; restarting takes a few seconds. It keeps running when
+        the app stops: use Stop to free its memory.
+      </p>
+    </div>
+  );
+}
+
+function StatusCards({
+  info,
+  busy,
+  onStart,
+  onStop,
+}: {
+  info: ModelsInfo;
+  busy: boolean;
+  onStart: (tokens: number) => void;
+  onStop: () => void;
+}) {
+  const { gemini } = info;
+  return (
+    <div className="models-status">
+      <div className="card models-provider">
+        <div className="models-provider-head">
+          <span className={`dot ${gemini.configured ? "ok" : "bad"}`} />
+          <strong>Gemini</strong>
+          <span className="muted">cloud</span>
+        </div>
+        <p>{gemini.configured ? "API key set." : "No API key: set GEMINI_API_KEY in backend/.env and restart."}</p>
+        <p className="muted">
+          Best quality. Your notes, photos and questions are sent to Google for the jobs it runs.
+        </p>
+      </div>
+      <LocalCard local={info.local} busy={busy} onStart={onStart} onStop={onStop} />
+    </div>
+  );
+}
+
+export function ModelsPage() {
+  const { refreshHealth } = usePeople();
+  const [info, setInfo] = useState<ModelsInfo>();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState<string>(); // the job (or "all") being switched
+
+  const load = useCallback(async () => {
+    try {
+      setInfo(await api.models());
+      setError(undefined);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // While the local model starts, check every 2 seconds until it answers (or fails).
+  const starting = !!info?.local.starting;
+  useEffect(() => {
+    if (!starting) return;
+    const timer = window.setInterval(() => void load(), 2000);
+    return () => window.clearInterval(timer);
+  }, [starting, load]);
+
+  const apply = async (key: string, change: () => Promise<ModelsInfo>) => {
+    setBusy(key);
+    try {
+      setInfo(await change());
+      setError(undefined);
+      void refreshHealth(); // the sidebar lists the models in use
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(undefined);
+    }
+  };
+
+  const setAll = (provider: Provider) =>
+    apply("all", () => api.setModels(Object.fromEntries((info?.jobs ?? []).map((j) => [j.job, provider]))));
+  const allOn = (provider: Provider) => !!info && info.jobs.every((j) => j.provider === provider);
+  const anySaved = !!info && info.jobs.some((j) => j.saved);
+
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <h1>Models</h1>
+          <p className="sub">
+            Choose who runs each AI job: a cloud model (Gemini), or the local model on this computer. A switch applies to
+            the next request, no restart needed, and is saved in <code>data/settings/models.json</code>.
+          </p>
+        </div>
+        <div className="head-actions">
+          <button type="button" className="btn ghost" onClick={() => void load()} disabled={!!busy}>
+            <Icon name="refresh" size={16} /> Check again
+          </button>
+        </div>
+      </header>
+
+      {error && (
+        <div className="banner error">
+          <Icon name="alert" size={16} /> <span>{error}</span>
+        </div>
+      )}
+
+      {info && (
+        <>
+          <StatusCards
+            info={info}
+            busy={!!busy}
+            onStart={(tokens) => void apply("local", () => api.startLocalModel(tokens))}
+            onStop={() => void apply("local", api.stopLocalModel)}
+          />
+
+          <div className="models-bulk">
+            <span className="muted">All jobs:</span>
+            <button
+              type="button"
+              className="btn small"
+              disabled={!!busy || allOn("gemini")}
+              onClick={() => void setAll("gemini")}
+            >
+              Cloud
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              disabled={!!busy || allOn("local")}
+              onClick={() => void setAll("local")}
+            >
+              Local
+            </button>
+            <button
+              type="button"
+              className="btn small ghost"
+              disabled={!!busy || !anySaved}
+              onClick={() => void apply("all", api.resetModels)}
+              title="Forget the switches made here; every job follows backend/.env again"
+            >
+              <Icon name="history" size={14} /> Back to .env
+            </button>
+          </div>
+
+          <div className="card models-jobs">
+            {info.jobs.map((job) => {
+              const warning = jobWarning(job, info);
+              return (
+                <div className="models-job" key={job.job}>
+                  <div className="models-job-text">
+                    <strong>{job.label}</strong>
+                    <span className="muted">{job.description}</span>
+                    <span className="models-job-model">
+                      <code>{job.model}</code>
+                      {job.saved && job.provider !== job.default && (
+                        <span className="muted"> · .env says {PROVIDER_NAME[job.default]}</span>
+                      )}
+                    </span>
+                    {warning && (
+                      <span className="models-warning">
+                        <Icon name="alert" size={13} /> {warning}
+                      </span>
+                    )}
+                  </div>
+                  <div className="segmented" role="group" aria-label={`Who runs ${job.label}`}>
+                    {(["gemini", "local"] as const).map((provider) => (
+                      <button
+                        key={provider}
+                        type="button"
+                        className={job.provider === provider ? "active" : ""}
+                        aria-pressed={job.provider === provider}
+                        disabled={!!busy}
+                        onClick={() =>
+                          job.provider !== provider &&
+                          void apply(job.job, () => api.setModels({ [job.job]: provider }))
+                        }
+                      >
+                        {PROVIDER_NAME[provider]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <p className="muted models-note">
+            Always on Gemini, because the local model reads only text and images: {info.always_gemini.join(", ")}.
+            Source notes record which model wrote them, and the Token usage page lists local calls under{" "}
+            <code>local</code>.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}

@@ -19,6 +19,7 @@ interface PeopleCtx {
   error?: string;
   health?: Health;
   refresh: () => Promise<void>;
+  refreshHealth: () => Promise<void>;
 }
 
 const PeopleContext = createContext<PeopleCtx | null>(null);
@@ -149,10 +150,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refreshHealth = useCallback(async () => {
+    setHealth(await api.health().catch(() => undefined));
+  }, []);
+
   useEffect(() => {
     void refresh();
-    api.health().then(setHealth).catch(() => setHealth(undefined));
-  }, [refresh]);
+    void refreshHealth();
+  }, [refresh, refreshHealth]);
 
   const [pending, setPending] = useState(0);
   const refreshInbox = useCallback(async () => {
@@ -240,7 +245,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(jobs.map((j) => j.id).slice(0, 10)));
   }, [jobs]);
 
-  const peopleValue = useMemo(() => ({ people, loading, error, health, refresh }), [people, loading, error, health, refresh]);
+  const peopleValue = useMemo(
+    () => ({ people, loading, error, health, refresh, refreshHealth }),
+    [people, loading, error, health, refresh, refreshHealth],
+  );
   const jobsValue = useMemo(() => ({ jobs, track, dismiss }), [jobs, track, dismiss]);
   const inboxValue = useMemo(() => ({ pending, refresh: refreshInbox }), [pending, refreshInbox]);
 

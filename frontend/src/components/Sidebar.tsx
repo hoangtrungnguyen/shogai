@@ -51,6 +51,10 @@ export function Sidebar() {
   const { jobs, dismiss } = useJobs();
   const { pending } = useInbox();
 
+  // Without a Gemini key the app still works when every switchable job runs on the local model.
+  const allLocal = !!health?.providers && Object.values(health.providers).every((p) => p === "local");
+  const modelsReady = !!health && (health.gemini_configured || allLocal);
+
   return (
     <aside className="sidebar">
       <Link to="/" className="brand">
@@ -92,6 +96,9 @@ export function Sidebar() {
         <NavLink to="/usage" title="Tokens each model call used, from data/logs/token_usage.csv">
           <Icon name="chart" /> Token usage
         </NavLink>
+        <NavLink to="/models" title="Switch each AI job between Gemini and the local model">
+          <Icon name="sparkle" /> Models
+        </NavLink>
       </nav>
 
       <NavLink to="/circle" className="circle-btn" title="See how the people in your circle are linked">
@@ -113,10 +120,10 @@ export function Sidebar() {
       )}
 
       <div className="side-foot" title={health?.data_dir}>
-        <span className={`dot ${health?.gemini_configured ? "ok" : "bad"}`} />
-        <span className="side-status">
-          {health ? (health.gemini_configured ? "Models" : "Gemini key missing") : "Backend offline"}
-        </span>
+        <span className={`dot ${modelsReady ? "ok" : "bad"}`} />
+        <Link to="/models" className="side-status" title="Switch models">
+          {health ? (modelsReady ? "Models" : "Gemini key missing") : "Backend offline"}
+        </Link>
         {health && (
           <ul className="side-models">
             {modelSet(health.models).map(({ model, uses }) => (

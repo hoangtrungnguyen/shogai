@@ -57,6 +57,11 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 - Papers you consumed are listed with their fact-check verdicts. Scans are cached per note, so only
   new or edited notes are sent to Gemini.
 
+**Models** (`/models`)
+- A Cloud / Local switch for each AI job (notes and links, photos, profile merging, advisor chat, review chat,
+  resources scan, reply drafts), applied at once and saved. Shows whether the Gemini key is set and whether the
+  local model is running. See *Local AI model* below.
+
 **Your circle** (`/circle`, the sidebar button)
 - A graph of the people in your circle. Two people are linked when one profile lists the other under
   `## References`. Drag to pan, scroll to zoom, drag people around; hover to light up someone's links, click for
@@ -277,12 +282,27 @@ brew install llama.cpp
 python3 scripts/local-llm-bench.py        # RAM and tokens/sec of the running server
 ```
 
-Then choose which jobs it runs, in `backend/.env`, and restart the backend:
+Then choose which jobs it runs on the **Models** page (sidebar): a Cloud / Local switch per job, plus "all jobs"
+buttons. A switch applies to the next request without a restart and is saved in `data/settings/models.json`. The
+page also shows whether the Gemini key is set and whether the local model is running (and can see images).
+"Back to .env" forgets the switches.
+
+The same page starts, stops and restarts the local model and sets its **context window** (4k to 32k tokens, with
+the RAM each size takes). llama-server fixes its context when it starts, so a new size restarts it; the size is
+saved and used for the next start. The app runs `./scripts/local-llm.sh` for you (output in
+`data/logs/local-llm.log`); the model keeps running when the backend stops, so use *Stop* to free its memory. Only a
+`llama-server` on the model's port is ever stopped. The backend reads the size from the running server and sizes
+its prompts to it, so a server you start yourself with `SHOGAI_LOCAL_LLM_CTX` is followed too.
+
+The defaults come from `backend/.env`:
 
 ```bash
 SHOGAI_PROVIDER=local                     # every job below on the local model
 SHOGAI_PROVIDER_ADVISOR=gemini            # ...except chat; or the other way round: PROVIDER=gemini, PROVIDER_TEXT=local
 ```
+
+A switch on the Models page wins over `.env`. "Cloud" means Gemini, except for photos when `SHOGAI_VISION_API_KEY`
+is set: they go to that vision model.
 
 | Job (`SHOGAI_PROVIDER_<JOB>`) | What the local model does |
 |---|---|
@@ -299,9 +319,10 @@ Source notes record which model wrote them (`model: visionpsy2-850m`), the *Toke
 the provider `local`, and the sidebar shows which model does what. A provider name other than `gemini` or `local`
 stops the backend at start, so a typo never sends notes to the cloud by accident.
 
-Limits: an 8k-token context. Long notes are cut to about 11,000 characters and the library scan sends smaller
-batches; a profile, chat or review prompt that still doesn't fit gets a clear error (raise `SHOGAI_LOCAL_LLM_CTX`,
-which costs RAM, or use Gemini for that job). On the test Mac a note takes about 10 s, a photo about 20 s, a profile
+Limits: an 8k-token context by default. Long notes are cut to about 11,000 characters and the library scan sends
+smaller batches. The Advisor lists people in short lines, highest priority first, as many as fit (about 180 of 218
+at 8k; the rest are found with its tools), and focused profiles go without their Source Log. A prompt that still
+doesn't fit gets a clear error: pick a bigger context on the Models page (more RAM) or use Gemini for that job. On the test Mac a note takes about 10 s, a photo about 20 s, a profile
 merge about 12 s.
 
 The script caps memory: an 8k-token context (`SHOGAI_LOCAL_LLM_CTX`), one slot, no extra prompt cache in RAM,
@@ -316,12 +337,13 @@ Monitor does not show); about 41–63 tokens/s generated. 12 of the 14 bench cas
 tool-call case and returns an empty answer with thinking on, so tool use in chat is weak and thinking stays off. CPU only (`--n-gpu-layers 0`) is slower and goes over 1 GB;
 loading without mmap (`--load-mode none`) peaks at 1 GB.
 
-Peak RAM by context size for Qwen3.5-0.8B, the base model (weights included), all 13 behaviour cases passing at each
-size:
+Peak RAM by context size, VisionPsy2-850M with vision (weights included); chat, JSON notes, images, a full context
+and 30 requests in a row pass at every size. The Models page shows these next to each size:
 
 | Context | 4k | 8k (default) | 16k | 32k |
 |---|---|---|---|---|
-| Peak RAM | 805 MB | 899 MB | 959 MB | 1178 MB (over) |
+| Peak RAM | 879 MB | 982 MB | 1039 MB (over) | 1233 MB (over) |
+| Reading a full context | 6 s | 12 s | 29 s | 86 s |
 
 `python3 scripts/local-llm-bench.py --ctx 4096,8192,16384,32768` repeats this; each size gets a fresh server.
 
@@ -403,7 +425,7 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | Variable | Default | Purpose |
 |---|---|---|
 | `GEMINI_API_KEY` | — | Required unless every job you use runs locally. Values in `backend/.env` override variables exported in your shell. |
-| `SHOGAI_PROVIDER` | `gemini` | `local` runs the AI jobs on the local model (see *Local AI model*); video, audio and papers stay on Gemini |
+| `SHOGAI_PROVIDER` | `gemini` | `local` runs the AI jobs on the local model (see *Local AI model*); video, audio and papers stay on Gemini. The Models page overrides it per job |
 | `SHOGAI_PROVIDER_<JOB>` | — | Per job: `TEXT`, `IMAGE`, `SYNTHESIZE`, `ADVISOR`, `REVIEW`, `LIBRARY`, `REPLY` = `gemini` or `local` |
 | `SHOGAI_LOCAL_LLM_URL` | `http://127.0.0.1:8095/v1` | The local model's API (`./scripts/local-llm.sh`) |
 | `SHOGAI_LOCAL_LLM_CTX` | `8192` | Its context window; set the same value for the script and the backend |
@@ -431,7 +453,12 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 
 | Method & path | |
 |---|---|
-| `GET /api/health` | version + build stamp, config, Gemini status |
+| `GET /api/health` | version + build stamp, config, Gemini status, the provider of each job |
+| `GET /api/models` | each AI job with its provider (`gemini`/`local`), `.env` default and model; Gemini key and local model status |
+| `PUT /api/models` | `{providers: {job: "gemini"\|"local"\|null}}`: switch jobs at once (`null` = back to `.env`); saved in `data/settings/models.json` |
+| `DELETE /api/models` | forget every switch: all jobs follow `.env` again |
+| `POST /api/models/local/start` | `{context}` (4096, 8192, 16384 or 32768): (re)start the local model with that context window |
+| `POST /api/models/local/stop` | stop the local model (only a `llama-server` on its port) |
 | `GET/POST /api/people` | list (each with `next_follow_up` and `open_follow_ups`) / create (`{name, relationship}`) |
 | `PATCH /api/people/{slug}/properties` | update priority (whole number ≥ 1; `null` resets it to 4), follow_up, contacts (validated) |
 | `POST /api/people/{slug}/follow-ups` | `{kind: "check-in"\|"promise", title, date, start?, end?, note?}` (`HH:MM` times; no start means all day) → the person, with `added`; turns `follow_up` on |

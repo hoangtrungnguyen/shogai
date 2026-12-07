@@ -22,7 +22,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import heic, usage
+from . import heic, model_choices, usage
+from .local_runner import LocalRunner, RunnerError
 from .advisor import Advisor
 from .analyzers import Analyzer, Item
 from .config import BUILD_COMMIT, BUILD_DATE, LOCAL_JOBS, VERSION, Settings, load_settings
@@ -111,6 +112,14 @@ class ChatRequest(BaseModel):
     focus: list[str] = []
 
 
+class ModelsBody(BaseModel):
+    providers: dict[str, Literal["gemini", "local"] | None]
+
+
+class LocalStartBody(BaseModel):
+    context: int
+
+
 class ReviewRequest(BaseModel):
     messages: list[ChatMessage]
     sources: list[str] = []  # the source ids under review (those a consume just added)
@@ -160,6 +169,9 @@ def create_app(
     relay_transport: Any = None,  # tests: an httpx transport that reaches a relay app in-process
 ) -> FastAPI:
     settings = settings or load_settings()
+    if settings.choices is None:  # the Models page's choices; every component shares this settings object
+        settings = settings.with_overrides(
+            choices=model_choices.ModelChoices(settings.data_dir / model_choices.CHOICES_FILE))
     store = Store(settings.data_dir)
     migrated = migrate_properties(store)
     if migrated["upgraded"]:
@@ -168,6 +180,7 @@ def create_app(
             migrated["upgraded"], migrated["filled"],
         )
     gem = gemini or GeminiService(settings)
+    runner = LocalRunner(settings)
     jobs = JobManager()
     pipeline = IngestPipeline(store, gem, settings, analyzers=analyzers, synthesizer=synthesizer)
     advisor = Advisor(store, gem, settings)
@@ -271,6 +284,40 @@ def create_app(
             "data_dir": str(settings.data_dir),
             "people": len(store.list_people()),
         }
+
+    # ----------------------------------------------------------------- models
+    @app.get("/api/models", summary="Which model runs each AI job, and whether Gemini and the local model are ready")
+    async def get_models():
+        return await model_choices.snapshot(settings, runner)
+
+    @app.put("/api/models", summary="Switch jobs between Gemini and the local model (null = back to .env)")
+    async def put_models(body: ModelsBody):
+        try:
+            await run_in_threadpool(settings.choices.update, body.providers)
+        except model_choices.ChoiceError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return await model_choices.snapshot(settings, runner)
+
+    @app.post("/api/models/local/start", summary="(Re)start the local model with this context size (tokens)")
+    async def start_local_model(body: LocalStartBody):
+        try:
+            await run_in_threadpool(runner.start, body.context)
+        except RunnerError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return await model_choices.snapshot(settings, runner)
+
+    @app.post("/api/models/local/stop", summary="Stop the local model (frees its memory)")
+    async def stop_local_model():
+        try:
+            await run_in_threadpool(runner.stop)
+        except RunnerError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return await model_choices.snapshot(settings, runner)
+
+    @app.delete("/api/models", summary="Forget the switches: every job follows .env again")
+    async def reset_models():
+        await run_in_threadpool(settings.choices.reset)
+        return await model_choices.snapshot(settings, runner)
 
     # ------------------------------------------------------------------ usage
     @app.get("/api/usage")

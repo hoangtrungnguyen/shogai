@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from shogai import local_llm
-from shogai.advisor import TOOL_DECLARATIONS
+from shogai.advisor import TOOL_DECLARATIONS, Advisor
 from shogai.analyzers import Item, SubjectContext, analyze_image, analyze_text
 from shogai.config import LOCAL_JOBS, load_settings
 from shogai.local_llm import LocalLLMError, capped_schema, structured, tool_chat
@@ -66,9 +66,17 @@ class FakeLocal:
         return stream_of(r) if kwargs.get("stream") else r
 
 
-def bad_request(message):
+def bad_request(message, body=None):
     resp = httpx.Response(400, request=httpx.Request("POST", "http://127.0.0.1:8095/v1/chat/completions"))
-    return openai.BadRequestError(message, response=resp, body=None)
+    return openai.BadRequestError(message, response=resp, body=body)
+
+
+def overflow(n_prompt=10676):
+    """What llama-server really sends: the error type is in the body; the message only says what happened."""
+    message = f"request ({n_prompt} tokens) exceeds the available context size (8192 tokens), try increasing it"
+    return bad_request(f"Error code: 400 - {message}", body={"code": 400, "message": message,
+                                                              "type": "exceed_context_size_error",
+                                                              "n_prompt_tokens": n_prompt, "n_ctx": 8192})
 
 
 CTX = SubjectContext(slug="ana", name="Ana", relationship="friend", aliases=[], known="")
@@ -148,7 +156,7 @@ async def test_structured_gives_up_after_two_cut_off_answers(settings):
 
 
 async def test_a_prompt_too_long_for_the_context_says_what_to_do(settings):
-    model = FakeLocal([bad_request("exceed_context_size_error: the request exceeds the available context size")])
+    model = FakeLocal([overflow()])
     with pytest.raises(LocalLLMError, match="SHOGAI_LOCAL_LLM_CTX"):
         await structured(settings, prompt="x" * 10, schema=SourceAnalysis, system="s", task="text", client=model)
 
@@ -317,3 +325,59 @@ def test_gemini_jobs_still_need_the_key(settings):
     with TestClient(create_app(settings=s)) as c:
         c.post("/api/people", json={"name": "Ana"})
         assert c.post("/api/people/ana/rebuild").status_code == 503  # profile merging is still Gemini's
+
+
+async def test_a_streaming_chat_too_long_for_the_context_says_what_to_do():
+    events = tool_chat(load_settings(), task="advisor", system="s", declarations=TOOL_DECLARATIONS,
+                       messages=[{"role": "user", "content": "hi"}], execute=lambda n, a: ({}, []),
+                       label=lambda n, a: n, client=FakeLocal([overflow()]))
+    with pytest.raises(LocalLLMError, match="SHOGAI_LOCAL_LLM_CTX"):
+        [e async for e in events]
+
+
+def test_local_advisor_prompt_fits_the_context_with_many_people(settings, store):
+    s = settings.with_overrides(local_ctx=2048)  # small, so a modest circle overflows it
+    for i in range(120):
+        store.create(f"Person {i:03d}", relationship="friend from university",
+                     aliases=[f"P{i}"]).slug
+    store.update_properties("person-119", {"priority": 1})
+    store.update_properties("person-118", {"follow_up": True})
+    advisor = Advisor(store, gem=None, settings=s)
+    full = advisor.system_prompt([])
+    local = advisor.system_prompt([], local=True)
+    assert "Person 050" in full and len(local) < len(full)
+    assert len(local) <= 2048 * 0.55 * 2.8
+    # highest priority first, then follow-ups; the rest are pointed to the tools
+    lines = [ln for ln in local.splitlines() if ln.startswith("- Person")]
+    assert lines[0].startswith("- Person 119 (id: person-119) — friend from university (aka P119) [priority 1]")
+    assert lines[1].startswith("- Person 118") and lines[1].endswith("[follow up]")
+    assert f"…and {120 - len(lines)} more" in local and "list_people or search_notes" in local
+    assert "PEOPLE IN THE KNOWLEDGE BASE (120)" in local
+
+
+def test_local_advisor_prompt_keeps_focused_profiles_whole(settings, store):
+    for i in range(60):
+        store.create(f"Person {i:03d}", relationship="friend")
+    ana = store.create("Ana")
+    store.save_profile(ana.slug, body="# Ana\n\n- Loves Hội An lanterns [s1]")
+    advisor = Advisor(store, gem=None, settings=settings.with_overrides(local_ctx=2048))
+    without, with_focus = advisor.system_prompt([], local=True), advisor.system_prompt(["ana"], local=True)
+    assert "Loves Hội An lanterns" in with_focus
+    count = lambda text: sum(ln.startswith("- Person") for ln in text.splitlines())  # noqa: E731
+    assert count(with_focus) < count(without)  # the profile takes its room from the index
+
+
+def test_gemini_advisor_prompt_is_unchanged(settings, store):
+    store.create("Ana", relationship="friend")
+    assert "more, left out" not in Advisor(store, gem=None, settings=settings).system_prompt([])
+
+
+def test_local_profile_drops_the_source_log_keeps_references_and_cuts():
+    from shogai.advisor import local_profile
+
+    raw = ("---\nname: Ana\n---\n# Ana\n\n- Loves tea [s1]\n\n## References\n- [[Bảo]]\n\n"
+           "## Source Log\n\n- **[s1]** 2026-12-07 · text")
+    out = local_profile(raw, cap=10_000)
+    assert "Loves tea" in out and "[[Bảo]]" in out and "Source Log" not in out
+    cut = local_profile(raw + "\n" + "x" * 5000, cap=40)
+    assert len(cut) < 120 and cut.endswith("cut to fit the local model)")

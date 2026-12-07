@@ -141,10 +141,58 @@ export interface Health {
   built_at: string | null;
   gemini_configured: boolean;
   models: { analyze: string; notes?: string; image?: string; synthesize: string; advisor: string };
+  providers?: Record<string, Provider>;
   language: string;
   keep_media: boolean;
   data_dir: string;
   people: number;
+}
+
+export type Provider = "gemini" | "local";
+
+/** One AI job on the Models page. */
+export interface ModelJob {
+  job: string;
+  label: string;
+  description: string;
+  provider: Provider;
+  default: Provider; // what .env says
+  saved: boolean; // switched on the Models page (wins over .env)
+  model: string; // the model that runs it now
+  gemini_model: string; // the cloud model (Gemini, or the vision model for photos when one is set)
+  cloud_ready: boolean; // that cloud model has its API key
+}
+
+export interface ContextOption {
+  tokens: number;
+  ram_mb: number; // peak RAM measured at this size (0 = not measured)
+  over_budget: boolean; // above the 1 GB budget
+}
+
+export interface LocalModelStatus {
+  url: string;
+  name: string;
+  reachable: boolean;
+  model: string | null;
+  vision: boolean | null;
+  context: number; // tokens: what the running model reports, else the last size picked, else .env
+  saved_context: number | null; // the size last picked on the Models page
+  error: string | null;
+  can_manage: boolean; // the app can start and stop it here
+  unavailable: string | null; // why not
+  started_here: boolean; // this backend started it and it hasn't exited
+  starting: boolean; // started, not answering yet (loading, or downloading on first start)
+  exit_code: number | null;
+  log_tail: string | null; // the end of data/logs/local-llm.log when it failed
+  options: ContextOption[];
+  budget_mb: number;
+}
+
+export interface ModelsInfo {
+  jobs: ModelJob[];
+  gemini: { configured: boolean; model: string };
+  local: LocalModelStatus;
+  always_gemini: string[];
 }
 
 export interface UsageTotals {

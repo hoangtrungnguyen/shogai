@@ -17,11 +17,15 @@ from .config import Settings
 from .gemini import GeminiService
 from .prompts import ADVISOR_SYSTEM
 from .properties import DEFAULT_PRIORITY
-from .store import Person, Store, StoreError
+from .store import Person, Store, StoreError, split_references, strip_source_log
 
 MAX_TOOL_ROUNDS = 6
 MAX_HISTORY = 40
 MAX_FOCUS = 5
+# The local model's context is small (8k tokens): its system prompt may take this share of it, the rest is for the
+# chat, tool results and the answer. Characters per token measured on real notes (Vietnamese names: ~2.9).
+LOCAL_PROMPT_SHARE = 0.55
+CHARS_PER_TOKEN = 2.8
 
 TOOL_DECLARATIONS = [
     types.FunctionDeclaration(
@@ -82,6 +86,16 @@ def follow_ups_block(person: Person) -> str:
     return "\n".join(lines)
 
 
+def local_profile(raw: str, cap: int) -> str:
+    """A profile for the local model's small context: without the Source Log (only the list of sources), and cut
+    to ``cap`` characters if still too long."""
+    rest, references = split_references(raw)
+    text = strip_source_log(rest) + (f"\n\n## References\n{references.strip()}" if references else "")
+    if len(text) > cap:
+        text = text[:cap].rstrip() + "\n…(the rest of this profile was cut to fit the local model)"
+    return text
+
+
 class Advisor:
     def __init__(self, store: Store, gem: GeminiService, settings: Settings):
         self.store = store
@@ -89,8 +103,12 @@ class Advisor:
         self.settings = settings
 
     # ------------------------------------------------------------------ prompt
-    def people_index(self) -> tuple[int, str]:
+    def people_index(self, budget_chars: int | None = None) -> tuple[int, str]:
+        """Everyone, one line each. With a budget (the local model): shorter lines, highest priority first, cut off
+        when the budget runs out, with a pointer to the tools for the rest."""
         people = self.store.list_people()
+        if budget_chars is not None:
+            return len(people), self._compact_index(people, budget_chars)
         lines = []
         for p in people:
             line = f"- {p.name} (id: {p.slug})"
@@ -111,8 +129,41 @@ class Advisor:
             lines.append(line)
         return len(people), "\n".join(lines) or "(empty — suggest adding someone on the Consume page)"
 
-    def system_prompt(self, focus: list[str]) -> str:
-        count, index = self.people_index()
+    @staticmethod
+    def _compact_index(people: list[Person], budget_chars: int) -> str:
+        if not people:
+            return "(empty — suggest adding someone on the Consume page)"
+        # Highest priority first; then people to follow up with; names stay alphabetical within a group.
+        ranked = sorted(people, key=lambda p: (p.properties["priority"], not p.properties.get("follow_up")))
+        lines: list[str] = []
+        used = 120  # room for the closing "…and N more" line
+        for p in ranked:
+            line = f"- {p.name} (id: {p.slug})"
+            if p.relationship:
+                line += f" — {p.relationship}"
+            if p.aliases:
+                line += f" (aka {', '.join(p.aliases)})"
+            if p.properties["priority"] != DEFAULT_PRIORITY:
+                line += f" [priority {p.properties['priority']}]"
+            if p.properties.get("follow_up"):
+                line += " [follow up]"
+            if used + len(line) + 1 > budget_chars:
+                break
+            lines.append(line)
+            used += len(line) + 1
+        if len(lines) < len(people):
+            lines.append(f"- …and {len(people) - len(lines)} more, left out to fit the context: find them with "
+                         "list_people or search_notes.")
+        return "\n".join(lines)
+
+    def system_prompt(self, focus: list[str], local: bool = False) -> str:
+        """The advisor's instructions, the people index and the focused profiles. ``local``: sized for the local
+        model's context (short index lines, focused profiles first, the index fills what is left)."""
+        today = date.today().isoformat()
+        budget_total = int(self.settings.local_context * LOCAL_PROMPT_SHARE * CHARS_PER_TOKEN) if local else 0
+        refs = [r for r in dict.fromkeys(focus[:MAX_FOCUS]) if self.store.resolve(r)]
+        # Focused profiles may take most of the local budget, shared equally; the index gets the rest.
+        cap = max(2_000, int(budget_total * 0.8) // max(1, len(refs))) if local else 0
         blocks = []
         seen: set[str] = set()
         for ref in focus[:MAX_FOCUS]:
@@ -121,14 +172,23 @@ class Advisor:
                 continue
             seen.add(slug)
             person = self.store.get(slug)
+            profile = person.raw.strip()
+            if local:
+                profile = local_profile(profile, cap)
             blocks.append(
-                f"\n=== PROFILE: {person.name} (id: {slug}) ===\n{person.raw.strip()}{follow_ups_block(person)}\n"
+                f"\n=== PROFILE: {person.name} (id: {slug}) ===\n{profile}{follow_ups_block(person)}\n"
                 f"=== END PROFILE: {person.name} ==="
             )
         focus_text = ""
         if blocks:
             focus_text = "\nThe user is currently focused on the following people; their full profiles are included:\n" + "\n".join(blocks)
-        return ADVISOR_SYSTEM.format(today=date.today().isoformat(), count=count, index=index, focus=focus_text,
+        budget = None
+        if local:
+            frame = ADVISOR_SYSTEM.format(today=today, count=0, index="", focus=focus_text,
+                                          default_priority=DEFAULT_PRIORITY)
+            budget = max(0, budget_total - len(frame))
+        count, index = self.people_index(budget)
+        return ADVISOR_SYSTEM.format(today=today, count=count, index=index, focus=focus_text,
                                      default_priority=DEFAULT_PRIORITY)
 
     # ------------------------------------------------------------------- tools
@@ -180,7 +240,7 @@ class Advisor:
             async for event in local_llm.tool_chat(
                 self.settings,
                 task="advisor",
-                system=self.system_prompt(focus),
+                system=self.system_prompt(focus, local=True),
                 declarations=TOOL_DECLARATIONS,
                 messages=messages,
                 execute=lambda name, args: (self.execute_tool(name, args), []),

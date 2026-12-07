@@ -289,7 +289,7 @@ class Library:
     def batch_chars(self) -> int:
         """Note characters per request: the local model's context is far smaller than Gemini's."""
         if self.settings.uses_local("library"):
-            return max(2_000, (self.settings.local_ctx - 4_500) * 3)
+            return max(2_000, (self.settings.local_context - 4_500) * 3)
         return BATCH_CHARS
 
     def batches(self, notes: list[Note]) -> list[list[Note]]:

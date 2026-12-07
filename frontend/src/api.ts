@@ -8,6 +8,8 @@ import type {
   InfoRequest,
   LibraryData,
   MeInfo,
+  ModelsInfo,
+  Provider,
   PersonProperties,
   JobSnapshot,
   LinkResult,
@@ -64,6 +66,14 @@ const r = (id: string) => `/api/requests/${encodeURIComponent(id)}`;
 
 export const api = {
   health: () => request<Health>("/api/health"),
+  models: () => request<ModelsInfo>("/api/models"),
+  /** Switch jobs between providers; null puts a job back on its .env default. */
+  setModels: (providers: Record<string, Provider | null>) =>
+    request<ModelsInfo>("/api/models", json("PUT", { providers })),
+  resetModels: () => request<ModelsInfo>("/api/models", { method: "DELETE" }),
+  /** (Re)start the local model with a context window of this many tokens. */
+  startLocalModel: (context: number) => request<ModelsInfo>("/api/models/local/start", json("POST", { context })),
+  stopLocalModel: () => request<ModelsInfo>("/api/models/local/stop", { method: "POST" }),
   usage: (limit = 200, since?: string) =>
     request<UsageSummary>(`/api/usage?limit=${limit}${since ? `&since=${encodeURIComponent(since)}` : ""}`),
   people: () => request<PersonSummary[]>("/api/people"),

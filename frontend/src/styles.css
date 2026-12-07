@@ -444,6 +444,13 @@ h4 {
 .side-status {
   flex: 1 1 0;
   min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+a.side-status:hover {
+  color: var(--ink);
+  text-decoration: underline;
 }
 
 /* Models in use: one row each, aligned with the status text (dot 8px + gap 8px). */
@@ -4908,4 +4915,129 @@ mark.hl {
   .fu-dialog::backdrop {
     animation: none;
   }
+}
+
+/* ------------------------------------------------------------------ models */
+
+.models-status {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.models-provider {
+  padding: 14px 16px;
+}
+
+.models-provider p {
+  margin: 6px 0 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.models-provider-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.models-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+
+.models-jobs {
+  padding: 0 16px;
+}
+
+.models-job {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.models-job:last-child {
+  border-bottom: 0;
+}
+
+.models-job-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.models-job-model {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.models-warning {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--bad);
+}
+
+.models-job .segmented {
+  margin-bottom: 0;
+  flex: none;
+}
+
+.models-note {
+  margin-top: 16px;
+  font-size: 13px;
+}
+
+.models-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.models-context label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.models-context select {
+  font: inherit;
+  font-size: 14px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.models-provider .models-warning {
+  margin-top: 6px;
+}
+
+.models-log {
+  margin-top: 10px;
+  align-items: flex-start;
+}
+
+.models-log pre {
+  margin: 6px 0 0;
+  max-height: 180px;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

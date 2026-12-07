@@ -21,7 +21,7 @@ TEXT_FILE_TYPES = ("text/", "application/json")  # files the local model can rea
 
 def local_text_limit(settings: Settings) -> int:
     """Characters of source text that fit the local model's context next to the prompt and the answer."""
-    return max(2_000, (settings.local_ctx - 4_500) * 3)  # ~3 characters a token; prompt + answer take ~4.5k
+    return max(2_000, (settings.local_context - 4_500) * 3)  # ~3 characters a token; prompt + answer take ~4.5k
 
 
 def _local_reads(item: Item) -> bool:

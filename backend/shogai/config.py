@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from typing import Any
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -102,12 +103,29 @@ class Settings:
     local_ctx: int = 8192  # its context window (SHOGAI_LOCAL_LLM_CTX, shared with ./scripts/local-llm.sh)
     provider: str = "gemini"  # who runs the AI jobs: "gemini" or "local" (SHOGAI_PROVIDER)
     provider_overrides: tuple[tuple[str, str], ...] = ()  # (job, provider) from SHOGAI_PROVIDER_<JOB>
+    # Choices saved on the Models page (shogai.model_choices.ModelChoices); they win over the environment.
+    # Shared by every copy of these settings, so a switch applies at once without a restart.
+    choices: Any = field(default=None, compare=False, repr=False)
 
     def with_overrides(self, **kwargs) -> "Settings":
         return replace(self, **kwargs)
 
     def provider_for(self, job: str) -> str:
-        """'gemini' or 'local' for one of LOCAL_JOBS; anything else is Gemini's."""
+        """'gemini' or 'local' for one of LOCAL_JOBS (the Models page first, then .env); anything else is Gemini's."""
+        if job not in LOCAL_JOBS:
+            return "gemini"
+        chosen = self.choices.get(job) if self.choices is not None else None
+        return chosen or self.env_provider_for(job)
+
+    @property
+    def local_context(self) -> int:
+        """The local model's context window in tokens: what the running server reports, else the size last picked on
+        the Models page, else SHOGAI_LOCAL_LLM_CTX. Prompts are sized to it."""
+        live = self.choices.local_context() if self.choices is not None else None
+        return live or self.local_ctx
+
+    def env_provider_for(self, job: str) -> str:
+        """The provider .env and the environment give a job, ignoring the Models page."""
         if job not in LOCAL_JOBS:
             return "gemini"
         return dict(self.provider_overrides).get(job, self.provider)

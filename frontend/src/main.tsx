@@ -7,6 +7,7 @@ import { CirclePage } from "./pages/CirclePage";
 import { ConsumePage } from "./pages/ConsumePage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { MePage } from "./pages/MePage";
+import { ModelsPage } from "./pages/ModelsPage";
 import { PeoplePage } from "./pages/PeoplePage";
 import { PersonPage } from "./pages/PersonPage";
 import { RequestsPage } from "./pages/RequestsPage";
@@ -44,6 +45,7 @@ function App() {
             <Route path="/me" element={<MePage />} />
             <Route path="/requests" element={<RequestsPage />} />
             <Route path="/usage" element={<UsagePage />} />
+            <Route path="/models" element={<ModelsPage />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </main>
