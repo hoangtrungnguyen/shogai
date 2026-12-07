@@ -12,6 +12,7 @@
 #
 # Environment (all optional):
 #   SHOGAI_MODELS_DIR         where GGUF files live (default ~/.cache/shogai/models; never in data/)
+#   SHOGAI_LOCAL_LLM_MODEL    path to another GGUF to serve instead (no download), e.g. for benchmarks
 #   SHOGAI_LOCAL_LLM_PORT     port (default 8095); the server listens on 127.0.0.1 only
 #   SHOGAI_LOCAL_LLM_CTX      context window in tokens (default 8192); the KV cache grows with it
 #   SHOGAI_LOCAL_LLM_REASONING  on | off (default off: faster, and structured JSON needs no thinking)
@@ -24,7 +25,7 @@ MODE="${1:-serve}"
 [ $# -gt 0 ] && shift
 case "$MODE" in
   serve | download) ;;
-  -h | --help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h | --help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) die "Unknown mode '$MODE' (use: serve, download)" ;;
 esac
 
@@ -43,7 +44,13 @@ THINK_BUDGET="${SHOGAI_LOCAL_LLM_THINK_BUDGET:-512}"
 file_size() { stat -f %z "$1" 2>/dev/null || stat -c %s "$1"; }
 sha256() { { shasum -a 256 "$1" 2>/dev/null || sha256sum "$1"; } | cut -d' ' -f1; }
 
-if [ ! -f "$MODEL" ] || [ "$(file_size "$MODEL")" != "$SIZE" ]; then
+ALIAS=qwen3.5-0.8b
+if [ -n "${SHOGAI_LOCAL_LLM_MODEL:-}" ]; then
+  MODEL="$SHOGAI_LOCAL_LLM_MODEL"
+  ALIAS="$(basename "$MODEL" .gguf)"
+  [ -f "$MODEL" ] || die "SHOGAI_LOCAL_LLM_MODEL does not exist: $MODEL"
+  [ "$MODE" = download ] && die "SHOGAI_LOCAL_LLM_MODEL is set: nothing to download"
+elif [ ! -f "$MODEL" ] || [ "$(file_size "$MODEL")" != "$SIZE" ]; then
   mkdir -p "$MODELS_DIR"
   echo "Downloading $FILE (533 MB) from huggingface.co/$REPO ..."
   curl -fL --progress-bar --retry 3 -C - -o "$MODEL.part" "https://huggingface.co/$REPO/resolve/$REVISION/$FILE"
@@ -69,7 +76,7 @@ fi
 #   -ub 256             smaller compute buffers during prompt processing
 exec llama-server \
   --model "$MODEL" \
-  --alias qwen3.5-0.8b \
+  --alias "$ALIAS" \
   --host 127.0.0.1 --port "$PORT" \
   --ctx-size "$CTX" \
   --parallel 1 \
