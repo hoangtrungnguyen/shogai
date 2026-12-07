@@ -1,7 +1,8 @@
 """Image analysis (photos, screenshots, scanned documents).
 
-Uses an OpenAI-compatible vision model (SHOGAI_MODEL_VISION) when SHOGAI_VISION_API_KEY
-is set, otherwise Gemini vision (SHOGAI_MODEL_ANALYZE). When and where the photo was taken, and on
+Uses the local model with its vision projector when SHOGAI_PROVIDER_IMAGE=local (or SHOGAI_PROVIDER=local),
+else an OpenAI-compatible vision model (SHOGAI_MODEL_VISION) when SHOGAI_VISION_API_KEY is set, otherwise
+Gemini vision (SHOGAI_MODEL_ANALYZE). When and where the photo was taken, and on
 which device, come from the file's metadata (shogai.photo_meta); HEIC photos are converted to PNG
 before they are sent (shogai.heic).
 """
@@ -10,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 
-from .. import heic, vision
+from .. import heic, local_llm, vision
 from ..config import Settings
 from ..gemini import GeminiError, GeminiService
 from ..photo_meta import read_photo_details
@@ -31,7 +32,18 @@ async def analyze_image(
     system = ANALYZER_SYSTEM.format(language=settings.language)
 
     async with heic.model_image(item.path, item.mime_type, settings, status) as (path, mime_type):
-        if settings.vision_api_key:
+        if settings.uses_local("image"):
+            model = settings.local_model
+            await status("Looking at the image (local model)…")
+            analysis = await local_llm.structured(
+                settings,
+                image_url=await vision.image_data_url(path, mime_type),
+                prompt=prompt,
+                system=system,
+                schema=ImageAnalysis,
+                task="image",
+            )
+        elif settings.vision_api_key:
             model = settings.model_vision
             await status("Looking at the image…")
             analysis = await vision.analyze_structured(

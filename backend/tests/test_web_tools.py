@@ -271,5 +271,31 @@ async def test_ask_offers_web_tools_only_online(settings):
     assert "tools" not in model.calls[0] and WEB_SYSTEM_NOTE not in model.calls[0]["messages"][0]["content"]
 
 
+def test_question_links():
+    assert local_llm.question_links("Read https://a.example/x?y=1, then (http://b.example/). Again https://a.example/x?y=1!") \
+        == ["https://a.example/x?y=1", "http://b.example/"]
+
+
+async def test_ask_reads_links_in_the_question_first(settings):
+    def handler(req):
+        return httpx.Response(200, headers={"content-type": "text/plain"}, text="Python 3.15 is out")
+
+    model = FakeModel([_reply("Python 3.15 is out [https://example.com/news].")])
+    out = await ask(settings, "Summarise https://example.com/news.", web=web(handler), client=model)
+    sent = model.calls[0]["messages"]
+    assert sent[2]["tool_calls"][0]["function"]["arguments"] == json.dumps({"url": "https://example.com/news"})
+    assert sent[3]["role"] == "tool" and "Python 3.15 is out" in sent[3]["content"]
+    assert [s.name for s in out.steps] == ["open_url"]
+
+
+async def test_ask_reads_no_links_while_offline(settings):
+    def down(req):
+        raise httpx.ConnectError("offline", request=req)
+
+    model = FakeModel([_reply("I can't open links offline.")])
+    out = await ask(settings, "Summarise https://example.com/news", web=web(down), client=model)
+    assert len(model.calls[0]["messages"]) == 2 and out.steps == []
+
+
 def test_cli_module_imports():
     assert callable(local_llm._main)

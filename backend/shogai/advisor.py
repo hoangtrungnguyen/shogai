@@ -12,6 +12,7 @@ from typing import Any, AsyncIterator, Callable
 
 from google.genai import types
 
+from . import local_llm
 from .config import Settings
 from .gemini import GeminiService
 from .prompts import ADVISOR_SYSTEM
@@ -174,6 +175,20 @@ class Advisor:
 
     # -------------------------------------------------------------------- chat
     async def chat(self, messages: list[dict[str, str]], focus: list[str]) -> AsyncIterator[dict[str, Any]]:
+        if self.settings.uses_local("advisor"):
+            # The local model also gets internet tools while online (unless SHOGAI_LOCAL_WEB=off).
+            async for event in local_llm.tool_chat(
+                self.settings,
+                task="advisor",
+                system=self.system_prompt(focus),
+                declarations=TOOL_DECLARATIONS,
+                messages=messages,
+                execute=lambda name, args: (self.execute_tool(name, args), []),
+                label=self.tool_label,
+                web=local_llm.web_tools_for(self.settings),
+            ):
+                yield event
+            return
         async for event in tool_chat(
             self.gem,
             model=self.settings.model_advisor,

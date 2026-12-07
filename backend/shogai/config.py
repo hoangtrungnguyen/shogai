@@ -29,6 +29,20 @@ def _env_bool(name: str, default: bool) -> bool:
     return value in {"1", "true", "yes", "on"}
 
 
+PROVIDERS = ("gemini", "local")
+# Jobs the local model can take over (SHOGAI_PROVIDER_<JOB>). Video, audio, papers and PDF/Word documents
+# always go to Gemini: the local model reads text and images only.
+LOCAL_JOBS = ("text", "image", "synthesize", "advisor", "review", "library", "reply")
+
+
+def _provider(name: str, default: str) -> str:
+    value = _env(name, default).lower()
+    if value not in PROVIDERS:
+        # Fail loudly: a typo must not quietly send personal notes to the cloud.
+        raise ValueError(f"{name}={value!r}: use one of {', '.join(PROVIDERS)}")
+    return value
+
+
 def _resolve_dir(value: str) -> Path:
     path = Path(value).expanduser()
     if not path.is_absolute():
@@ -84,9 +98,22 @@ class Settings:
     searxng_url: str | None = None
     wikipedia_lang: str = "en"
     web_contact: str | None = None  # your email or URL in the User-Agent (Wikimedia requires one); never sent unset
+    local_model: str = "visionpsy2-850m"  # the local model's name in usage logs and source notes
+    local_ctx: int = 8192  # its context window (SHOGAI_LOCAL_LLM_CTX, shared with ./scripts/local-llm.sh)
+    provider: str = "gemini"  # who runs the AI jobs: "gemini" or "local" (SHOGAI_PROVIDER)
+    provider_overrides: tuple[tuple[str, str], ...] = ()  # (job, provider) from SHOGAI_PROVIDER_<JOB>
 
     def with_overrides(self, **kwargs) -> "Settings":
         return replace(self, **kwargs)
+
+    def provider_for(self, job: str) -> str:
+        """'gemini' or 'local' for one of LOCAL_JOBS; anything else is Gemini's."""
+        if job not in LOCAL_JOBS:
+            return "gemini"
+        return dict(self.provider_overrides).get(job, self.provider)
+
+    def uses_local(self, job: str) -> bool:
+        return self.provider_for(job) == "local"
 
     @property
     def public_root(self) -> Path:
@@ -139,4 +166,11 @@ def load_settings() -> Settings:
         searxng_url=os.environ.get("SHOGAI_SEARXNG_URL", "").strip() or None,
         wikipedia_lang=_env("SHOGAI_WIKIPEDIA_LANG", "en"),
         web_contact=os.environ.get("SHOGAI_WEB_CONTACT", "").strip() or None,
+        local_model=_env("SHOGAI_LOCAL_LLM_NAME", "visionpsy2-850m"),
+        local_ctx=int(_env("SHOGAI_LOCAL_LLM_CTX", "8192")),
+        provider=_provider("SHOGAI_PROVIDER", "gemini"),
+        provider_overrides=tuple(
+            (job, _provider(f"SHOGAI_PROVIDER_{job.upper()}", ""))
+            for job in LOCAL_JOBS if os.environ.get(f"SHOGAI_PROVIDER_{job.upper()}", "").strip()
+        ),
     )

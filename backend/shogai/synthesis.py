@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Awaitable, Callable
 
+from . import local_llm
 from .config import Settings
 from .gemini import GeminiService
 from .prompts import SYNTHESIS_SYSTEM, SYNTHESIS_TASK
@@ -44,12 +45,16 @@ async def synthesize_profile(
         profile=current or "(empty — this is a new profile)",
         sources="\n\n".join(_source_block(r, md) for r, md in sources),
     )
+    system = SYNTHESIS_SYSTEM.format(name=person.name, language=settings.language)
+    if settings.uses_local("synthesize"):
+        return await local_llm.structured(settings, prompt=prompt, schema=ProfileUpdate, system=system,
+                                          task="synthesize")
     update, _ = await gem.generate_structured(
         model=settings.model_synthesize,
         contents=prompt,
         schema=ProfileUpdate,
         task="synthesize",
-        system=SYNTHESIS_SYSTEM.format(name=person.name, language=settings.language),
+        system=system,
         thinking=settings.synthesize_thinking,
     )
     return update

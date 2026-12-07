@@ -14,6 +14,7 @@ from typing import Any, AsyncIterator
 
 from google.genai import types
 
+from . import local_llm
 from .advisor import tool_chat
 from .config import Settings
 from .gemini import GeminiService
@@ -303,6 +304,19 @@ class Corrector:
     # -------------------------------------------------------------------- chat
     async def chat(self, slug: str, messages: list[dict[str, str]], sources: list[str]) -> AsyncIterator[dict[str, Any]]:
         self.store.get(slug)  # 404 before streaming
+        if self.settings.uses_local("review"):
+            async for event in local_llm.tool_chat(
+                self.settings,
+                task="review",
+                system=self.system_prompt(slug, sources),
+                declarations=TOOL_DECLARATIONS,
+                messages=messages,
+                execute=lambda name, args: self.execute(slug, name, args),
+                label=self.label,
+                max_rounds=MAX_ROUNDS,
+            ):
+                yield event
+            return
         async for event in tool_chat(
             self.gem,
             model=self.settings.model_advisor,

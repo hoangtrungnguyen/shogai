@@ -25,7 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from . import heic, usage
 from .advisor import Advisor
 from .analyzers import Analyzer, Item
-from .config import BUILD_COMMIT, BUILD_DATE, VERSION, Settings, load_settings
+from .config import BUILD_COMMIT, BUILD_DATE, LOCAL_JOBS, VERSION, Settings, load_settings
 from .corrections import ConflictError, Corrector
 from .gemini import GeminiService, friendly_error
 from .graph import build_graph, link_people
@@ -240,7 +240,10 @@ def create_app(
         # The relay refused (wrong sign-up code, unknown key…) -> 400; unreachable or failing -> 502.
         return JSONResponse({"detail": str(exc)}, status_code=400 if exc.status and exc.status < 500 else 502)
 
-    def require_gemini() -> None:
+    def require_gemini(*jobs: str) -> None:
+        """503 unless Gemini is set up, or one of these jobs runs on the local model (it reports its own errors)."""
+        if any(settings.uses_local(job) for job in jobs):
+            return
         if not gem.configured:
             raise HTTPException(503, "GEMINI_API_KEY is not configured. Add it to backend/.env and restart.")
 
@@ -254,11 +257,15 @@ def create_app(
             "built_at": BUILD_DATE,
             "gemini_configured": gem.configured,
             "models": {
-                "analyze": settings.model_analyze,
-                "image": settings.model_vision if settings.vision_api_key else settings.model_analyze,
-                "synthesize": settings.model_synthesize,
-                "advisor": settings.model_advisor,
+                "analyze": settings.model_analyze,  # video, audio and papers: always Gemini
+                "notes": settings.local_model if settings.uses_local("text") else settings.model_analyze,
+                "image": settings.local_model if settings.uses_local("image")
+                else settings.model_vision if settings.vision_api_key else settings.model_analyze,
+                "synthesize": settings.local_model if settings.uses_local("synthesize") else settings.model_synthesize,
+                "advisor": settings.local_model if settings.uses_local("advisor") else settings.model_advisor,
             },
+            "providers": {job: settings.provider_for(job) for job in LOCAL_JOBS},
+            "local_llm_url": settings.local_llm_url if any(settings.uses_local(j) for j in LOCAL_JOBS) else None,
             "language": settings.language,
             "keep_media": settings.keep_media,
             "data_dir": str(settings.data_dir),
@@ -336,7 +343,7 @@ def create_app(
 
     @app.post("/api/people/{slug}/rebuild", status_code=202)
     async def rebuild_person(slug: str):
-        require_gemini()
+        require_gemini("synthesize")
         person = store.get(slug)
         job = jobs.create("rebuild", slug, person.name, f"Rebuild {person.name}'s profile")
         job.task = asyncio.create_task(pipeline.rebuild(job, slug))
@@ -389,7 +396,7 @@ def create_app(
         manifest: str = Form("[]"),
         files: list[UploadFile] = File(default=[]),
     ):
-        require_gemini()
+        require_gemini("text", "image", "synthesize")
         target = store.get(person)
         try:
             manifest_list = json.loads(manifest or "[]")
@@ -477,7 +484,7 @@ def create_app(
 
     @app.post("/api/library/scan", status_code=202)
     async def scan_library(force: bool = False):
-        require_gemini()
+        require_gemini("library")
         running = next((j for j in jobs.list() if j.kind == "library" and not j.finished), None)
         if running:
             return running.snapshot()
@@ -518,7 +525,7 @@ def create_app(
     # ------------------------------------------------------------------- chat
     @app.post("/api/chat")
     async def chat(body: ChatRequest):
-        require_gemini()
+        require_gemini("advisor")
         messages = [m.model_dump() for m in body.messages]
 
         async def stream():
@@ -533,7 +540,7 @@ def create_app(
     # ------------------------------------------------------------ review chat
     @app.post("/api/people/{slug}/review")
     async def review_chat(slug: str, body: ReviewRequest):
-        require_gemini()
+        require_gemini("review")
         store.get(slug)
         messages = [m.model_dump() for m in body.messages]
 
@@ -621,7 +628,7 @@ def create_app(
 
     @app.post("/api/requests/{request_id}/draft")
     async def draft_request_reply(request_id: str, body: DraftBody | None = None):
-        require_gemini()
+        require_gemini("reply")
         record = await run_in_threadpool(queue.get, request_id)
         try:
             text = await draft_reply(gem, settings, folder, record, body.instructions if body else "")

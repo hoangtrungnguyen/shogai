@@ -87,7 +87,8 @@ Qwen3.5-0.8B in plain and grammar mode shows "1/1": four of its five answers nev
    at best, and a small but real rate of invented or misread facts about people.
 2. **If a local model is used, make it VisionPsy2-850M rather than Qwen3.5-0.8B.** It has the best coverage, the
    fewest invented or misread facts, and the lowest RAM (823 MB). It also reads images with its vision projector
-   (114 MB), which matters for TSK-002.8. This would change the default in `scripts/local-llm.sh`.
+   (114 MB), which matters for TSK-002.8. *Done: it is now the default in `scripts/local-llm.sh`, and the backend
+   uses it for the jobs set to `SHOGAI_PROVIDER=local` (README, "Local AI model").*
 3. **Use it for small, checkable jobs, not whole-note analysis.** Good fits are quick offline answers in chat, short
    summaries, and tagging. When a local result reaches a profile, label it as coming from the local model.
 4. **When analysing with a local model (TSK-002.3), cap the lists and use grammar mode.** That prevents loops and

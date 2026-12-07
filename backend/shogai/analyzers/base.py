@@ -128,7 +128,7 @@ def render_source_markdown(
     if details:
         out += details
     if not analysis.about_subject:
-        out += [f"> ⚠️ Gemini judged that this source does not appear to concern {subject_name}.", ""]
+        out += [f"> ⚠️ The AI model judged that this source does not appear to concern {subject_name}.", ""]
 
     if isinstance(analysis, AcademicExtraction):
         out += ["## Paper", ""]

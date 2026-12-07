@@ -517,10 +517,15 @@ async def draft_reply(gem: "GeminiService", settings: Settings, folder: PublicFo
         question=record.question,
         instructions=f"\nTHE OWNER'S INSTRUCTIONS FOR THIS REPLY: {instructions}\n" if instructions else "",
     )
+    system = REPLY_DRAFT_SYSTEM.format(owner=owner, notes=folder.context())
+    if settings.uses_local("reply"):
+        from . import local_llm  # only needed on this path
+
+        return await local_llm.text(settings, prompt=contents, system=system, task="public_reply")
     text, _ = await gem.generate_text(
         model=settings.model_advisor,
         contents=contents,
-        system=REPLY_DRAFT_SYSTEM.format(owner=owner, notes=folder.context()),
+        system=system,
         thinking="low",
         task="public_reply",
     )

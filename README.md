@@ -263,11 +263,13 @@ Frontend tests (name search; Node ≥ 22.18 runs the TypeScript as is):
 cd frontend && npm test
 ```
 
-### Local AI model (work in progress, offline)
+### Local AI model (offline, opt-in)
 
-A local model will take over from Gemini for private, offline use (TSK-002). The runtime is llama.cpp's
-`llama-server` serving Qwen3.5-0.8B (Q4_K_M, 533 MB) through an OpenAI-compatible API, capped to stay under
-**1 GB of RAM**. The app does not call it yet.
+The app can run its AI jobs on a small model on this computer instead of Gemini (TSK-002). The runtime is llama.cpp's
+`llama-server` serving VisionPsy2-850M (a Qwen3.5-0.8B fine-tune, Q4_K_M, 464 MB) with its vision projector
+(114 MB), through an OpenAI-compatible API, capped to stay under **1 GB of RAM**. Gemini stays the default: the local
+model finds about a third of the facts Gemini finds in a note ([comparison](docs/local-model-comparison.md)), so use
+it where privacy or being offline matters more than quality.
 
 ```bash
 brew install llama.cpp
@@ -275,16 +277,47 @@ brew install llama.cpp
 python3 scripts/local-llm-bench.py        # RAM and tokens/sec of the running server
 ```
 
+Then choose which jobs it runs, in `backend/.env`, and restart the backend:
+
+```bash
+SHOGAI_PROVIDER=local                     # every job below on the local model
+SHOGAI_PROVIDER_ADVISOR=gemini            # ...except chat; or the other way round: PROVIDER=gemini, PROVIDER_TEXT=local
+```
+
+| Job (`SHOGAI_PROVIDER_<JOB>`) | What the local model does |
+|---|---|
+| `TEXT` | Analyses typed notes, text files (`.md`, `.txt`, …) and links (read with its `open_url` tool, so only while online) |
+| `IMAGE` | Analyses photos and screenshots with its vision projector (HEIC converted to PNG first) |
+| `SYNTHESIZE` | Merges source notes into `profile.md` |
+| `ADVISOR` | The Advisor chat, with the app's tools plus the internet tools below while online |
+| `REVIEW` | The review chat that corrects a profile after a consume |
+| `LIBRARY` | Finds papers and books mentioned in your notes |
+| `REPLY` | Drafts replies to questions from your public page |
+
+Video, audio, papers and PDF/Word documents always go to Gemini: the local model reads only text and images.
+Source notes record which model wrote them (`model: visionpsy2-850m`), the *Token usage* page lists local calls under
+the provider `local`, and the sidebar shows which model does what. A provider name other than `gemini` or `local`
+stops the backend at start, so a typo never sends notes to the cloud by accident.
+
+Limits: an 8k-token context. Long notes are cut to about 11,000 characters and the library scan sends smaller
+batches; a profile, chat or review prompt that still doesn't fit gets a clear error (raise `SHOGAI_LOCAL_LLM_CTX`,
+which costs RAM, or use Gemini for that job). On the test Mac a note takes about 10 s, a photo about 20 s, a profile
+merge about 12 s.
+
 The script caps memory: an 8k-token context (`SHOGAI_LOCAL_LLM_CTX`), one slot, no extra prompt cache in RAM,
-two context checkpoints and thinking turned off (`SHOGAI_LOCAL_LLM_REASONING=on` turns it on). Port 8090 belongs to
-the relay container, hence 8095 (`SHOGAI_LOCAL_LLM_PORT`). Extra arguments go to `llama-server`.
+two context checkpoints, at most 1,024 tokens per image (`SHOGAI_LOCAL_LLM_IMAGE_TOKENS`; a 2,048 px photo would
+otherwise take 4,100 tokens and push the process past 1 GB) and thinking turned off (`SHOGAI_LOCAL_LLM_REASONING=on`
+turns it on). `SHOGAI_LOCAL_LLM_VISION=off` skips the vision projector. Port 8090 belongs to the relay container,
+hence 8095 (`SHOGAI_LOCAL_LLM_PORT`). Extra arguments go to `llama-server`.
 
-Measured on an Apple M4 (16 GB), Metal: 887 MB at most (379 MB peak footprint + 508 MB of weights mapped from the
-GGUF file, which Activity Monitor does not show), about 45 tokens/s generated, about 500 tokens/s on a
-6.5k-token prompt, and valid JSON for a Vietnamese note under a JSON schema 3/3 times. CPU only
-(`--n-gpu-layers 0`) is slower and goes over 1 GB; loading without mmap (`--load-mode none`) peaks at 1 GB.
+Measured on an Apple M4 (16 GB), Metal, 8k context, vision loaded: 982 MB at most over the whole bench, including a
+prompt that fills the context (539 MB peak footprint + 442 MB of weights mapped from the GGUF file, which Activity
+Monitor does not show); about 41–63 tokens/s generated. 12 of the 14 bench cases pass: VisionPsy2 misses the simple
+tool-call case and returns an empty answer with thinking on, so tool use in chat is weak and thinking stays off. CPU only (`--n-gpu-layers 0`) is slower and goes over 1 GB;
+loading without mmap (`--load-mode none`) peaks at 1 GB.
 
-Peak RAM by context size (weights included), all 13 behaviour cases passing at each size:
+Peak RAM by context size for Qwen3.5-0.8B, the base model (weights included), all 13 behaviour cases passing at each
+size:
 
 | Context | 4k | 8k (default) | 16k | 32k |
 |---|---|---|---|---|
@@ -369,7 +402,11 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `GEMINI_API_KEY` | — | Required. Values in `backend/.env` override variables exported in your shell. |
+| `GEMINI_API_KEY` | — | Required unless every job you use runs locally. Values in `backend/.env` override variables exported in your shell. |
+| `SHOGAI_PROVIDER` | `gemini` | `local` runs the AI jobs on the local model (see *Local AI model*); video, audio and papers stay on Gemini |
+| `SHOGAI_PROVIDER_<JOB>` | — | Per job: `TEXT`, `IMAGE`, `SYNTHESIZE`, `ADVISOR`, `REVIEW`, `LIBRARY`, `REPLY` = `gemini` or `local` |
+| `SHOGAI_LOCAL_LLM_URL` | `http://127.0.0.1:8095/v1` | The local model's API (`./scripts/local-llm.sh`) |
+| `SHOGAI_LOCAL_LLM_CTX` | `8192` | Its context window; set the same value for the script and the backend |
 | `SHOGAI_MODEL_ANALYZE` | `gemini-flash-latest` | Image / text / video / audio / paper analysis + fact-check |
 | `SHOGAI_MODEL_SYNTHESIZE` | `gemini-flash-latest` | Merging sources into `profile.md` |
 | `SHOGAI_MODEL_ADVISOR` | `gemini-flash-latest` | Chat agent (e.g. `gemini-pro-latest` for deeper answers) |
@@ -447,7 +484,8 @@ bound to `127.0.0.1`). The public page (port 8001) serves `data/public/` only, r
 reachable from it, and it never calls Gemini. Questions and your replies to them pass through your Shōgai Relay, whose
 operator can read them; the relay never sees your circle, your other notes or the labels of your keys. Drafting a
 reply sends your public notes and the question to Gemini. Content you consume is
-sent to the Gemini API for analysis (uploaded video/audio/PDF files are deleted from Gemini right after
+sent to the Gemini API for analysis, except for the jobs you run on the local model, which stay on this computer
+(links it reads and web searches it makes do leave it) (uploaded video/audio/PDF files are deleted from Gemini right after
 analysis; they would otherwise expire after 48 h). The analyzers are instructed not to infer sensitive
 traits (health, religion, sexuality, politics…) from appearance and not to identify people by their face.
 

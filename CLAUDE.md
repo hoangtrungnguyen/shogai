@@ -19,7 +19,8 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
 ./scripts/start.sh                     # single server: UI + API on http://127.0.0.1:8000
 ./scripts/docker.sh                    # Docker deploy of the main branch (backs up data first)
 ./scripts/local.sh                     # from source beside Docker: free ports, relay/public page left to Docker
-./scripts/local-llm.sh                 # local model (llama.cpp, Qwen3.5-0.8B) on :8095, under 1 GB RAM; not wired in yet
+./scripts/local-llm.sh                 # local model (llama.cpp, VisionPsy2-850M + vision) on :8095, under 1 GB RAM;
+                                       # used for the jobs set by SHOGAI_PROVIDER=local / SHOGAI_PROVIDER_<JOB>=local
 ```
 
 ## Test

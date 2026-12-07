@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import local_llm
 from .config import Settings
 from .gemini import GeminiService, friendly_error
 from .jobs import Job
@@ -284,13 +285,21 @@ class Library:
         atomic_write(self.dir / CATALOG_FILE, join_frontmatter(meta, "\n".join(lines)))
 
     # ------------------------------------------------------------------- scan
+    @property
+    def batch_chars(self) -> int:
+        """Note characters per request: the local model's context is far smaller than Gemini's."""
+        if self.settings.uses_local("library"):
+            return max(2_000, (self.settings.local_ctx - 4_500) * 3)
+        return BATCH_CHARS
+
     def batches(self, notes: list[Note]) -> list[list[Note]]:
         out: list[list[Note]] = []
         current: list[Note] = []
         size = 0
+        cap = min(MAX_NOTE_CHARS, self.batch_chars)
         for note in notes:
-            n = min(len(note.text), MAX_NOTE_CHARS) + 100
-            if current and size + n > BATCH_CHARS:
+            n = min(len(note.text), cap) + 100
+            if current and size + n > self.batch_chars:
                 out.append(current)
                 current, size = [], 0
             current.append(note)
@@ -301,15 +310,20 @@ class Library:
 
     async def extract(self, batch: list[Note]) -> LibraryExtraction:
         blocks = [
-            f"=== NOTE {i} | about: {note.name} ===\n{note.text[:MAX_NOTE_CHARS]}\n=== END NOTE {i} ==="
+            f"=== NOTE {i} | about: {note.name} ===\n{note.text[:min(MAX_NOTE_CHARS, self.batch_chars)]}\n=== END NOTE {i} ==="
             for i, note in enumerate(batch, 1)
         ]
+        prompt = LIBRARY_TASK.format(notes="\n\n".join(blocks))
+        system = LIBRARY_SYSTEM.format(language=self.settings.language)
+        if self.settings.uses_local("library"):
+            return await local_llm.structured(self.settings, prompt=prompt, schema=LibraryExtraction, system=system,
+                                              task="library")
         result, _ = await self.gem.generate_structured(
             model=self.settings.model_analyze,
-            contents=LIBRARY_TASK.format(notes="\n\n".join(blocks)),
+            contents=prompt,
             schema=LibraryExtraction,
             task="library",
-            system=LIBRARY_SYSTEM.format(language=self.settings.language),
+            system=system,
             thinking="medium",
         )
         return result

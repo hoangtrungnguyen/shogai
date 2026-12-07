@@ -122,7 +122,6 @@ def advisor_system() -> str:
                                  default_priority=3)
 
 
-PNG_1PX = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
 
 # ---------------------------------------------------------------- HTTP + process helpers
@@ -416,14 +415,49 @@ def case_empty_input(run: Run) -> Case:
     return Case("empty_input", status in (200, 400), f"HTTP {status} (no crash)")
 
 
+def test_png(size: int = 256) -> str:
+    """A base64 PNG, stdlib only: a red disc on the left, a yellow square on the right, on blue."""
+    import base64
+    import struct
+    import zlib
+
+    rows = []
+    for y in range(size):
+        row = bytearray([0])  # filter: none
+        for x in range(size):
+            if (x - size * 0.3) ** 2 + (y - size * 0.5) ** 2 < (size * 0.18) ** 2:
+                row += bytes((220, 30, 30))
+            elif size * 0.58 < x < size * 0.88 and size * 0.35 < y < size * 0.65:
+                row += bytes((240, 210, 20))
+            else:
+                row += bytes((40, 80, 200))
+        rows.append(bytes(row))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b""))
+    return base64.b64encode(png).decode()
+
+
 def case_image(run: Run) -> Case:
+    """A synthetic picture: with the vision projector the model should name the red circle and yellow square."""
+    t = time.monotonic()
     status, r = chat(run.base, {"messages": [{"role": "user", "content": [
-        {"type": "text", "text": "What is this?"},
-        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{PNG_1PX}"}}]}], "max_tokens": 20})
+        {"type": "text", "text": "Describe the shapes and their colors in this picture in one sentence."},
+        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{test_png()}"}}]}],
+        "max_tokens": 80, "temperature": 0})
+    secs = time.monotonic() - t
     alive = request(run.base, "/health")[0] == 200
-    return Case("image_input", None if status != 200 else True,
-                f"HTTP {status}: {str(r.get('error', {}).get('message', ''))[:70]} — server alive: {alive} "
-                "(vision projector not loaded; TSK-002.8)")
+    if status != 200:  # no projector loaded: the server refuses images, which is fine as long as it survives
+        return Case("image_input", None if alive else False,
+                    f"HTTP {status} (no vision projector?): {str(r.get('error', {}).get('message', ''))[:70]}"
+                    f" — server alive: {alive}")
+    text = content(r).lower()
+    seen = [w for w in ("red", "yellow", "circle", "square") if w in text]
+    return Case("image_input", len(seen) >= 3,
+                f"{secs:.1f} s, saw {'/'.join(seen) or 'nothing'}: {content(r).strip()[:90]!r}")
 
 
 CASES = {

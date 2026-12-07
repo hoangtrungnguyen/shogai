@@ -140,7 +140,7 @@ export interface Health {
   commit: string | null;
   built_at: string | null;
   gemini_configured: boolean;
-  models: { analyze: string; image?: string; synthesize: string; advisor: string };
+  models: { analyze: string; notes?: string; image?: string; synthesize: string; advisor: string };
   language: string;
   keep_media: boolean;
   data_dir: string;
