@@ -129,6 +129,28 @@ async def test_gives_up_after_second_bad_json(monkeypatch, vision_settings, imag
         await analyze_image(ExplodingGemini(), vision_settings, ctx, image_item, _noop)
 
 
+async def test_a_rejected_key_says_where_to_fix_it(monkeypatch, vision_settings, image_item, ctx):
+    class Rejecting(FakeCompletions):
+        async def create(self, **kwargs):
+            req = httpx.Request("POST", "https://x/v1/chat/completions")
+            raise openai.AuthenticationError("bad key", response=httpx.Response(401, request=req), body=None)
+
+    _install(monkeypatch, Rejecting([]))
+    with pytest.raises(GeminiError, match="rejected the key.*SHOGAI_VISION_API_KEY"):
+        await analyze_image(ExplodingGemini(), vision_settings, ctx, image_item, _noop)
+    assert ",vision,qwen/qwen3.8-flash,image," in vision_settings.usage_log_path.read_text()
+
+
+async def test_vision_answers_wrapped_in_prose_are_repaired(monkeypatch, vision_settings, image_item, ctx):
+    fake = FakeCompletions(["Sure, here is the analysis:\n" + json.dumps(GOOD) + "\nLet me know!"])
+    _install(monkeypatch, fake)
+
+    result = await analyze_image(ExplodingGemini(), vision_settings, ctx, image_item, _noop)
+
+    assert result.analysis.title == "Beach day" and len(fake.calls) == 1
+    assert "max_tokens" not in fake.calls[0] and "temperature" not in fake.calls[0]  # left to the hosted model
+
+
 async def test_without_vision_key_uses_gemini(monkeypatch, settings, image_item, ctx):
     from shogai.schemas import ImageAnalysis
 

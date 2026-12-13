@@ -1,12 +1,17 @@
-"""Client for the local model (llama-server from ./scripts/local-llm.sh, OpenAI-compatible API).
+"""Client for OpenAI-compatible models: the local model (llama-server from ./scripts/local-llm.sh) and, through
+vision.py, a hosted vision model (SHOGAI_VISION_API_KEY). An ``Endpoint`` says which one; the local model is the default.
 
 The backend uses it for the jobs set to the local provider (SHOGAI_PROVIDER=local or SHOGAI_PROVIDER_<JOB>=local):
 
-- ``structured``  JSON that matches a pydantic schema (note and photo analysis, profile merging, library scan)
+- ``structured``  JSON that matches a pydantic schema (note and photo analysis, profile merging, library scan),
+                  repaired when it comes back fenced, wrapped in prose or cut off (``repair_json``)
 - ``text``        plain text (reply drafts)
+- ``stream_text`` plain text, streamed piece by piece
 - ``tool_chat``   a streaming chat that calls the app's tools (advisor, review), with the same events as
                   ``advisor.tool_chat`` for Gemini
 - ``ask``         one question with internet tools while this machine is online (see web_tools.py)
+
+Every call is written to the usage log (provider "local" or "vision").
 
 Try it:  cd backend && uv run python -m shogai.local_llm "What is the weather like in Da Nang in March?"
 """
@@ -17,6 +22,7 @@ import argparse
 import asyncio
 import copy
 import json
+import logging
 import re
 import sys
 import time
@@ -30,10 +36,11 @@ from pydantic import BaseModel, ValidationError
 
 from . import usage
 from .config import Settings, load_settings
-from .gemini import GeminiError, _strip_fences
+from .gemini import GeminiError
 from .web_tools import WEB_SYSTEM_NOTE, SearchConfig, WebTools
 
 T = TypeVar("T", bound=BaseModel)
+log = logging.getLogger(__name__)
 
 MAX_TOOL_ROUNDS = 4  # small model: a few lookups, then it must answer
 MAX_TOKENS = 1024
@@ -49,8 +56,37 @@ DEFAULT_SYSTEM = "You are a helpful assistant. Reply in the language the user wr
 Executor = Callable[[str, dict[str, Any]], Awaitable[str]]
 
 
-class LocalLLMError(GeminiError):
-    """A user-presentable failure of the local model (shown like a Gemini error)."""
+class ModelError(GeminiError):
+    """A user-presentable failure of an OpenAI-compatible model (shown like a Gemini error)."""
+
+
+class LocalLLMError(ModelError):
+    """A user-presentable failure of the local model."""
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    """An OpenAI-compatible model the client talks to."""
+
+    provider: str  # in the usage log: "local" or "vision"
+    name: str  # in error messages: "The local model"
+    base_url: str
+    api_key: str
+    model: str  # sent with each request
+    log_model: str  # in the usage log
+    local: bool  # llama-server from ./scripts/local-llm.sh: grammar-constrained JSON, its own error messages
+    max_retries: int = 0
+    key_env: str = ""  # where the key comes from, for error messages
+    model_env: str = ""
+
+    def error(self, message: str) -> ModelError:
+        return LocalLLMError(message) if self.local else ModelError(message)
+
+
+def local_endpoint(settings: Settings) -> Endpoint:
+    # llama-server needs no key and serves one model whatever the name; the client library wants both anyway.
+    return Endpoint(provider="local", name="The local model", base_url=settings.local_llm_url, api_key="local",
+                    model="local", log_model=settings.local_model, local=True)
 
 
 @dataclass
@@ -66,20 +102,25 @@ class ChatResult:
     steps: list[ToolStep] = field(default_factory=list)
 
 
-_clients: dict[tuple[str, int], AsyncOpenAI] = {}
+_clients: dict[tuple[str, str, int, int], AsyncOpenAI] = {}
 
 
-def make_client(settings: Settings) -> AsyncOpenAI:
-    """One client per URL and event loop: its connection pool belongs to the loop that opened it."""
+def client_for(endpoint: Endpoint) -> AsyncOpenAI:
+    """One client per endpoint and event loop: its connection pool belongs to the loop that opened it."""
     try:
         loop = id(asyncio.get_running_loop())
     except RuntimeError:
         loop = 0
-    key = (settings.local_llm_url, loop)
+    key = (endpoint.base_url, endpoint.api_key, endpoint.max_retries, loop)
     if key not in _clients:
-        # llama-server needs no key; the client library wants one anyway.
-        _clients[key] = AsyncOpenAI(base_url=settings.local_llm_url, api_key="local", timeout=5 * 60, max_retries=0)
+        _clients[key] = AsyncOpenAI(base_url=endpoint.base_url, api_key=endpoint.api_key, timeout=5 * 60,
+                                    max_retries=endpoint.max_retries)
     return _clients[key]
+
+
+def make_client(settings: Settings) -> AsyncOpenAI:
+    """The client for the local model."""
+    return client_for(local_endpoint(settings))
 
 
 def web_tools_for(settings: Settings) -> WebTools | None:
@@ -111,39 +152,59 @@ def _too_long(settings: Settings) -> str:
             "Raise SHOGAI_LOCAL_LLM_CTX (more RAM) and restart ./scripts/local-llm.sh, or use Gemini for this job.")
 
 
-def _log(settings: Settings, task: str, started: float, resp: Any = None, error: BaseException | None = None) -> None:
-    usage.record(settings.usage_log_path, provider="local", model=settings.local_model, task=task,
+def _log(settings: Settings, task: str, started: float, resp: Any = None, error: BaseException | None = None,
+         endpoint: Endpoint | None = None) -> None:
+    endpoint = endpoint or local_endpoint(settings)
+    usage.record(settings.usage_log_path, provider=endpoint.provider, model=endpoint.log_model, task=task,
                  tokens=usage.openai_tokens(getattr(resp, "usage", None)), duration_s=time.monotonic() - started,
                  error=error)
 
 
+def _describe(endpoint: Endpoint, settings: Settings, exc: openai.APIError) -> str:
+    """What went wrong, in words the user can act on."""
+    name = endpoint.name
+    if isinstance(exc, openai.APIConnectionError):
+        if endpoint.local:
+            return f"{name} is not reachable at {endpoint.base_url}. Start it with ./scripts/local-llm.sh"
+        return f"{name} is not reachable at {endpoint.base_url}: {exc}"
+    if isinstance(exc, openai.BadRequestError):
+        if endpoint.local and _is_context_overflow(exc):
+            return _too_long(settings)
+        if endpoint.local and ("image input is not supported" in str(exc).lower() or "mmproj" in str(exc).lower()):
+            return (f"{name} was started without vision. Restart ./scripts/local-llm.sh "
+                    "with SHOGAI_LOCAL_LLM_VISION=on (the default).")
+        return f"{name} refused the request: {exc}"
+    status = getattr(exc, "status_code", None)
+    if not endpoint.local:
+        key = f" Check {endpoint.key_env} in backend/.env." if endpoint.key_env else ""
+        if status in (401, 403):
+            return f"{name} rejected the key ({status}).{key}"
+        if status == 429:
+            return f"{name}: rate limit or quota exceeded (429). Wait a moment and try again."
+        if status == 404:
+            where = f" Check {endpoint.model_env}." if endpoint.model_env else ""
+            return f"{name} '{endpoint.model}' was not found (404).{where}"
+    return f"{name} failed{f' ({status})' if status else ''}: {getattr(exc, 'message', None) or exc}"
+
+
 async def _complete(client: AsyncOpenAI, settings: Settings, messages: list[dict[str, Any]], *, task: str = "chat",
-                    max_tokens: int = MAX_TOKENS, **kwargs):
+                    max_tokens: int | None = MAX_TOKENS, endpoint: Endpoint | None = None, **kwargs):
     """One completion (or the start of a stream). Too long for the context: cut tool results once and retry."""
+    endpoint = endpoint or local_endpoint(settings)
+    if max_tokens is not None:
+        kwargs["max_tokens"] = max_tokens
     for attempt in range(2):
         started = time.monotonic()
         try:
-            resp = await client.chat.completions.create(model="local", messages=messages, max_tokens=max_tokens,
-                                                        **kwargs)
-        except openai.APIConnectionError as exc:
-            _log(settings, task, started, error=exc)
-            raise LocalLLMError(f"The local model is not reachable at {settings.local_llm_url}. "
-                                "Start it with ./scripts/local-llm.sh") from exc
-        except openai.BadRequestError as exc:
-            _log(settings, task, started, error=exc)
-            if _is_context_overflow(exc):
-                if attempt == 0 and _shrink_tool_results(messages):
-                    continue
-                raise LocalLLMError(_too_long(settings)) from exc
-            if "image input is not supported" in str(exc).lower() or "mmproj" in str(exc).lower():
-                raise LocalLLMError("The local model was started without vision. Restart ./scripts/local-llm.sh "
-                                    "with SHOGAI_LOCAL_LLM_VISION=on (the default).") from exc
-            raise LocalLLMError(f"The local model refused the request: {exc}") from exc
+            resp = await client.chat.completions.create(model=endpoint.model, messages=messages, **kwargs)
         except openai.APIError as exc:
-            _log(settings, task, started, error=exc)
-            raise LocalLLMError(f"Local model error: {exc}") from exc
+            _log(settings, task, started, error=exc, endpoint=endpoint)
+            if (isinstance(exc, openai.BadRequestError) and _is_context_overflow(exc) and attempt == 0
+                    and _shrink_tool_results(messages)):
+                continue
+            raise endpoint.error(_describe(endpoint, settings, exc)) from exc
         if not kwargs.get("stream"):
-            _log(settings, task, started, resp)
+            _log(settings, task, started, resp, endpoint=endpoint)
         return resp
     raise AssertionError("unreachable")
 
@@ -188,6 +249,99 @@ def capped_schema(schema: dict[str, Any], most: int = MAX_LIST_ITEMS) -> dict[st
     return schema
 
 
+_FENCE = re.compile(r"```(?:json|JSON)?\s*\n?(.*?)\s*```", re.S)
+_LITERAL = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null")
+
+
+def _between_items(stack: list[str]) -> bool:
+    """Whether cutting here keeps only whole list items: not inside an object that is itself a list item."""
+    return not any(inner == "{" and outer == "[" for outer, inner in zip(stack, stack[1:]))
+
+
+def repair_json(text: str) -> str:
+    """The JSON value in a model's answer, made parseable where that is safe.
+
+    Removes code fences and prose around the value, trailing commas, and escapes raw line breaks and tabs inside
+    strings. An answer cut off mid-way is cut back to its last complete item and closed, so a list keeps the items
+    that were finished and nothing half-written gets in. Text with no JSON in it comes back as it was.
+    """
+    fenced = _FENCE.search(text)
+    if fenced and any(c in fenced.group(1) for c in "{["):
+        text = fenced.group(1)
+    start = min((i for i in (text.find("{"), text.find("[")) if i >= 0), default=-1)
+    if start < 0:
+        return text.strip()
+    out: list[str] = []
+    stack: list[str] = []  # open containers: "{" or "["
+    safe: tuple[int, list[str]] | None = None  # (length of out, open containers) after the last complete item
+    in_string = escaped = False
+    token = ""  # a number or true/false/null being read
+
+    def end_token() -> bool:
+        nonlocal token
+        ok = not token or _LITERAL.fullmatch(token) is not None
+        token = ""
+        return ok
+
+    for ch in text[start:]:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            elif ch in "\n\r\t":
+                ch = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}[ch]
+            out.append(ch)
+            continue
+        if ch.isalnum() or ch in "+-.":
+            token += ch
+            out.append(ch)
+            continue
+        if not end_token():
+            break  # not JSON any more
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+        elif ch in "{[":
+            stack.append(ch)
+            out.append(ch)
+            if _between_items(stack):
+                safe = (len(out), list(stack))
+        elif ch in "}]":
+            if not stack or {"}": "{", "]": "["}[ch] != stack[-1]:
+                break
+            while out and out[-1] in " \n\r\t":
+                out.pop()
+            if out and out[-1] == ",":
+                out.pop()  # trailing comma
+            stack.pop()
+            out.append(ch)
+            if not stack:
+                return "".join(out)  # the whole value; anything after it is prose
+            if _between_items(stack):
+                safe = (len(out), list(stack))
+        elif ch == ",":
+            if _between_items(stack):  # everything before a comma is complete
+                safe = (len(out), list(stack))
+            out.append(ch)
+        elif ch in ": \n\r\t":
+            out.append(ch)
+        else:
+            break  # not JSON any more
+    if safe is None:
+        return text[start:].strip()
+    length, still_open = safe  # cut off: back to the last complete item, then close what is open
+    kept = "".join(out[:length]).rstrip().rstrip(",")
+    return kept + "".join("}" if c == "{" else "]" for c in reversed(still_open))
+
+
+def parse_json(text: str, schema: type[T]) -> T:
+    """Validate a model's answer against ``schema``, repairing it first (see ``repair_json``)."""
+    return schema.model_validate_json(repair_json(text))
+
+
 async def structured(
     settings: Settings,
     *,
@@ -197,46 +351,120 @@ async def structured(
     task: str,
     image_url: str | None = None,
     client: AsyncOpenAI | None = None,
-    max_tokens: int = STRUCTURED_MAX_TOKENS,
+    max_tokens: int | None = STRUCTURED_MAX_TOKENS,
+    endpoint: Endpoint | None = None,
 ) -> T:
-    """Ask the local model for one JSON object matching ``schema`` (grammar-constrained, lists capped).
+    """Ask a model for one JSON object matching ``schema``.
 
-    Same recipe as the TSK-002.2 benchmark's best run: the schema in the system prompt for its descriptions,
-    plus ``response_format`` so llama-server's grammar only lets valid JSON out, at temperature 0.
+    The local model gets the TSK-002.2 benchmark's best recipe: the schema in the system prompt for its descriptions,
+    plus ``response_format`` so llama-server's grammar only lets valid JSON out (every list capped), at temperature 0.
+    Another endpoint gets the JSON schema format and steps down to ``json_object``, then to none, when it refuses one.
+
+    The answer is repaired (``repair_json``). If it still doesn't match: a cut-off answer is asked for again, and any
+    other is sent back once with the validation error to be corrected.
     """
-    client = client or make_client(settings)
+    endpoint = endpoint or local_endpoint(settings)
+    client = client or client_for(endpoint)
     full = plain_schema(schema.model_json_schema())
     system_msg = (f"{system}\n\nReply with ONE JSON object only — no prose, no code fences — that matches this "
                   f"JSON Schema:\n{json.dumps(full, ensure_ascii=False)}")
     user: Any = prompt
     if image_url:
         user = [{"type": "image_url", "image_url": {"url": image_url}}, {"type": "text", "text": prompt}]
-    messages = [{"role": "system", "content": system_msg}, {"role": "user", "content": user}]
-    fmt = {"type": "json_schema", "json_schema": {"name": "answer", "schema": capped_schema(full)}}
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system_msg}, {"role": "user", "content": user}]
+    if endpoint.local:
+        formats: list[dict[str, Any] | None] = [
+            {"type": "json_schema", "json_schema": {"name": "answer", "schema": capped_schema(full)}}]
+        extra: dict[str, Any] = {"temperature": 0}
+    else:
+        formats = [{"type": "json_schema", "json_schema": {"name": "answer", "schema": full}},
+                   {"type": "json_object"}, None]
+        extra = {}
+
+    async def answer(convo: list[dict[str, Any]]) -> Any:
+        while True:
+            fmt = formats[0]
+            try:
+                return await _complete(client, settings, convo, task=task, max_tokens=max_tokens, endpoint=endpoint,
+                                       **extra, **({"response_format": fmt} if fmt else {}))
+            except ModelError as exc:
+                refused = isinstance(exc.__cause__, openai.BadRequestError) and not _is_context_overflow(exc.__cause__)
+                if refused and fmt is not None and len(formats) > 1:
+                    formats.pop(0)  # the endpoint doesn't take this response_format: try a simpler one
+                    continue
+                raise
+
+    convo = messages
     error: Exception | None = None
-    for _attempt in range(2):  # a cut-off answer is retried once
-        resp = await _complete(client, settings, messages, task=task, max_tokens=max_tokens, temperature=0,
-                               response_format=fmt)
-        choice = resp.choices[0]
-        text = choice.message.content or ""
+    for _attempt in range(2):
+        resp = await answer(convo)
+        choice = resp.choices[0] if resp.choices else None
+        reply = (choice.message.content if choice and choice.message else None) or ""
         try:
-            return schema.model_validate_json(_strip_fences(text))
+            return parse_json(reply, schema)
         except (ValidationError, json.JSONDecodeError) as exc:
             error = exc
-            if choice.finish_reason == "length":
-                error = LocalLLMError(f"The local model's answer was cut off at {max_tokens} tokens.")
-    raise LocalLLMError(f"The local model returned malformed JSON: {error}")
+        if choice is not None and choice.finish_reason == "length":
+            error = endpoint.error(f"{endpoint.name}'s answer was cut off at {max_tokens} tokens.")
+            convo = messages
+        else:
+            log.info("%s: answer did not match %s, asking for a correction", endpoint.provider, schema.__name__)
+            convo = messages + [
+                {"role": "assistant", "content": reply or "(empty)"},
+                {"role": "user", "content": f"That JSON did not match the schema: {error}. "
+                                            "Reply with the corrected JSON object only."},
+            ]
+    raise endpoint.error(f"{endpoint.name} returned malformed JSON: {error}")
 
 
-async def text(settings: Settings, *, prompt: str, system: str, task: str, client: AsyncOpenAI | None = None,
-               max_tokens: int = MAX_TOKENS) -> str:
-    client = client or make_client(settings)
-    resp = await _complete(client, settings, [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-                           task=task, max_tokens=max_tokens, temperature=0.3)
-    out = (resp.choices[0].message.content or "").strip()
+def _text_messages(system: str, prompt: str | None, messages: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    if (prompt is None) == (messages is None):
+        raise ValueError("Give either prompt or messages.")
+    return [{"role": "system", "content": system},
+            *(messages if messages is not None else [{"role": "user", "content": prompt}])]
+
+
+async def text(settings: Settings, *, prompt: str | None = None, system: str, task: str,
+               messages: list[dict[str, Any]] | None = None, client: AsyncOpenAI | None = None,
+               max_tokens: int | None = MAX_TOKENS, temperature: float = 0.3, endpoint: Endpoint | None = None) -> str:
+    """A plain-text answer to ``prompt`` (or to a conversation in ``messages``)."""
+    endpoint = endpoint or local_endpoint(settings)
+    client = client or client_for(endpoint)
+    resp = await _complete(client, settings, _text_messages(system, prompt, messages), task=task,
+                           max_tokens=max_tokens, temperature=temperature, endpoint=endpoint)
+    out = ((resp.choices[0].message.content if resp.choices else None) or "").strip()
     if not out:
-        raise LocalLLMError("The local model returned an empty answer.")
+        raise endpoint.error(f"{endpoint.name} returned an empty answer.")
     return out
+
+
+async def stream_text(settings: Settings, *, prompt: str | None = None, system: str, task: str,
+                      messages: list[dict[str, Any]] | None = None, client: AsyncOpenAI | None = None,
+                      max_tokens: int | None = MAX_TOKENS, temperature: float = 0.3,
+                      endpoint: Endpoint | None = None) -> AsyncIterator[str]:
+    """Like ``text``, but yields the answer piece by piece as the model writes it.
+
+    The call is logged once the stream ends, stops with an error, or the caller stops reading.
+    """
+    endpoint = endpoint or local_endpoint(settings)
+    client = client or client_for(endpoint)
+    started = time.monotonic()
+    stream = await _complete(client, settings, _text_messages(system, prompt, messages), task=task,
+                             max_tokens=max_tokens, temperature=temperature, endpoint=endpoint, stream=True,
+                             stream_options={"include_usage": True})
+    last: Any = None
+    failure: BaseException | None = None
+    try:
+        async for chunk in stream:
+            last = chunk
+            delta = chunk.choices[0].delta if chunk.choices else None
+            if delta is not None and delta.content:
+                yield delta.content
+    except openai.APIError as exc:
+        failure = exc
+        raise endpoint.error(_describe(endpoint, settings, exc)) from exc
+    finally:
+        _log(settings, task, started, last, error=failure, endpoint=endpoint)
 
 
 # ------------------------------------------------------------------ streaming tool chat (advisor, review)

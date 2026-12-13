@@ -168,6 +168,97 @@ async def test_errors_and_usage_are_logged_as_local(settings):
     assert ",local," in log and settings.local_model in log
 
 
+@pytest.mark.parametrize("raw, expected", [
+    ('{"a": 1}', {"a": 1}),
+    ('```json\n{"a": [1, 2]}\n```', {"a": [1, 2]}),
+    ('Sure! Here it is:\n{"a": "x"}\nHope that helps {really}.', {"a": "x"}),
+    ('{"a": [1, 2,], "b": {"c": true,},}', {"a": [1, 2], "b": {"c": True}}),
+    ('{"a": "line one\nline\ttwo"}', {"a": "line one\nline\ttwo"}),
+    ('{"a": "say \\"hi\\" {not a brace}"}', {"a": 'say "hi" {not a brace}'}),
+    # cut off: back to the last complete item, then closed
+    ('{"title": "T", "obs": [{"s": "one"}, {"s": "tw', {"title": "T", "obs": [{"s": "one"}]}),
+    ('{"title": "T", "n": 12, "flag": tr', {"title": "T", "n": 12}),
+    ('{"title": "T", "obs": [', {"title": "T", "obs": []}),
+    ('{"title": "T", "obs": [{"s": "one", "t": "x"', {"title": "T", "obs": []}),
+    ('[{"a": 1}, {"b": [1, 2', [{"a": 1}]),
+    ('{"title": "Pho', {}),
+])
+def test_repair_json(raw, expected):
+    assert json.loads(local_llm.repair_json(raw)) == expected
+
+
+def test_repair_json_leaves_text_without_json_alone():
+    assert local_llm.repair_json("  nope  ") == "nope"
+
+
+async def test_structured_repairs_prose_and_fences_without_asking_again(settings):
+    model = FakeLocal([reply("Here you go:\n```json\n" + json.dumps(ANALYSIS) + "\n```\nDone.")])
+    out = await structured(settings, prompt="note", schema=SourceAnalysis, system="s", task="text", client=model)
+    assert out.title == "Coffee chat" and len(model.calls) == 1
+
+
+async def test_structured_keeps_the_finished_items_of_a_cut_off_answer(settings):
+    second = {"category": "habits", "statement": "Drinks tea at ni", "evidence": "said so", "certainty": "likely"}
+    raw = json.dumps(dict(ANALYSIS, observations=[*ANALYSIS["observations"], second]))
+    cut = raw[:raw.index("at ni") + 5]
+    model = FakeLocal([reply(cut, finish="length")])
+    out = await structured(settings, prompt="note", schema=SourceAnalysis, system="s", task="text", client=model)
+    assert [o.statement for o in out.observations] == ["Likes coffee"]  # the half-written one is dropped
+    assert len(model.calls) == 1
+
+
+async def test_structured_sends_a_wrong_answer_back_with_the_error(settings):
+    model = FakeLocal([reply('{"title": "only a title"}'), reply(json.dumps(ANALYSIS))])
+    out = await structured(settings, prompt="note", schema=SourceAnalysis, system="s", task="text", client=model)
+    assert out.title == "Coffee chat"
+    retry = model.calls[1]["messages"]
+    assert retry[-2] == {"role": "assistant", "content": '{"title": "only a title"}'}
+    assert retry[-1]["role"] == "user" and "did not match the schema" in retry[-1]["content"]
+
+
+async def test_text_takes_a_conversation(settings):
+    model = FakeLocal([reply("  Hi Ana!  ")])
+    out = await local_llm.text(settings, system="Be kind.", task="public_reply", client=model,
+                               messages=[{"role": "user", "content": "Hello"}])
+    assert out == "Hi Ana!"
+    assert model.calls[0]["messages"] == [{"role": "system", "content": "Be kind."},
+                                          {"role": "user", "content": "Hello"}]
+
+
+async def test_text_wants_prompt_or_messages(settings):
+    with pytest.raises(ValueError):
+        await local_llm.text(settings, system="s", task="t", client=FakeLocal([]))
+
+
+async def test_stream_text_yields_pieces_and_logs_usage(settings):
+    end = SimpleNamespace(choices=[], usage=SimpleNamespace(prompt_tokens=9, completion_tokens=2, total_tokens=11,
+                                                            completion_tokens_details=None))
+    model = FakeLocal([[chunk("Hel"), chunk("lo"), end]])
+    pieces = [p async for p in local_llm.stream_text(settings, prompt="hi", system="s", task="draft", client=model)]
+    assert pieces == ["Hel", "lo"]
+    assert model.calls[0]["stream"] is True and model.calls[0]["stream_options"] == {"include_usage": True}
+    rows = settings.usage_log_path.read_text().splitlines()
+    assert len(rows) == 2 and ",local," in rows[1] and ",draft,9,2," in rows[1] and rows[1].count(",ok,") == 1
+
+
+async def test_stream_text_turns_a_broken_stream_into_a_clear_error(settings):
+    async def broken():
+        yield chunk("Hel")
+        raise openai.APIConnectionError(request=httpx.Request("POST", "http://127.0.0.1:8095/v1/chat/completions"))
+
+    class Model(FakeLocal):
+        async def create(self, **kwargs):
+            self.calls.append(kwargs)
+            return broken()
+
+    pieces = []
+    with pytest.raises(LocalLLMError, match="local-llm.sh"):
+        async for p in local_llm.stream_text(settings, prompt="hi", system="s", task="draft", client=Model([])):
+            pieces.append(p)
+    assert pieces == ["Hel"]
+    assert ",error," in settings.usage_log_path.read_text()
+
+
 async def test_tool_chat_streams_tools_then_text():
     settings = load_settings()
     model = FakeLocal([

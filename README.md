@@ -366,6 +366,13 @@ in the User-Agent. Only public internet addresses can be opened: links to this c
 cd backend && uv run python -m shogai.local_llm "What is Hội An known for?"
 ```
 
+**Client.** `backend/shogai/local_llm.py` talks to any OpenAI-compatible server: the local model by default, and the
+hosted vision model (`SHOGAI_VISION_API_KEY`, through `vision.py`). It offers structured JSON checked against the
+app's schemas, plain text, streamed text and streamed tool chats, and writes every call to the usage log. Answers
+that come back in code fences, wrapped in prose, with trailing commas or cut off at the token limit are repaired
+first; a cut-off list keeps only its finished items. An answer that still doesn't fit the schema goes back to the
+model once with the error.
+
 ## Run with Docker
 
 One image holds the built UI and the API (http://127.0.0.1:8000). It reads `backend/.env` and mounts the data
