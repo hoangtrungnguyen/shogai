@@ -40,6 +40,13 @@ MAX_PREFETCH_SEARCHES = 3
 LOCAL_SNIPPET_CHARS = 250
 MIN_HITS_PER_SEARCH = 3
 MIN_NAME_CHARS = 4  # shorter one-word names are too easily ordinary words
+# A question about a note ("quote the latest note about Abigail") opens one: the cited source, else the newest.
+LOCAL_SOURCE_SHARE = 0.12
+MAX_PREFETCH_SOURCES = 2
+_CITED = re.compile(r"(?<![\w\[])\[?s(\d{1,4})\]?(?!\w)", re.I)
+# The warning analyzers/base.py writes into a source the model judged not to be about the person.
+UNRELATED_MARK = "does not appear to concern"
+_ASKS_FOR_NOTE = re.compile(r"(?<!\w)(notes?|sources?|quote[sd]?|quoting|memos?|ghi chu|nguon|trich)(?!\w)")
 
 TOOL_DECLARATIONS = [
     types.FunctionDeclaration(
@@ -246,9 +253,10 @@ class Advisor:
 
     # ------------------------------------------------------------------- tools
     def execute_tool(self, name: str, args: dict[str, Any], *, profile_cap: int | None = None,
-                     hits: int = 12, snippet_cap: int | None = None) -> dict[str, Any]:
+                     hits: int = 12, snippet_cap: int | None = None, source_cap: int | None = None) -> dict[str, Any]:
         """Run one advisor tool. The caps keep results small for the local model: profiles without the Source Log
-        and cut to ``profile_cap`` characters, at most ``hits`` search hits of ``snippet_cap`` characters."""
+        and cut to ``profile_cap`` characters, at most ``hits`` search hits of ``snippet_cap`` characters, sources cut
+        to ``source_cap``."""
         try:
             if name == "list_people":
                 return {"people": [p.to_summary() for p in self.store.list_people()]}
@@ -276,7 +284,14 @@ class Advisor:
                 if not slug:
                     return {"error": f"No person matching {ref!r}."}
                 record, text = self.store.get_source(slug, str(args.get("source_id", "")))
-                return {"person": slug, "source_id": record.id, "markdown": text}
+                if source_cap is not None and len(text) > source_cap:
+                    text = text[:source_cap].rstrip() + "\n…(the rest of this source was cut to fit the local model)"
+                about = self.sources_about(slug)
+                where = (f"the newest of {len(about)} sources about this person" if about and record.id == about[-1]
+                         else "not about this person, the AI model judged" if UNRELATED_MARK in text
+                         else f"one of {len(about)} sources about this person")
+                return {"person": slug, "source_id": record.id, "title": record.title, "added": record.created,
+                        "which": where, "markdown": text}
             return {"error": f"Unknown tool {name!r}."}
         except StoreError as exc:
             return {"error": str(exc)}
@@ -358,34 +373,71 @@ class Advisor:
                 add(w)
         return out[:MAX_PREFETCH_SEARCHES]
 
-    async def local_lookups(self, messages: list[dict[str, str]], focus: list[str]) -> tuple[list[str], list[str]]:
+    def sources_asked_for(self, message: str, slug: str | None) -> list[str]:
+        """The source ids a message asks about for this person: those it cites ("s3", "[s3]"), else their newest
+        source when it asks about a note, source or quote. None without a person or a question about notes."""
+        if not slug:
+            return []
+        cited = [f"s{int(n)}" for n in _CITED.findall(message)]
+        if cited:
+            return list(dict.fromkeys(cited))[:MAX_PREFETCH_SOURCES]
+        if not _ASKS_FOR_NOTE.search(fold(message)):
+            return []
+        about = self.sources_about(slug)
+        return about[-1:]
+
+    def sources_about(self, slug: str) -> list[str]:
+        """The person's source ids, oldest first, without those judged not to be about them."""
+        out = []
+        for record in self.store.list_sources(slug):
+            try:
+                _, text = self.store.get_source(slug, record.id)
+            except StoreError:
+                continue
+            if UNRELATED_MARK not in text:
+                out.append(record.id)
+        return out
+
+    async def local_lookups(self, messages: list[dict[str, str]],
+                            focus: list[str]) -> tuple[list[str], list[str], list[tuple[str, str]]]:
         """What to look up before the local model answers the last message: the people it (or the message before)
-        names, other than those in focus, and the planned searches."""
+        names, other than those in focus; the planned searches; and the sources it asks about, as (person, id)."""
         asks = [m.get("content") or "" for m in messages if m.get("role") != "assistant" and (m.get("content") or "").strip()]
         if not asks or (messages and messages[-1].get("role") == "assistant"):
-            return [], []
+            return [], [], []
         last, earlier = asks[-1], (asks[-2] if len(asks) > 1 else "")
         named = list(dict.fromkeys(self.mentioned_people(last) + self.mentioned_people(earlier)))
-        in_focus = {self.store.resolve(r) for r in focus[:MAX_FOCUS]}
+        in_focus = [s for s in dict.fromkeys(self.store.resolve(r) for r in focus[:MAX_FOCUS]) if s]
         people = [s for s in named if s not in in_focus][:MAX_PREFETCH_PEOPLE]
         names = [n for s in named for n in (self.store.get(s).name, *self.store.get(s).aliases)]
-        return people, await self.plan_searches(last, names)
+        about = (named or in_focus or [None])[0]  # whose note: the first person named, else the first in focus
+        sources = [(about, sid) for sid in self.sources_asked_for(last, about)]
+        if sources:
+            # The note without that person's profile: next to the profile the small model answers from the profile
+            # and ignores the note (0 of 3 runs, against 3 of 3 with the note alone). It can still read the profile.
+            people = [s for s in people if s != about]
+        return people, await self.plan_searches(last, names), sources
 
     # -------------------------------------------------------------------- chat
     async def chat(self, messages: list[dict[str, str]], focus: list[str]) -> AsyncIterator[dict[str, Any]]:
         if self.settings.uses_local("advisor"):
-            people, searches = await self.local_lookups(messages, focus)
+            people, searches, sources = await self.local_lookups(messages, focus)
             # A question that names people searches their notes only ("what does Akinaga like to drink?").
             within = {"people": people} if people else {}
-            prefetch = ([("get_person_profile", {"person": slug}) for slug in people]
+            # The note asked about goes first: the small model weighs what it reads first.
+            prefetch = ([("get_source", {"person": slug, "source_id": sid}) for slug, sid in sources]
+                        + [("get_person_profile", {"person": slug}) for slug in people]
                         + [("search_notes", {"query": q, **within}) for q in searches])
-            profile_cap = max(2_000, self.local_chars(LOCAL_PROFILES_SHARE) // max(1, len(people)))
+            # An opened source takes its room from the profiles.
+            profiles_share = LOCAL_PROFILES_SHARE - (LOCAL_SOURCE_SHARE / 2 if sources and people else 0)
+            profile_cap = max(2_000, self.local_chars(profiles_share) // max(1, len(people)))
+            source_cap = max(1_500, self.local_chars(LOCAL_SOURCE_SHARE) // max(1, len(sources)))
             hits_per_search = max(MIN_HITS_PER_SEARCH,
                                   self.local_chars(LOCAL_HITS_SHARE) // (LOCAL_SNIPPET_CHARS + 80) // max(1, len(searches)))
 
             def execute(name: str, args: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
                 return self.execute_tool(name, args, profile_cap=profile_cap, hits=hits_per_search,
-                                         snippet_cap=LOCAL_SNIPPET_CHARS), []
+                                         snippet_cap=LOCAL_SNIPPET_CHARS, source_cap=source_cap), []
 
             # The local model also gets internet tools while online (unless SHOGAI_LOCAL_WEB=off).
             async for event in local_llm.tool_chat(

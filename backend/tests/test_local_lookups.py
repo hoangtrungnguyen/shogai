@@ -137,3 +137,60 @@ def test_review_tool_fixes_a_profile_copied_without_marks(settings, circle):
         "old_text": "Role / Occupation: Project Manager (PM) at Ohmidas", "new_text": "Role / Occupation: CTO of Ohmidas"})
     assert result["ok"] and events[0]["type"] == "change"
     assert "- **Role / Occupation:** CTO of Ohmidas [s1]" in circle.get("akinaga").body
+
+
+# ------------------------------------------------------------------ advisor: opening the note asked about
+
+def add_notes(store, slug, *titles):
+    for t in titles:
+        store.add_source(slug, kind="text", title=t, summary=t, markdown=f"# {t}\n\n{t} in detail.\n")
+
+
+def test_a_question_about_a_note_opens_the_cited_or_newest_source(settings, circle):
+    add_notes(circle, "abigail-vo", "Contact note", "Bike chat")
+    adv = Advisor(circle, None, settings)
+    assert adv.sources_asked_for("Quote the most recent note about Abigail Võ", "abigail-vo") == ["s2"]
+    assert adv.sources_asked_for("Trích ghi chú mới nhất về Abigail", "abigail-vo") == ["s2"]
+    assert adv.sources_asked_for("What does [s1] say about Abigail?", "abigail-vo") == ["s1"]
+    assert adv.sources_asked_for("What does Abigail like?", "abigail-vo") == []
+    assert adv.sources_asked_for("Quote the latest note", None) == []
+    assert adv.sources_asked_for("Quote her latest note", "akinaga") == []  # no sources yet
+    circle.add_source("abigail-vo", kind="academic", title="TikTok link", summary="Not about her.",
+                      markdown="# TikTok link\n\n> ⚠️ The AI model judged that this source does not appear to concern "
+                               "Abigail Võ.\n")
+    assert adv.sources_asked_for("Quote the latest note about Abigail", "abigail-vo") == ["s2"]  # s3 is not about her
+
+
+def test_local_chat_hands_over_the_newest_note(settings, circle, monkeypatch):
+    add_notes(circle, "abigail-vo", "Contact note", "Bike chat")
+    model = FakeLocal([[chunk("Her latest note [s2] is about bikes.")]])
+    monkeypatch.setattr(local_llm, "make_client", lambda s: model)
+    monkeypatch.setattr(local_llm, "structured", plan())
+    s = local(settings, "advisor").with_overrides(local_web="off")
+    with TestClient(create_app(settings=s)) as c:
+        body = {"messages": [{"role": "user", "content": "What did the most recent note about Abigail Võ say?"}]}
+        events = parse_sse(c.post("/api/chat", json=body).text)
+    # the note alone: next to her profile the small model ignores it
+    assert [e.get("label") for e in events if e["type"] == "tool"] == ["Opening source s2 of Abigail Võ"]
+    convo = model.calls[0]["messages"]
+    assert [c["function"]["name"] for c in convo[2]["tool_calls"]] == ["get_source"]
+    assert "Bike chat in detail." in convo[3]["content"] and '"title": "Bike chat"' in convo[3]["content"]
+    assert '"which": "the newest of 2 sources about this person"' in convo[3]["content"]
+
+
+def test_a_note_question_about_the_person_in_focus(settings, circle, monkeypatch):
+    add_notes(circle, "akinaga", "Beer night")
+    model = FakeLocal([[chunk("It was about a beer night [s1].")]])
+    monkeypatch.setattr(local_llm, "make_client", lambda s: model)
+    monkeypatch.setattr(local_llm, "structured", plan())
+    with TestClient(create_app(settings=local(settings, "advisor").with_overrides(local_web="off"))) as c:
+        body = {"messages": [{"role": "user", "content": "Quote his latest note."}], "focus": ["akinaga"]}
+        events = parse_sse(c.post("/api/chat", json=body).text)
+    assert [e.get("label") for e in events if e["type"] == "tool"] == ["Opening source s1 of Akinaga"]
+
+
+def test_a_long_source_is_cut_for_the_local_model(settings, circle):
+    circle.add_source("akinaga", kind="text", title="Long", summary="Long", markdown="# Long\n\n" + "word " * 2000)
+    out = Advisor(circle, None, settings).execute_tool("get_source", {"person": "akinaga", "source_id": "s1"},
+                                                       source_cap=1500)
+    assert len(out["markdown"]) < 1600 and out["markdown"].endswith("cut to fit the local model)")
