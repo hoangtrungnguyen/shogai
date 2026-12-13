@@ -9,6 +9,7 @@ const PROVIDER_NAME: Record<Provider, string> = { gemini: "Cloud", local: "Local
 
 /** What is wrong with running this job where it is set to run, if anything. */
 function jobWarning(job: ModelJob, info: ModelsInfo): string | undefined {
+  if (job.provider === "gemini" && info.offline) return "Offline mode blocks the cloud: switch this job to Local.";
   if (job.provider === "gemini" && !job.cloud_ready) return "No Gemini key: add GEMINI_API_KEY to backend/.env.";
   if (job.provider === "local" && info.local.starting) return "The local model is starting…";
   if (job.provider === "local" && !info.local.reachable) return "The local model isn't running.";
@@ -129,11 +130,17 @@ function StatusCards({
     <div className="models-status">
       <div className="card models-provider">
         <div className="models-provider-head">
-          <span className={`dot ${gemini.configured ? "ok" : "bad"}`} />
+          <span className={`dot ${gemini.configured && !info.offline ? "ok" : "bad"}`} />
           <strong>Gemini</strong>
           <span className="muted">cloud</span>
         </div>
-        <p>{gemini.configured ? "API key set." : "No API key: set GEMINI_API_KEY in backend/.env and restart."}</p>
+        <p>
+          {info.offline
+            ? "Blocked by offline mode (SHOGAI_OFFLINE=1)."
+            : gemini.configured
+              ? "API key set."
+              : "No API key: set GEMINI_API_KEY in backend/.env and restart."}
+        </p>
         <p className="muted">
           Best quality. Your notes, photos and questions are sent to Google for the jobs it runs.
         </p>
@@ -208,6 +215,16 @@ export function ModelsPage() {
       {error && (
         <div className="banner error">
           <Icon name="alert" size={16} /> <span>{error}</span>
+        </div>
+      )}
+
+      {info?.offline && (
+        <div className="banner info">
+          <Icon name="alert" size={16} />{" "}
+          <span>
+            Offline mode is on (<code>SHOGAI_OFFLINE=1</code>): nothing is sent to Gemini, the vision API or the
+            internet. Jobs set to Cloud fail until you switch them to Local.
+          </span>
         </div>
       )}
 
@@ -292,7 +309,8 @@ export function ModelsPage() {
           </div>
 
           <p className="muted models-note">
-            Always on Gemini, because the local model reads only text and images: {info.always_gemini.join(", ")}.
+            Always on Gemini, because the local model reads only text and images: {info.always_gemini.join(", ")}
+            {info.offline ? " (blocked in offline mode)" : ""}.
             Source notes record which model wrote them, and the Token usage page lists local calls under{" "}
             <code>local</code>.
           </p>

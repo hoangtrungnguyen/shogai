@@ -362,6 +362,12 @@ in the User-Agent. Only public internet addresses can be opened: links to this c
 `:8000`) or the local network are refused at every redirect. Queries and opened links leave your machine;
 `SHOGAI_LOCAL_WEB=off` turns the tools off.
 
+**Offline mode.** `SHOGAI_OFFLINE=1` makes sure nothing leaves this computer for an AI service: every call to Gemini,
+the vision API (`SHOGAI_VISION_API_KEY`) and the local model's internet tools fails with one clear message instead.
+Jobs set to Local keep working; jobs still on the cloud (and video, audio and papers, which only Gemini reads) answer
+"Offline mode is on". The sidebar and the Models page show it, and the Models page flags each job still on the cloud.
+Your Shōgai Relay is not affected.
+
 ```bash
 cd backend && uv run python -m shogai.local_llm "What is Hội An known for?"
 ```
@@ -445,6 +451,7 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `GEMINI_API_KEY` | — | Required unless every job you use runs locally. Values in `backend/.env` override variables exported in your shell. |
 | `SHOGAI_PROVIDER` | `gemini` | `local` runs the AI jobs on the local model (see *Local AI model*); video, audio and papers stay on Gemini. The Models page overrides it per job |
 | `SHOGAI_PROVIDER_<JOB>` | — | Per job: `TEXT`, `IMAGE`, `SYNTHESIZE`, `ADVISOR`, `REVIEW`, `LIBRARY`, `REPLY` = `gemini` or `local` |
+| `SHOGAI_OFFLINE` | off | `1` blocks every cloud call (Gemini, vision API, the local model's internet tools); local jobs keep working |
 | `SHOGAI_LOCAL_LLM_URL` | `http://127.0.0.1:8095/v1` | The local model's API (`./scripts/local-llm.sh`) |
 | `SHOGAI_LOCAL_LLM_CTX` | `8192` | Its context window; set the same value for the script and the backend |
 | `SHOGAI_LOCAL_LLM_AUTOSTART` | `auto` | Whether `local.sh` / `docker.sh` start the local model: `auto` (when a job uses it), `on`, `off` |

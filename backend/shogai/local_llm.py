@@ -124,7 +124,8 @@ def make_client(settings: Settings) -> AsyncOpenAI:
 
 
 def web_tools_for(settings: Settings) -> WebTools | None:
-    if settings.local_web == "off":
+    """The local model's internet tools; None when SHOGAI_LOCAL_WEB=off or in offline mode."""
+    if settings.local_web == "off" or settings.offline:
         return None
     return WebTools(search=SearchConfig(brave_key=settings.brave_search_key, tavily_key=settings.tavily_key,
                                         searxng_url=settings.searxng_url, wikipedia_lang=settings.wikipedia_lang,
@@ -670,6 +671,8 @@ async def read_url(settings: Settings, url: str) -> str:
     """A web page as text for the local model (it has no URL tool of its own like Gemini's url_context)."""
     web = web_tools_for(settings)
     if web is None:
+        if settings.offline:
+            raise LocalLLMError("Offline mode is on (SHOGAI_OFFLINE=1), so links can't be opened.")
         raise LocalLLMError("Internet access is off for the local model (SHOGAI_LOCAL_WEB=off), so it can't read links.")
     if not await web.online():
         raise LocalLLMError("This machine is offline, so the local model can't read the link.")
@@ -690,7 +693,7 @@ def _main() -> None:
     async def run() -> ChatResult:
         web = web_tools_for(settings)
         online = await web.online() if web else False
-        state = "off (offline or SHOGAI_LOCAL_WEB=off)"
+        state = "off (offline, SHOGAI_OFFLINE=1 or SHOGAI_LOCAL_WEB=off)"
         if online:
             state = f"on, {web.search.provider} search" if web.search.provider else "on, open_url only (no search provider)"
         print(f"[internet tools: {state}]", file=sys.stderr)

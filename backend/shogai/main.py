@@ -26,7 +26,7 @@ from . import heic, model_choices, usage
 from .local_runner import LocalRunner, RunnerError
 from .advisor import Advisor
 from .analyzers import Analyzer, Item
-from .config import BUILD_COMMIT, BUILD_DATE, LOCAL_JOBS, VERSION, Settings, load_settings
+from .config import BUILD_COMMIT, BUILD_DATE, LOCAL_JOBS, VERSION, Settings, load_settings, offline_message
 from .corrections import ConflictError, Corrector
 from .gemini import GeminiService, friendly_error
 from .graph import build_graph, link_people
@@ -266,6 +266,8 @@ def create_app(
         """503 unless Gemini is set up, or one of these jobs runs on the local model (it reports its own errors)."""
         if any(settings.uses_local(job) for job in jobs):
             return
+        if settings.offline:
+            raise HTTPException(503, offline_message("Gemini"))
         if not gem.configured:
             raise HTTPException(503, "GEMINI_API_KEY is not configured. Add it to backend/.env and restart.")
 
@@ -278,6 +280,7 @@ def create_app(
             "commit": BUILD_COMMIT,
             "built_at": BUILD_DATE,
             "gemini_configured": gem.configured,
+            "offline": settings.offline,
             "models": {
                 "analyze": settings.model_analyze,  # video, audio and papers: always Gemini
                 "notes": settings.local_model if settings.uses_local("text") else settings.model_analyze,

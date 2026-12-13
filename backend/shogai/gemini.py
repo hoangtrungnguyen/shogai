@@ -15,7 +15,7 @@ from google.genai import types
 from pydantic import BaseModel, ValidationError
 
 from . import usage
-from .config import Settings
+from .config import Settings, offline_message
 
 T = TypeVar("T", bound=BaseModel)
 StatusFn = Callable[[str], Awaitable[None]]
@@ -111,6 +111,8 @@ class GeminiService:
 
     @property
     def client(self) -> genai.Client:
+        if self.settings.offline:
+            raise GeminiError(offline_message("Gemini"))
         if not self.settings.gemini_api_key:
             raise GeminiError("GEMINI_API_KEY is not set. Add it to backend/.env and restart the server.")
         if self._client is None:

@@ -153,6 +153,7 @@ export interface Health {
   commit: string | null;
   built_at: string | null;
   gemini_configured: boolean;
+  offline?: boolean; // SHOGAI_OFFLINE: every cloud call is blocked
   models: { analyze: string; notes?: string; image?: string; synthesize: string; advisor: string };
   providers?: Record<string, Provider>;
   language: string;
@@ -204,6 +205,7 @@ export interface LocalModelStatus {
 export interface ModelsInfo {
   jobs: ModelJob[];
   gemini: { configured: boolean; model: string };
+  offline?: boolean; // SHOGAI_OFFLINE: jobs on the cloud fail until switched to local
   local: LocalModelStatus;
   always_gemini: string[];
 }

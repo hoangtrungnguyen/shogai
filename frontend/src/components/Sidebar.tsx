@@ -53,7 +53,18 @@ export function Sidebar() {
 
   // Without a Gemini key the app still works when every switchable job runs on the local model.
   const allLocal = !!health?.providers && Object.values(health.providers).every((p) => p === "local");
-  const modelsReady = !!health && (health.gemini_configured || allLocal);
+  // Offline mode (SHOGAI_OFFLINE) blocks the cloud, so only an all-local setup is ready.
+  const offline = !!health?.offline;
+  const modelsReady = !!health && (allLocal || (!offline && health.gemini_configured));
+  const statusText = !health
+    ? "Backend offline"
+    : offline
+      ? allLocal
+        ? "Offline mode"
+        : "Offline: cloud jobs blocked"
+      : modelsReady
+        ? "Models"
+        : "Gemini key missing";
 
   return (
     <aside className="sidebar">
@@ -121,8 +132,12 @@ export function Sidebar() {
 
       <div className="side-foot" title={health?.data_dir}>
         <span className={`dot ${modelsReady ? "ok" : "bad"}`} />
-        <Link to="/models" className="side-status" title="Switch models">
-          {health ? (modelsReady ? "Models" : "Gemini key missing") : "Backend offline"}
+        <Link
+          to="/models"
+          className="side-status"
+          title={offline ? "Offline mode (SHOGAI_OFFLINE=1): nothing is sent to the cloud" : "Switch models"}
+        >
+          {statusText}
         </Link>
         {health && (
           <ul className="side-models">

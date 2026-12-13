@@ -156,12 +156,14 @@ async def snapshot(settings: Settings, runner: Any = None, transport: Any = None
             "model": settings.local_model if provider == "local" else gemini_model(settings, job),
             "gemini_model": gemini_model(settings, job),
             # photos may go to another cloud vision model (SHOGAI_VISION_API_KEY) instead of Gemini
-            "cloud_ready": bool(settings.vision_api_key) if job == "image" and settings.vision_api_key
-            else bool(settings.gemini_api_key),
+            "cloud_ready": not settings.offline and (
+                bool(settings.vision_api_key) if job == "image" and settings.vision_api_key
+                else bool(settings.gemini_api_key)),
         })
     return {
         "jobs": jobs,
         "gemini": {"configured": bool(settings.gemini_api_key), "model": settings.model_analyze},
+        "offline": settings.offline,  # SHOGAI_OFFLINE: cloud jobs fail until switched to local
         "local": await _local(settings, runner, transport),
         "always_gemini": ALWAYS_GEMINI,
     }

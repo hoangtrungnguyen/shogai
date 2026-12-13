@@ -16,7 +16,7 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel
 
 from . import local_llm
-from .config import Settings
+from .config import Settings, offline_message
 from .gemini import GeminiError
 
 T = TypeVar("T", bound=BaseModel)
@@ -26,6 +26,8 @@ MAX_IMAGE_BYTES = 14 * 1024 * 1024
 
 
 def endpoint(settings: Settings) -> local_llm.Endpoint:
+    if settings.offline:
+        raise GeminiError(offline_message("the vision model"))
     if not settings.vision_api_key:
         raise GeminiError("SHOGAI_VISION_API_KEY is not set.")
     return local_llm.Endpoint(provider="vision", name="The vision model", base_url=settings.vision_base_url,
@@ -56,6 +58,6 @@ async def analyze_structured(
     task: str = "image",
 ) -> T:
     """Ask the vision model about one image and return a validated `schema` instance."""
+    ep = endpoint(settings)  # first: it refuses in offline mode and without a key
     return await local_llm.structured(settings, prompt=prompt, schema=schema, system=system, task=task,
-                                      image_url=image_url, client=_client(settings), max_tokens=None,
-                                      endpoint=endpoint(settings))
+                                      image_url=image_url, client=_client(settings), max_tokens=None, endpoint=ep)

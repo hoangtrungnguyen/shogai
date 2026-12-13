@@ -36,6 +36,12 @@ PROVIDERS = ("gemini", "local")
 LOCAL_JOBS = ("text", "image", "synthesize", "advisor", "review", "library", "reply")
 
 
+def offline_message(service: str) -> str:
+    """The error every blocked cloud call gives while SHOGAI_OFFLINE is on."""
+    return (f"Offline mode is on (SHOGAI_OFFLINE=1), so nothing is sent to {service}. Switch this job to Local on the "
+            "Models page, or turn offline mode off in backend/.env and restart.")
+
+
 def _provider(name: str, default: str) -> str:
     value = _env(name, default).lower()
     if value not in PROVIDERS:
@@ -94,6 +100,7 @@ class Settings:
     heic2png: str = ""  # the HEIC -> PNG converter; "" finds it, "off" sends HEIC photos unconverted
     local_llm_url: str = "http://127.0.0.1:8095/v1"  # the local model (./scripts/local-llm.sh)
     local_web: str = "auto"  # internet tools for the local model: "auto" = while online, "off" = never
+    offline: bool = False  # SHOGAI_OFFLINE: every cloud call (Gemini, vision API, internet tools) fails instead
     brave_search_key: str | None = None  # web_search providers, first one set wins; else Wikipedia with a contact
     tavily_key: str | None = None
     searxng_url: str | None = None
@@ -179,6 +186,7 @@ def load_settings() -> Settings:
         heic2png=_env("SHOGAI_HEIC2PNG", ""),
         local_llm_url=_env("SHOGAI_LOCAL_LLM_URL", "http://127.0.0.1:8095/v1"),
         local_web=_env("SHOGAI_LOCAL_WEB", "auto").lower(),
+        offline=_env_bool("SHOGAI_OFFLINE", False),
         brave_search_key=os.environ.get("BRAVE_SEARCH_API_KEY", "").strip() or None,
         tavily_key=os.environ.get("TAVILY_API_KEY", "").strip() or None,
         searxng_url=os.environ.get("SHOGAI_SEARXNG_URL", "").strip() or None,
