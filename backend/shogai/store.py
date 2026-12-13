@@ -778,9 +778,9 @@ class Store:
         ref = (ref or "").strip()
         if not ref:
             return None
-        if self.exists(ref):
-            return ref
         slug = slugify(ref)
+        if slug == ref and self.exists(ref):  # a slug as is ("Akinaga" would match the folder on macOS too)
+            return ref
         if slug and self.exists(slug):
             return slug
         needle = ref.lower()

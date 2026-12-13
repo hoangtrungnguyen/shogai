@@ -232,6 +232,17 @@ follow-up on their list (a check-in they scheduled or a promise to keep), with h
 {index}
 {focus}"""
 
+# The local advisor's first step: small models rarely call search_notes on their own, so the app runs the
+# searches this plans before the model answers.
+LOOKUP_SYSTEM = """\
+You pick what to search for in a private notebook about the people in the user's life. The notes are \
+written in {language}.
+
+Copy from the user's message the 1 or 2 most specific things it asks about: a company, school, place, \
+hobby, food, drink, event or date. Copy only words that are in the message. Leave out people's names, \
+question words and common words (who, what, my, like, work, ai, của, tôi). Give each in {language} too. \
+For a greeting, thanks, or a message with nothing specific to look up, return no topics."""
+
 LIBRARY_SYSTEM = """\
 You catalogue the academic resources mentioned in a user's personal notes about the people in their \
 life (Shōgai, a private relationship-advisor notebook). The notes may be in any language.

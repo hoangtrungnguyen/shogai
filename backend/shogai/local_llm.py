@@ -501,10 +501,13 @@ async def tool_chat(
     max_rounds: int = MAX_TOOL_ROUNDS,
     web: WebTools | None = None,
     client: AsyncOpenAI | None = None,
+    prefetch: list[tuple[str, dict[str, Any]]] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Stream a local-model chat that may call the app's tools (and web tools while online).
 
-    Yields the events of ``advisor.tool_chat``: text, tool, the tools' own extra events, then done or error.
+    ``prefetch``: app tool calls to run first and hand over as lookups already done, because small models rarely
+    start a tool call on their own. Yields the events of ``advisor.tool_chat``: text, tool, the tools' own extra
+    events, then done or error.
     """
     client = client or make_client(settings)
     history = [{"role": "assistant" if m.get("role") == "assistant" else "user", "content": m["content"].strip()}
@@ -521,6 +524,19 @@ async def tool_chat(
         if extra:
             system += "\n\n" + WEB_SYSTEM_NOTE
     convo: list[dict[str, Any]] = [{"role": "system", "content": system}, *history]
+    if prefetch:
+        done: list[dict[str, Any]] = []
+        for i, (name, args) in enumerate(prefetch):
+            yield {"type": "tool", "name": name, "label": label(name, args)}
+            answer, events = await asyncio.to_thread(execute, name, args)
+            for event in events:
+                yield event
+            done.append({"id": f"prefetch-{i}", "name": name, "args": args,
+                         "result": json.dumps(answer, ensure_ascii=False, default=str)})
+        convo.append({"role": "assistant", "content": "", "tool_calls": [
+            {"id": d["id"], "type": "function",
+             "function": {"name": d["name"], "arguments": json.dumps(d["args"], ensure_ascii=False)}} for d in done]})
+        convo += [{"role": "tool", "tool_call_id": d["id"], "content": d["result"]} for d in done]
 
     for round_no in range(max_rounds + 1):
         offer = tools if round_no < max_rounds else None  # last round: answer, no tools

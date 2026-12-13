@@ -21,6 +21,8 @@ def settings(tmp_path):
         public_dir=None,  # -> data_dir/public
         public_port=0,
         relay_poll=0,  # tests sync by hand
+        # Nothing listens here: a test never reaches a local model that happens to run on this machine.
+        local_llm_url="http://127.0.0.1:9/v1",
     )
 
 

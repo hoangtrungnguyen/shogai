@@ -316,8 +316,8 @@ is set: they go to that vision model.
 | `TEXT` | Analyses typed notes, text files (`.md`, `.txt`, …) and links (read with its `open_url` tool, so only while online) |
 | `IMAGE` | Analyses photos and screenshots with its vision projector (HEIC converted to PNG first) |
 | `SYNTHESIZE` | Merges source notes into `profile.md` |
-| `ADVISOR` | The Advisor chat, with the app's tools plus the internet tools below while online |
-| `REVIEW` | The review chat that corrects a profile after a consume |
+| `ADVISOR` | The Advisor chat, with the app's tools plus the internet tools below while online. Small models rarely look things up on their own, so the app first reads the profiles of the people a question names and runs the searches the model plans (translated into the notes' language, e.g. *xe máy* → *motorcycle*) |
+| `REVIEW` | The review chat that corrects a profile after a consume. An edit still applies when the model copies a passage without its `**` or `` ` `` marks; the marks around the change are kept |
 | `LIBRARY` | Finds papers and books mentioned in your notes |
 | `REPLY` | Drafts replies to questions from your public page |
 

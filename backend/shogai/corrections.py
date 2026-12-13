@@ -131,6 +131,65 @@ def _clip(text: str) -> str:
     return text if len(text) <= SNIPPET_CHARS else text[: SNIPPET_CHARS - 1] + "…"
 
 
+_MARKS = "*`"  # Markdown emphasis and code marks a model may leave out when it copies a passage
+
+
+def _plain(text: str) -> tuple[str, list[int]]:
+    """The text without emphasis/code marks and with each run of whitespace as one space, and for every
+    character kept, where it is in the original."""
+    out: list[str] = []
+    where: list[int] = []
+    for i, ch in enumerate(text):
+        if ch in _MARKS:
+            continue
+        if ch.isspace():
+            if out and out[-1] == " ":
+                continue
+            ch = " "
+        out.append(ch)
+        where.append(i)
+    return "".join(out), where
+
+
+def _loose_replace(text: str, old: str, new: str, where: str) -> str | None:
+    """Replace ``old`` when it matches once only after leaving out ``*``/`` ` `` marks and extra whitespace (the local
+    model copies "Role / Occupation: PM" from "**Role / Occupation:** PM"). Only the part that changes is rewritten,
+    so the marks around it stay: "**Role / Occupation:** CTO". None when it doesn't match that way either."""
+    plain, at = _plain(text)
+    plain_old, _ = _plain(old.strip())
+    plain_new, _ = _plain(new.strip())
+    if not plain_old.strip():
+        return None
+    count = plain.count(plain_old)
+    if count == 0:
+        return None
+    if count > 1:
+        raise InvalidValue(f"old_text occurs {count} times in {where}; include more surrounding text.")
+    if plain_old == plain_new:
+        raise InvalidValue("old_text and new_text differ only in * or ` marks or spacing; copy the passage "
+                           "exactly as the file has it, marks included.")
+    # Rewrite only what differs: the common start and end keep their original characters and marks.
+    head = 0
+    while head < min(len(plain_old), len(plain_new)) and plain_old[head] == plain_new[head]:
+        head += 1
+    tail = 0
+    while (tail < min(len(plain_old), len(plain_new)) - head
+           and plain_old[-1 - tail] == plain_new[-1 - tail]):
+        tail += 1
+    start = plain.index(plain_old)
+    first, last = start + head, start + len(plain_old) - tail  # the changed part of `plain`: [first, last)
+    middle_new = plain_new[head: len(plain_new) - tail]
+    if first == last:  # pure insertion: put it right after the common start
+        cut = at[first - 1] + 1 if first > 0 else at[0]
+        return text[:cut] + middle_new + text[cut:]
+    begin, end = at[first], at[last - 1] + 1
+    for mark in ("**", "*", "`"):
+        if text[begin:end].count(mark) % 2:
+            raise InvalidValue(f"old_text was not found exactly in {where}. Read it again and copy the passage "
+                               "exactly, with its ** and ` marks.")
+    return text[:begin] + middle_new + text[end:]
+
+
 def replace_once(text: str, old: str, new: str, where: str) -> str:
     if not old:
         raise InvalidValue("old_text is empty: copy the exact passage to replace.")
@@ -138,6 +197,9 @@ def replace_once(text: str, old: str, new: str, where: str) -> str:
         raise InvalidValue("old_text and new_text are the same; nothing to change.")
     count = text.count(old)
     if count == 0:
+        loose = _loose_replace(text, old, new, where)
+        if loose is not None:
+            return loose
         raise InvalidValue(f"old_text was not found in {where}. Read it again and copy the passage exactly.")
     if count > 1:
         raise InvalidValue(f"old_text occurs {count} times in {where}; include more surrounding text.")

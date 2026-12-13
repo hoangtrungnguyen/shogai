@@ -7,17 +7,20 @@ open the detailed analysis behind a citation like [s3]."""
 from __future__ import annotations
 
 import asyncio
+import re
+import unicodedata
 from datetime import date
 from typing import Any, AsyncIterator, Callable
 
 from google.genai import types
+from pydantic import BaseModel, Field
 
 from . import local_llm
 from .config import Settings
 from .gemini import GeminiService
-from .prompts import ADVISOR_SYSTEM
+from .prompts import ADVISOR_SYSTEM, LOOKUP_SYSTEM
 from .properties import DEFAULT_PRIORITY
-from .store import Person, Store, StoreError, split_references, strip_source_log
+from .store import Person, Store, StoreError, fold, split_references, strip_source_log
 
 MAX_TOOL_ROUNDS = 6
 MAX_HISTORY = 40
@@ -26,6 +29,17 @@ MAX_FOCUS = 5
 # chat, tool results and the answer. Characters per token measured on real notes (Vietnamese names: ~2.9).
 LOCAL_PROMPT_SHARE = 0.55
 CHARS_PER_TOKEN = 2.8
+# Small local models rarely call tools on their own (TSK-002.6: 0 of 6 questions), so the app looks up the people a
+# question names and runs the searches the model plans, and hands the results over as lookups already done. The
+# system prompt then gets a smaller share, and the looked-up profiles and search hits get these.
+LOCAL_PROMPT_SHARE_PREFETCH = 0.40
+LOCAL_PROFILES_SHARE = 0.20
+LOCAL_HITS_SHARE = 0.15
+MAX_PREFETCH_PEOPLE = 3
+MAX_PREFETCH_SEARCHES = 3
+LOCAL_SNIPPET_CHARS = 250
+MIN_HITS_PER_SEARCH = 3
+MIN_NAME_CHARS = 4  # shorter one-word names are too easily ordinary words
 
 TOOL_DECLARATIONS = [
     types.FunctionDeclaration(
@@ -69,6 +83,23 @@ TOOL_DECLARATIONS = [
         },
     ),
 ]
+
+
+class LookupTopic(BaseModel):
+    words: str = Field(description="A word or short phrase copied from the message.")
+    translated: str = Field(description="The same in the notes' language (the same words if already in it).")
+
+
+class LookupPlan(BaseModel):
+    """What the local advisor searches for in one message (LOOKUP_SYSTEM)."""
+
+    topics: list[LookupTopic] = Field(default_factory=list, max_length=2,
+                                      description="0 to 2 topics to search for; empty for greetings and thanks.")
+
+
+# Words the planner copies from small talk; never worth a search.
+_NO_SEARCH = {"hi", "hello", "hey", "thanks", "thank", "thank you", "ok", "okay", "chao", "xin chao", "cam on"}
+_WORD = re.compile(r"[^\W_]+")
 
 
 MAX_DONE_SHOWN = 5
@@ -174,11 +205,15 @@ class Advisor:
                          "list_people or search_notes.")
         return "\n".join(lines)
 
-    def system_prompt(self, focus: list[str], local: bool = False) -> str:
+    def local_chars(self, share: float) -> int:
+        """That share of the local model's context, in characters."""
+        return int(self.settings.local_context * share * CHARS_PER_TOKEN)
+
+    def system_prompt(self, focus: list[str], local: bool = False, share: float = LOCAL_PROMPT_SHARE) -> str:
         """The advisor's instructions, the people index and the focused profiles. ``local``: sized for the local
-        model's context (short index lines, focused profiles first, the index fills what is left)."""
+        model's context (``share`` of it: short index lines, focused profiles first, the index fills what is left)."""
         today = date.today().isoformat()
-        budget_total = int(self.settings.local_context * LOCAL_PROMPT_SHARE * CHARS_PER_TOKEN) if local else 0
+        budget_total = self.local_chars(share) if local else 0
         refs = [r for r in dict.fromkeys(focus[:MAX_FOCUS]) if self.store.resolve(r)]
         # Focused profiles may take most of the local budget, shared equally; the index gets the rest.
         cap = max(2_000, int(budget_total * 0.8) // max(1, len(refs))) if local else 0
@@ -210,7 +245,10 @@ class Advisor:
                                      default_priority=DEFAULT_PRIORITY)
 
     # ------------------------------------------------------------------- tools
-    def execute_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    def execute_tool(self, name: str, args: dict[str, Any], *, profile_cap: int | None = None,
+                     hits: int = 12, snippet_cap: int | None = None) -> dict[str, Any]:
+        """Run one advisor tool. The caps keep results small for the local model: profiles without the Source Log
+        and cut to ``profile_cap`` characters, at most ``hits`` search hits of ``snippet_cap`` characters."""
         try:
             if name == "list_people":
                 return {"people": [p.to_summary() for p in self.store.list_people()]}
@@ -221,9 +259,16 @@ class Advisor:
                     names = ", ".join(p.name for p in self.store.list_people()) or "nobody yet"
                     return {"error": f"No person matching {ref!r}. People in the knowledge base: {names}."}
                 person = self.store.get(slug)
-                return {"id": slug, "profile": person.raw + intention_block(person) + follow_ups_block(person)}
+                profile = person.raw if profile_cap is None else local_profile(person.raw.strip(), profile_cap)
+                return {"id": slug, "profile": profile + intention_block(person) + follow_ups_block(person)}
             if name == "search_notes":
-                results = self.store.search(str(args.get("query", "")), limit=12)
+                among = {s for s in (self.store.resolve(str(r)) for r in args.get("people") or []) if s}
+                results = self.store.search(str(args.get("query", "")), limit=hits * 10 if among else hits)
+                if among:
+                    results = [r for r in results if r["person"] in among][:hits]
+                if snippet_cap is not None:
+                    results = [{"name": r["name"], "person": r["person"], "source_id": r["source_id"],
+                                "snippet": r["snippet"][:snippet_cap]} for r in results]
                 return {"results": results} if results else {"results": [], "note": "No matches."}
             if name == "get_source":
                 ref = str(args.get("person", ""))
@@ -251,19 +296,109 @@ class Advisor:
             return f"Opening source {args.get('source_id', '?')} of {who}"
         return f"Using {name}"
 
+    # ------------------------------------------------------ local lookups first
+    def mentioned_people(self, text: str) -> list[str]:
+        """People a question names, in reading order. Names and nicknames match ignoring case and accents
+        ("abigail vo"); a one-word name only when written with a capital and nobody else's name has that word, so
+        "Long" can be a person but "how long" is not."""
+        people = self.store.list_people()
+        plain = unicodedata.normalize("NFC", " ".join(text.split()))
+        folded = fold(plain)
+        owners: dict[str, set[str]] = {}
+        for p in people:
+            for term in (p.name, *p.aliases):
+                for word in _WORD.findall(fold(term)):
+                    owners.setdefault(word, set()).add(p.slug)
+        spots: dict[str, int] = {}
+        for p in people:
+            for term in (p.name, *p.aliases):
+                key = fold(" ".join(term.split()))
+                one_word = " " not in key
+                if not key or (one_word and (len(key) < MIN_NAME_CHARS or owners.get(key) != {p.slug})):
+                    continue
+                for m in re.finditer(r"(?<!\w)" + re.escape(key) + r"(?!\w)", folded):
+                    if one_word and not (len(folded) == len(plain) and plain[m.start()].isupper()):
+                        continue
+                    spots[p.slug] = min(spots.get(p.slug, m.start()), m.start())
+                    break
+        return sorted(spots, key=spots.__getitem__)
+
+    async def plan_searches(self, message: str, names: list[str] = ()) -> list[str]:
+        """The keyword searches for a message. The local model picks the topics (grammar-constrained JSON, which
+        small models get right far more often than a tool call) and translates them into the notes' language; a
+        topic counts only if its words are in the message, since small models pad the list with the prompt's
+        examples. Capitalised words that aren't people's ``names`` (VPBank, FPT) are searched too."""
+        folded = " " + " ".join(_WORD.findall(fold(message))) + " "
+        out: list[str] = []
+
+        def add(q: str) -> None:
+            q = " ".join(q.split())[:80]
+            key = " ".join(_WORD.findall(fold(q)))
+            if len(key) >= 3 and key not in _NO_SEARCH and key not in (" ".join(_WORD.findall(fold(x))) for x in out):
+                out.append(q)
+
+        try:
+            plan = await local_llm.structured(self.settings, prompt=f"Message: {message}", schema=LookupPlan,
+                                              system=LOOKUP_SYSTEM.format(language=self.settings.language),
+                                              task="advisor", max_tokens=200)
+            topics = plan.topics
+        except Exception:  # noqa: BLE001 - planning is a help; the chat still runs without it
+            topics = []
+        for t in topics:
+            if f" {' '.join(_WORD.findall(fold(t.words)))} " not in folded:
+                continue
+            add(t.translated or t.words)
+            add(t.words)
+        name_words = {w for n in names for w in _WORD.findall(fold(n))}
+        for m in _WORD.finditer(message):
+            w = m.group(0)
+            starts_sentence = not message[: m.start()].strip() or message[: m.start()].rstrip()[-1] in ".?!:;\n"
+            proper = sum(c.isupper() for c in w) >= 2 or (w[0].isupper() and not starts_sentence and w != "I")
+            if proper and fold(w) not in name_words:
+                add(w)
+        return out[:MAX_PREFETCH_SEARCHES]
+
+    async def local_lookups(self, messages: list[dict[str, str]], focus: list[str]) -> tuple[list[str], list[str]]:
+        """What to look up before the local model answers the last message: the people it (or the message before)
+        names, other than those in focus, and the planned searches."""
+        asks = [m.get("content") or "" for m in messages if m.get("role") != "assistant" and (m.get("content") or "").strip()]
+        if not asks or (messages and messages[-1].get("role") == "assistant"):
+            return [], []
+        last, earlier = asks[-1], (asks[-2] if len(asks) > 1 else "")
+        named = list(dict.fromkeys(self.mentioned_people(last) + self.mentioned_people(earlier)))
+        in_focus = {self.store.resolve(r) for r in focus[:MAX_FOCUS]}
+        people = [s for s in named if s not in in_focus][:MAX_PREFETCH_PEOPLE]
+        names = [n for s in named for n in (self.store.get(s).name, *self.store.get(s).aliases)]
+        return people, await self.plan_searches(last, names)
+
     # -------------------------------------------------------------------- chat
     async def chat(self, messages: list[dict[str, str]], focus: list[str]) -> AsyncIterator[dict[str, Any]]:
         if self.settings.uses_local("advisor"):
+            people, searches = await self.local_lookups(messages, focus)
+            # A question that names people searches their notes only ("what does Akinaga like to drink?").
+            within = {"people": people} if people else {}
+            prefetch = ([("get_person_profile", {"person": slug}) for slug in people]
+                        + [("search_notes", {"query": q, **within}) for q in searches])
+            profile_cap = max(2_000, self.local_chars(LOCAL_PROFILES_SHARE) // max(1, len(people)))
+            hits_per_search = max(MIN_HITS_PER_SEARCH,
+                                  self.local_chars(LOCAL_HITS_SHARE) // (LOCAL_SNIPPET_CHARS + 80) // max(1, len(searches)))
+
+            def execute(name: str, args: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+                return self.execute_tool(name, args, profile_cap=profile_cap, hits=hits_per_search,
+                                         snippet_cap=LOCAL_SNIPPET_CHARS), []
+
             # The local model also gets internet tools while online (unless SHOGAI_LOCAL_WEB=off).
             async for event in local_llm.tool_chat(
                 self.settings,
                 task="advisor",
-                system=self.system_prompt(focus, local=True),
+                system=self.system_prompt(focus, local=True,
+                                          share=LOCAL_PROMPT_SHARE_PREFETCH if prefetch else LOCAL_PROMPT_SHARE),
                 declarations=TOOL_DECLARATIONS,
                 messages=messages,
-                execute=lambda name, args: (self.execute_tool(name, args), []),
+                execute=execute,
                 label=self.tool_label,
                 web=local_llm.web_tools_for(self.settings),
+                prefetch=prefetch,
             ):
                 yield event
             return
