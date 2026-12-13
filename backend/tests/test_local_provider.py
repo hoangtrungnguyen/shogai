@@ -384,7 +384,27 @@ async def test_photo_goes_to_the_local_model_with_the_image(settings, monkeypatc
     item = Item(id="i1", kind="image", label="ana.png", path=photo, mime_type="image/png", original="ana.png")
     result = await analyze_image(NoGemini(), local(settings, "image"), CTX, item, no_status)
     assert seen["image_url"].startswith("data:image/png;base64,") and seen["schema"] is ImageAnalysis
-    assert result.model == settings.local_model and result.is_portrait
+    assert result.model == settings.local_model
+    assert not result.is_portrait  # it calls a bowl of ramen a portrait: never the profile picture
+
+
+async def test_local_photo_answers_are_fixed_before_the_note(settings, monkeypatch, tmp_path):
+    photo = tmp_path / "ana.png"
+    photo.write_bytes(PNG_1PX)
+    answers = [dict(ANALYSIS, image_type="photo_of_person", is_portrait=False, about_subject=False,
+                    visible_text="NONE"),
+               dict(ANALYSIS, image_type="other", is_portrait=False, about_subject=False, observations=[])]
+
+    async def fake_structured(s, **kw):
+        return ImageAnalysis.model_validate(answers.pop(0))
+
+    monkeypatch.setattr(local_llm, "structured", fake_structured)
+    item = Item(id="i1", kind="image", label="ana.png", path=photo, mime_type="image/png", original="ana.png")
+    described = await analyze_image(NoGemini(), local(settings, "image"), CTX, item, no_status)
+    assert described.analysis.about_subject and "does not appear to concern" not in described.markdown
+    assert described.analysis.visible_text is None and "Visible text" not in described.markdown
+    empty = await analyze_image(NoGemini(), local(settings, "image"), CTX, item, no_status)
+    assert not empty.analysis.about_subject and "does not appear to concern" in empty.markdown
 
 
 async def test_profile_merge_goes_to_the_local_model(settings, store, monkeypatch):

@@ -314,7 +314,7 @@ is set: they go to that vision model.
 | Job (`SHOGAI_PROVIDER_<JOB>`) | What the local model does |
 |---|---|
 | `TEXT` | Analyses typed notes, text files (`.md`, `.txt`, …) and links (read with its `open_url` tool, so only while online) |
-| `IMAGE` | Analyses photos and screenshots with its vision projector (HEIC converted to PNG first) |
+| `IMAGE` | Analyses photos and screenshots with its vision projector (HEIC converted to PNG first). It gets the visible scene right but writes about a third of the cloud model's details and names no other people ([comparison](docs/local-photo-comparison.md)); its photos never become a profile picture, since it calls a bowl of ramen a portrait |
 | `SYNTHESIZE` | Merges source notes into `profile.md` |
 | `ADVISOR` | The Advisor chat, with the app's tools plus the internet tools below while online. Small models rarely look things up on their own, so the app first reads the profiles of the people a question names and runs the searches the model plans (translated into the notes' language, e.g. *xe máy* → *motorcycle*). A question about someone's note or quote opens the source it cites (`[s3]`), else their newest source about them |
 | `REVIEW` | The review chat that corrects a profile after a consume. An edit still applies when the model copies a passage without its `**` or `` ` `` marks; the marks around the change are kept |
@@ -329,7 +329,7 @@ stops the backend at start, so a typo never sends notes to the cloud by accident
 Limits: an 8k-token context by default. Long notes are cut to about 11,000 characters and the library scan sends
 smaller batches. The Advisor lists people in short lines, highest priority first, as many as fit (about 180 of 218
 at 8k; the rest are found with its tools), and focused profiles go without their Source Log. A prompt that still
-doesn't fit gets a clear error: pick a bigger context on the Models page (more RAM) or use Gemini for that job. On the test Mac a note takes about 10 s, a photo about 20 s, a profile
+doesn't fit gets a clear error: pick a bigger context on the Models page (more RAM) or use Gemini for that job. On the test Mac a note takes about 10 s, a photo about 14 s, a profile
 merge about 12 s.
 
 The script caps memory: an 8k-token context (`SHOGAI_LOCAL_LLM_CTX`), one slot, no extra prompt cache in RAM,
