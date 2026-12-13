@@ -28,3 +28,6 @@ frontend/dist/
 relay/data/
 relay/.venv/
 relay/.env
+
+# macOS app build (scripts/macos-app.sh)
+build/

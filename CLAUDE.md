@@ -23,6 +23,8 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
 ./scripts/local-llm.sh                 # local model (llama.cpp, Qwen3.5-0.8B + vision) on :8095; under 1 GB RAM only
                                        # with SHOGAI_LOCAL_LLM_VISION=off (about 1.1 GB with vision);
                                        # used for the jobs set by SHOGAI_PROVIDER=local / SHOGAI_PROVIDER_<JOB>=local
+./scripts/macos-app.sh check           # macOS app (TSK-009, in progress): build build/macos/Shogai.app with its own
+                                       # Python, then start a copy with an empty environment and check it
 ```
 
 ## Test
