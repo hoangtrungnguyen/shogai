@@ -16,6 +16,8 @@ PROJECT_DIR = BACKEND_DIR.parent
 # GEMINI_API_KEY exported globally in the user's shell (possibly stale or for a
 # different project) does not silently shadow the key configured for Shōgai.
 load_dotenv(BACKEND_DIR / ".env", override=True)
+# The macOS app records its build (commit, date) here, as scripts/docker.sh does with environment variables.
+load_dotenv(PROJECT_DIR / "build-info.env", override=False)
 
 
 # Programs shipped inside the macOS app (Contents/Resources/app/bin): heic2png and llama-server. A source checkout has
@@ -112,6 +114,10 @@ class Settings:
     local_llm_url: str = "http://127.0.0.1:8095/v1"  # the local model (./scripts/local-llm.sh)
     local_web: str = "auto"  # internet tools for the local model: "auto" = while online, "off" = never
     offline: bool = False  # SHOGAI_OFFLINE: every cloud call (Gemini, vision API, internet tools) fails instead
+    # SHOGAI_DESKTOP: run by the macOS app (desktop/), which owns this process: start the local model when a job uses
+    # it, stop it on exit, and log no request URLs (they carry people's names).
+    desktop: bool = False
+    local_autostart: str = "auto"  # SHOGAI_LOCAL_LLM_AUTOSTART for the app: auto (when a job uses it) | on | off
     brave_search_key: str | None = None  # web_search providers, first one set wins; else Wikipedia with a contact
     tavily_key: str | None = None
     searxng_url: str | None = None
@@ -198,6 +204,8 @@ def load_settings() -> Settings:
         local_llm_url=_env("SHOGAI_LOCAL_LLM_URL", "http://127.0.0.1:8095/v1"),
         local_web=_env("SHOGAI_LOCAL_WEB", "auto").lower(),
         offline=_env_bool("SHOGAI_OFFLINE", False),
+        desktop=_env_bool("SHOGAI_DESKTOP", False),
+        local_autostart=_env("SHOGAI_LOCAL_LLM_AUTOSTART", "auto").lower(),
         brave_search_key=os.environ.get("BRAVE_SEARCH_API_KEY", "").strip() or None,
         tavily_key=os.environ.get("TAVILY_API_KEY", "").strip() or None,
         searxng_url=os.environ.get("SHOGAI_SEARXNG_URL", "").strip() or None,

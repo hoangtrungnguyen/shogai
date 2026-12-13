@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Build Shogai.app for macOS (TSK-009). The bundle holds its own Python with the backend's locked dependencies
-# (TSK-009.1), and heic2png with libheif and llama-server built from pinned sources by scripts/macos-native.sh
-# (TSK-009.2), so it runs on a Mac with no Homebrew, Python, uv, Node or Rust. Every binary is signed. Not yet in it:
-# the launcher that opens the UI (TSK-009.3), Developer ID signing, notarization and the DMG (TSK-009.6).
+# (TSK-009.1), heic2png with libheif and llama-server built from pinned sources (TSK-009.2), and its executable, a
+# Tauri window (desktop/, TSK-009.3) that starts the backend and shows its UI. Native parts are built by
+# scripts/macos-native.sh. It runs on a Mac with no Homebrew, Python, uv, Node or Rust. Every binary is signed.
+# Not yet in it: Developer ID signing, notarization and the DMG (TSK-009.6).
 #
 #   ./scripts/macos-app.sh            build build/macos/Shogai.app
-#   ./scripts/macos-app.sh check      build, then check a copy of the app with an empty environment: the backend
-#                                     serves the UI and API from the bundle alone, the bundled HEIC decoders and
-#                                     llama-server work (with the model, when it is downloaded), signatures hold
+#   ./scripts/macos-app.sh check      build, then run a copy of the app with an empty environment and check it: its
+#                                     server answers on 127.0.0.1 only and its window loads the UI, it starts the
+#                                     local model when a job uses it (if downloaded) and stops both on quit, its
+#                                     server stops if the app is killed, the bundled HEIC decoders work
 #
 # Layout: Contents/Resources/python is a relocatable CPython (python-build-standalone, as uv installs it) with the
 # dependencies of backend/uv.lock in its site-packages; Contents/Resources/app mirrors the repository (backend/shogai,
@@ -31,7 +33,7 @@ die() { echo "$*" >&2; exit 1; }
 MODE="${1:-build}"
 case "$MODE" in
   build | check) ;;
-  -h | --help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h | --help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) die "Unknown mode '$MODE' (use: build, check)" ;;
 esac
 
@@ -132,15 +134,24 @@ PYLIC
   "$py" -I -B -m compileall -f -q -j 0 --invalidation-mode unchecked-hash -s "$RES" -p Shogai.app/Contents/Resources \
     "$RES/python/lib" "$RES/app/backend" > /dev/null
 
-  # --- Bundle skeleton. The executable is a stand-in until the launcher (TSK-009.3).
-  cat > "$APP/Contents/MacOS/shogai-server" <<'SH'
-#!/bin/sh
-# Start the bundled backend (TSK-009.1 stand-in for the launcher). -I: ignore PYTHON* variables and the user's site
-# packages; -B: never write bytecode into the signed bundle.
-RES="$(cd "$(dirname "$0")/../Resources" && pwd -P)"
-exec "$RES/python/bin/python3" -I -B -m shogai "$@"
-SH
-  chmod +x "$APP/Contents/MacOS/shogai-server"
+  # --- The build, as the sidebar shows it (scripts/docker.sh does the same with environment variables).
+  local commit
+  commit="$(git -C "$ROOT" rev-parse --short HEAD 2> /dev/null || echo unknown)"
+  [ -z "$(git -C "$ROOT" status --porcelain 2> /dev/null)" ] || commit="$commit-dirty"
+  printf 'SHOGAI_COMMIT=%s\nSHOGAI_BUILD_DATE=%s\n' "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    > "$RES/app/build-info.env"
+
+  # --- The executable (desktop/): starts the backend above and shows its UI in a window. And the icon.
+  cp "$NATIVE_OUT/macos/Shogai" "$APP/Contents/MacOS/Shogai"
+  local iconset="$OUT/Shogai.iconset" size
+  rm -rf "$iconset" && mkdir -p "$iconset"
+  for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" "$ROOT/desktop/icons/icon.png" --out "$iconset/icon_${size}x${size}.png" > /dev/null
+    sips -z $((size * 2)) $((size * 2)) "$ROOT/desktop/icons/icon.png" --out "$iconset/icon_${size}x${size}@2x.png" \
+      > /dev/null
+  done
+  iconutil -c icns "$iconset" -o "$RES/Shogai.icns"
+  rm -rf "$iconset"
   cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -149,12 +160,17 @@ SH
   <key>CFBundleName</key><string>Shōgai</string>
   <key>CFBundleDisplayName</key><string>Shōgai</string>
   <key>CFBundleIdentifier</key><string>app.shogai.Shogai</string>
-  <key>CFBundleExecutable</key><string>shogai-server</string>
+  <key>CFBundleExecutable</key><string>Shogai</string>
+  <key>CFBundleIconFile</key><string>Shogai</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSArchitecturePriority</key><array><string>arm64</string></array>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Shōgai records voice notes about the people in your circle when you press record. They stay on this Mac.</string>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>
 </plist>
 PLIST
@@ -173,12 +189,14 @@ PLIST
   echo "Built $APP ($(du -sh "$APP" | cut -f1), signed $([ "$IDENTITY" = - ] && echo "ad hoc" || echo "as $IDENTITY"))"
 }
 
-# Sign every Mach-O file (Python, its extension modules, libheif, heic2png, llama-server), then the app, which seals
-# all other files. Ad hoc by default: enough to run on this Mac (Apple Silicon runs no unsigned code). The hardened
-# runtime only comes with a real identity: with ad hoc signatures it refuses to load libpython ("different Team IDs").
+# Sign every Mach-O file (Python, its extension modules, libheif, heic2png, llama-server), then the app with its
+# executable, which seals all other files. Ad hoc by default: enough to run on this Mac (Apple Silicon runs no
+# unsigned code). The hardened runtime only comes with a real identity: with ad hoc signatures it refuses to load
+# libpython ("different Team IDs"). It also needs the microphone entitlement for the voice recorder.
 sign() {
-  local flags=(--force --sign "$IDENTITY")
+  local flags=(--force --sign "$IDENTITY") app_flags=()
   [ "$IDENTITY" = - ] || flags+=(--options runtime --timestamp)
+  [ "$IDENTITY" = - ] || app_flags=(--entitlements "$ROOT/desktop/entitlements.plist")
   local file count=0
   while IFS= read -r -d '' file; do
     if file -b "$file" | grep -q '^Mach-O'; then
@@ -186,60 +204,130 @@ sign() {
       count=$((count + 1))
     fi
   done < <(find "$RES" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -print0)
-  codesign "${flags[@]}" "$APP" 2> /dev/null || die "codesign failed on $APP"
+  codesign "${flags[@]}" ${app_flags[@]+"${app_flags[@]}"} "$APP" 2> /dev/null || die "codesign failed on $APP"
   codesign --verify --strict --deep "$APP" || die "The app's signature does not verify."
   echo "Signed $count binaries and the app."
 }
 
-# Start a copy of the app with an empty environment (no Homebrew, uv or user Python on PATH, a fresh HOME and data
-# folder) and check it serves the API and UI from the bundle alone, on 127.0.0.1 only.
-tmp="" pid="" llama=""
+# Run a copy of the app with an empty environment (no Homebrew, uv or user Python on PATH, a fresh HOME and data
+# folder), its window hidden, and check it serves the API and UI from the bundle alone, on 127.0.0.1 only, starts
+# and stops the local model with it, and leaves nothing running when it quits or is killed.
+tmp="" app_pid=""
 free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+app_log() { cat "$tmp/home/Library/Logs/Shogai/shogai.log" 2> /dev/null; }
+listening() { lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2> /dev/null | head -1; }
+gone() { ! kill -0 "$1" 2> /dev/null; }
+answers() { curl -fsS "$1" -o /dev/null 2> /dev/null; }
+# wait_until SECONDS WHAT COMMAND...: poll COMMAND every 0.2 s.
+wait_until() {
+  local limit="$1" what="$2" start=$SECONDS
+  shift 2
+  until "$@"; do
+    [ $((SECONDS - start)) -lt "$limit" ] || { app_log | tail -30 >&2; die "Timed out after $limit s: $what"; }
+    sleep 0.2
+  done
+}
+
+# start_app [VAR=value ...]: start the copied app on a free port (sets app_pid, port, base); wait until it serves.
+start_app() {
+  port="$(free_port)"
+  base="http://127.0.0.1:$port"
+  (cd "$tmp/home" && exec env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 TMPDIR="$tmp" \
+    SHOGAI_DATA_DIR="$tmp/data" SHOGAI_PORT="$port" SHOGAI_RELAY_POLL=0 SHOGAI_APP_HIDDEN=1 "$@" \
+    "$tmp/Shogai.app/Contents/MacOS/Shogai") > "$tmp/app-stdout.log" 2>&1 &
+  app_pid=$!
+  local start=$SECONDS
+  until answers "$base/api/health"; do
+    kill -0 "$app_pid" 2> /dev/null || { app_log >&2; cat "$tmp/app-stdout.log" >&2; die "The app exited."; }
+    [ $((SECONDS - start)) -lt 60 ] || { app_log >&2; die "The app's server did not answer in 60 s."; }
+    sleep 0.2
+  done
+}
+
 check() {
-  local port base log  # tmp and the pids stay global: the EXIT trap runs after this function returns
+  local server  # tmp and app_pid stay global: the EXIT trap runs after this function returns
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/shogai-app-check.XXXXXX")"
-  trap 'kill ${pid:-} ${llama:-} 2> /dev/null || true; wait 2> /dev/null || true; chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT
+  trap '[ -z "${app_pid:-}" ] || kill -9 "$app_pid" 2> /dev/null; sleep 2; chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT
   mkdir -p "$tmp/home" "$tmp/data"
   ditto "$APP" "$tmp/Shogai.app"  # elsewhere than where it was built: nothing may depend on build/macos
   chmod -R a-w "$tmp/Shogai.app"  # read-only, like a signed app: any write into it fails loudly
-  port="$(free_port)"
-  base="http://127.0.0.1:$port"
-  log="$tmp/server.log"
-  (cd "$tmp/home" && exec env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 TMPDIR="$tmp" \
-    SHOGAI_DATA_DIR="$tmp/data" SHOGAI_PORT="$port" SHOGAI_PUBLIC_PORT=0 SHOGAI_RELAY_POLL=0 \
-    "$tmp/Shogai.app/Contents/MacOS/shogai-server") > "$log" 2>&1 &
-  pid=$!
-  local start=$SECONDS
-  until curl -fsS "$base/api/health" > /dev/null 2>&1; do
-    kill -0 "$pid" 2> /dev/null || { cat "$log" >&2; die "The bundled backend exited."; }
-    [ $((SECONDS - start)) -lt 60 ] || { cat "$log" >&2; die "The bundled backend did not answer in 60 s."; }
-    sleep 0.2
-  done
-  echo "Started in $((SECONDS - start)) s or less: $(curl -fsS "$base/api/health")"
-  curl -fsS "$base/" | grep -q '<div id="root"' || die "The UI is not served."
-  echo "UI served from the bundle."
-
-  local listens
-  listens="$(lsof -nP -a -p "$pid" -iTCP -sTCP:LISTEN -Fn | sed -n 's/^n//p' | sort -u | tr '\n' ' ')"
-  [ "$listens" = "127.0.0.1:$port " ] || die "Listens on: $listens (want only 127.0.0.1:$port)"
-  echo "Listens on 127.0.0.1:$port only."
-
-  local outside
-  outside="$(lsof -nP -p "$pid" -Fn | sed -n 's/^n//p' \
-    | grep -E '^(/opt/homebrew|/usr/local|/Library/Frameworks/Python|'"$HOME"'/\.local|'"$HOME"'/\.cache|'"$ROOT"')' \
-    || true)"
-  [ -z "$outside" ] || die "The bundled backend opened files outside the bundle:"$'\n'"$outside"
-  echo "Opened no file from Homebrew, uv, a user Python or the repository."
-  [ -z "$(find "$tmp/Shogai.app" -newer "$log" -print -quit)" ] || die "Something was written into the app bundle."
-  echo "Wrote nothing into the bundle."
-
+  touch "$tmp/before"
   codesign --verify --strict --deep "$tmp/Shogai.app" || die "The copied app's signature does not verify."
   echo "Signatures verify."
+
+  # The local model starts with the app when a job uses it (only if it is downloaded: no 700 MB download here).
+  local models="${SHOGAI_MODELS_DIR:-$HOME/.cache/shogai/models}" lport="" with_model=()
+  if [ -f "$models/Qwen3.5-0.8B-Q4_K_M.gguf" ]; then
+    lport="$(free_port)"
+    with_model=(SHOGAI_PROVIDER_TEXT=local SHOGAI_LOCAL_LLM_URL="http://127.0.0.1:$lport/v1" SHOGAI_MODELS_DIR="$models"
+      SHOGAI_LOCAL_LLM_VISION=off)
+  fi
+  local start=$SECONDS
+  start_app ${with_model[@]+"${with_model[@]}"}
+  echo "Server answered within $((SECONDS - start + 1)) s of launch: $(curl -fsS "$base/api/health" | cut -c1-100)…"
+  server="$(listening "$port")"
+  [ "$(ps -o ppid= -p "$server" | tr -d ' ')" = "$app_pid" ] || die "The server on $port was not started by the app."
+  curl -fsS "$base/" | grep -q '<div id="root"' || die "The UI is not served."
+  wait_until 30 "the window loads the UI" grep -q "UI loaded from $base/" "$tmp/home/Library/Logs/Shogai/shogai.log"
+  echo "The window loads the UI from the bundle's server."
+
+  local listens
+  listens="$(lsof -nP -a -p "$server" -iTCP -sTCP:LISTEN -Fn | sed -n 's/^n//p' | sort -u | tr '\n' ' ')"
+  [ "$listens" = "127.0.0.1:$port " ] || die "The server listens on: $listens (want only 127.0.0.1:$port)"
+  [ -z "$(lsof -nP -a -p "$app_pid" -iTCP -sTCP:LISTEN)" ] || die "The app itself listens on a port."
+  echo "Listens on 127.0.0.1:$port only (public page off)."
+
+  local outside pid
+  for pid in "$app_pid" "$server"; do
+    outside="$(lsof -nP -p "$pid" -Fn | sed -n 's/^n//p' \
+      | grep -E '^(/opt/homebrew|/usr/local|/Library/Frameworks/Python|'"$HOME"'/\.local|'"$HOME"'/\.cache|'"$ROOT"')' \
+      | grep -vF "$models" || true)"
+    [ -z "$outside" ] || die "Process $pid opened files outside the bundle:"$'\n'"$outside"
+  done
+  echo "Opened no file from Homebrew, uv, a user Python or the repository."
+
+  local llama=""
+  if [ -n "$lport" ]; then
+    wait_until 90 "the local model answers on $lport" answers "http://127.0.0.1:$lport/health"
+    llama="$(listening "$lport")"
+    [ "$(ps -o comm= -p "$llama")" = "$(cd "$tmp/Shogai.app/Contents/Resources" && pwd -P)/app/bin/llama-server" ] \
+      || die "The app started $(ps -o comm= -p "$llama"), not its own llama-server."
+    listens="$(lsof -nP -a -p "$llama" -iTCP -sTCP:LISTEN -Fn | sed -n 's/^n//p' | sort -u | tr '\n' ' ')"
+    [ "$listens" = "127.0.0.1:$lport " ] || die "llama-server listens on: $listens"
+    curl -fsS "http://127.0.0.1:$lport/v1/chat/completions" -H 'Content-Type: application/json' \
+      -d '{"messages":[{"role":"user","content":"Reply with the single word: ready"}],"max_tokens":8,"temperature":0}' \
+      | grep -q '"content"' || die "llama-server gave no answer."
+    echo "Local model: the app started its own llama-server (Qwen3.5-0.8B, Metal) on 127.0.0.1:$lport; it answers."
+  else
+    echo "Local model: not downloaded ($models), so starting it with the app is not checked."
+  fi
+
+  # Quit (SIGTERM takes the same path as Cmd+Q): the server and the model stop, then the app.
+  start=$SECONDS
+  kill -TERM "$app_pid"
+  wait_until 30 "the app quits" gone "$app_pid"
+  gone "$server" || die "The server is still running after the app quit."
+  [ -z "$llama" ] || gone "$llama" || die "llama-server is still running after the app quit."
+  [ -z "$(listening "$port")" ] || die "Port $port is still in use after quitting."
+  app_log | grep -q "Server stopped after" || { app_log | tail -20 >&2; die "The app did not stop its server cleanly."; }
+  echo "Quit within $((SECONDS - start + 1)) s: server$([ -z "$llama" ] || echo " and local model") stopped, nothing left running."
+
+  # Killed outright (a crash): its server notices and stops by itself.
+  start_app
+  server="$(listening "$port")"
+  start=$SECONDS
+  { kill -9 "$app_pid" && wait "$app_pid"; } 2> /dev/null || true
+  wait_until 10 "the server stops after the app was killed" gone "$server"
+  echo "Killed with -9: the server stopped by itself within $((SECONDS - start + 1)) s."
+  app_pid=""
+
+  [ -z "$(find "$tmp/Shogai.app" -newer "$tmp/before" -print -quit)" ] || die "Something was written into the app."
+  echo "Wrote nothing into the bundle."
   check_native
   echo "Check passed."
 }
 
-# The bundled native programs, run with an empty environment like the backend above.
+# The bundled native programs, run with an empty environment like the app above.
 check_native() {
   local res clean=(env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin)
   res="$(cd "$tmp/Shogai.app/Contents/Resources" && pwd -P)"  # as the backend sees it: /var is /private/var
@@ -268,29 +356,7 @@ with Image.open(sys.argv[1]) as png, Image.open(sys.argv[2]) as photo:
 
   "${clean[@]}" "$res/app/bin/llama-server" --list-devices 2>&1 | grep -q 'MTL0' \
     || die "The bundled llama-server sees no Metal GPU."
-  local models="${SHOGAI_MODELS_DIR:-$HOME/.cache/shogai/models}" lport
-  if [ ! -f "$models/Qwen3.5-0.8B-Q4_K_M.gguf" ]; then
-    echo "llama-server: sees the Metal GPU. Model not downloaded ($models): serving not checked."
-    return 0
-  fi
-  lport="$(free_port)"
-  "${clean[@]}" SHOGAI_MODELS_DIR="$models" SHOGAI_LOCAL_LLM_PORT="$lport" SHOGAI_LOCAL_LLM_VISION=off \
-    "$res/app/scripts/local-llm.sh" serve > "$tmp/llama.log" 2>&1 &
-  llama=$!
-  local start=$SECONDS
-  until curl -fsS "http://127.0.0.1:$lport/health" > /dev/null 2>&1; do
-    kill -0 "$llama" 2> /dev/null || { tail -20 "$tmp/llama.log" >&2; die "The bundled llama-server exited."; }
-    [ $((SECONDS - start)) -lt 60 ] || { tail -20 "$tmp/llama.log" >&2; die "llama-server did not answer in 60 s."; }
-    sleep 0.2
-  done
-  local exe answer
-  exe="$(ps -o comm= -p "$(lsof -nP -t -iTCP:"$lport" -sTCP:LISTEN | head -1)")"
-  [ "$exe" = "$res/app/bin/llama-server" ] || die "local-llm.sh started $exe, not the bundled llama-server."
-  answer="$(curl -fsS "http://127.0.0.1:$lport/v1/chat/completions" -H 'Content-Type: application/json' \
-    -d '{"messages":[{"role":"user","content":"Reply with the single word: ready"}],"max_tokens":8,"temperature":0}')"
-  echo "$answer" | grep -q '"content"' || die "llama-server gave no answer: $answer"
-  kill "$llama"; wait "$llama" 2> /dev/null || true; llama=""
-  echo "llama-server: local-llm.sh starts the bundled one, which loads Qwen3.5-0.8B on Metal and answers."
+  echo "llama-server sees the Metal GPU."
 }
 
 build

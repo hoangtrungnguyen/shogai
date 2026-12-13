@@ -3,6 +3,9 @@
 llama-server fixes its context window when it starts, so a new size means a restart. The server runs in a session
 of its own, so it keeps running when the backend restarts (hot reload, deploy); the page's Stop button ends it.
 Only a llama-server process is ever stopped: another program on the port is reported, not touched.
+
+In the macOS app (SHOGAI_DESKTOP) the backend also starts the model when a job uses it, as ./scripts/local-llm.sh
+ensure does for local.sh, and stops what it started when it exits.
 """
 
 from __future__ import annotations
@@ -155,6 +158,47 @@ class LocalRunner:
             proc.wait(timeout=5)
         if self.settings.choices is not None:
             self.settings.choices.set_live_context(None)
+
+    def autostart(self) -> str:
+        """Start the local model if a job uses it (SHOGAI_LOCAL_LLM_AUTOSTART=auto; "on" always, "off" never) and
+        nothing answers on its port yet, with the context size last picked on the Models page. Returns what it did."""
+        mode = self.settings.local_autostart
+        if mode not in {"auto", "on", "off"}:
+            return f"not started: SHOGAI_LOCAL_LLM_AUTOSTART={mode!r} (use auto, on or off)"
+        if mode == "off":
+            return "not started: SHOGAI_LOCAL_LLM_AUTOSTART=off"
+        if mode == "auto" and not any(self.settings.uses_local(job) for job in config.LOCAL_JOBS):
+            return "not started: no job uses it"  # don't take 1 GB of RAM
+        reason = self.unavailable()
+        if reason:
+            return f"not started: {reason}"
+        if _pids_listening(self.port):
+            return f"already running on port {self.port}"
+        sizes = [o["tokens"] for o in CONTEXT_OPTIONS]
+        saved = self.settings.choices.saved_context() if self.settings.choices is not None else None
+        context = next((c for c in (saved, self.settings.local_ctx) if c in sizes), sizes[1])
+        try:
+            self.start(context)
+        except (RunnerError, OSError) as e:
+            return f"not started: {e}"
+        return f"starting on port {self.port} (context {context})"
+
+    def stop_started(self) -> None:
+        """Stop the model this backend started (and its download, if one runs), nothing else."""
+        with self._lock:
+            proc = self.proc
+            if proc is None or proc.poll() is not None:
+                return
+            for sig, wait in ((signal.SIGTERM, STOP_WAIT_S), (signal.SIGKILL, 5)):
+                try:
+                    os.killpg(proc.pid, sig)
+                except ProcessLookupError:
+                    return
+                try:
+                    proc.wait(timeout=wait)
+                    return
+                except subprocess.TimeoutExpired:
+                    continue
 
     def start(self, context: int) -> None:
         """(Re)start the local model with a context window of ``context`` tokens; returns once it is launched.

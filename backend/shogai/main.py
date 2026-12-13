@@ -7,8 +7,10 @@ import json
 import logging
 import os
 import shutil
+import signal
 import tempfile
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from datetime import date as Date
@@ -214,6 +216,9 @@ def create_app(
         if public_server:
             await public_server.start()
         relay.start()
+        if settings.desktop:  # the macOS app: the local model starts and stops with it
+            outcome = await run_in_threadpool(runner.autostart)
+            logging.getLogger("shogai").warning("Local model: %s", outcome)
         # Read the notes into the search index in the background, so the first quick search is quick too.
         threading.Thread(target=store.index_notes, name="index-notes", daemon=True).start()
         yield
@@ -223,6 +228,8 @@ def create_app(
         # Stopping (a deploy, `docker compose stop`, Ctrl-C): let running jobs write their
         # results instead of cancelling them half-way.
         await jobs.drain(settings.shutdown_grace)
+        if settings.desktop:
+            await run_in_threadpool(runner.stop_started)
 
     app = FastAPI(title="Shōgai API", version=VERSION, lifespan=lifespan)
     app.state.settings = settings
@@ -793,8 +800,28 @@ def _copy_upload(upload: UploadFile, dest: Path) -> None:
 app = create_app()
 
 
+def _exit_with_parent() -> None:
+    """The macOS app passes its pid in SHOGAI_PARENT_PID. If the app ends without stopping this server (a crash,
+    kill -9), stop as on Ctrl-C instead of running on with nobody to quit it."""
+    parent = int(os.environ.get("SHOGAI_PARENT_PID", "0") or 0)
+    if not parent:
+        return
+
+    def watch() -> None:
+        while os.getppid() == parent:
+            time.sleep(1)
+        logging.getLogger("shogai").warning("The app that started this server is gone: stopping.")
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=watch, name="parent-watch", daemon=True).start()
+
+
 def run() -> None:
     import uvicorn
 
     settings = load_settings()
-    uvicorn.run("shogai.main:app", host=settings.host, port=settings.port)
+    _exit_with_parent()
+    # The app (SHOGAI_DESKTOP) logs no request lines, which name people (/api/people/<name>), and does not wait
+    # for the UI's open event streams on quit: its window is already gone.
+    uvicorn.run("shogai.main:app", host=settings.host, port=settings.port, access_log=not settings.desktop,
+                timeout_graceful_shutdown=5 if settings.desktop else None)

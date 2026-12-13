@@ -1,7 +1,7 @@
 # macOS packaging
 
-TSK-009.1 (bundler) and TSK-009.2 (native programs) · run 2026-12-13 · Apple M4 (16 GB), macOS 15 (Darwin 24.3) ·
-Shōgai 0.3.0
+TSK-009.1 (bundler), TSK-009.2 (native programs) and TSK-009.3 (the app window) · run 2026-12-13 · Apple M4 (16 GB),
+macOS 15 (Darwin 24.3) · Shōgai 0.3.0
 
 **Verdict:** ship the backend as an **embedded, relocatable CPython** (python-build-standalone, the build uv
 installs) with the locked dependencies in its own `site-packages`, inside `Shogai.app`. It runs from a copy of the
@@ -33,15 +33,17 @@ problem for a beta.
 
 ```
 Shogai.app/Contents/
-  Info.plist                       version from VERSION, arm64, macOS 14+ (proposed)
-  MacOS/shogai-server              stand-in launcher: python3 -I -B -m shogai (TSK-009.3 replaces it)
+  Info.plist                       version from VERSION, arm64, macOS 14+ (proposed), microphone purpose string
+  MacOS/Shogai                     the app (desktop/, Tauri, TSK-009.3): starts python3 -I -B -u -m shogai, shows its UI
+  Resources/Shogai.icns            from desktop/icons/icon.png (the favicon's mark)
   Resources/python/                CPython 3.13 + site-packages from backend/uv.lock (no pip, Tk, tests)
     lib/python3.13/site-packages/shogai-app.pth   puts Resources/app/backend on sys.path
   Resources/app/                   the repository's layout, so config.py's PROJECT_DIR paths work unchanged
-    backend/shogai/  frontend/dist/  scripts/local-llm.sh  VERSION
+    backend/shogai/  frontend/dist/  scripts/local-llm.sh  VERSION  build-info.env (commit, build date)
     bin/heic2png  bin/llama-server  TSK-009.2; used before any copy on PATH
     lib/libheif.1.dylib  lib/libde265.0.dylib
-  Resources/licenses/              native/ (texts and sources of the native programs), python-packages.txt
+  Resources/licenses/              native/ (texts and sources of the native programs, the app's Rust crates),
+                                   python-packages.txt
 ```
 
 - `-I` ignores `PYTHON*` variables and the user's site-packages, so nothing installed on the Mac leaks in.
@@ -54,17 +56,22 @@ Shogai.app/Contents/
 
 ## What the check proves
 
-`./scripts/macos-app.sh check` copies the app elsewhere, makes it read-only and starts it with `env -i` (PATH
-`/usr/bin:/bin:/usr/sbin:/sbin`, a fresh HOME and data folder, cwd in that HOME). It passes when:
+`./scripts/macos-app.sh check` copies the app elsewhere, makes it read-only, verifies its signatures and starts the
+app itself with `env -i` (PATH `/usr/bin:/bin:/usr/sbin:/sbin`, a fresh HOME and data folder, cwd in that HOME; the
+window hidden with `SHOGAI_APP_HIDDEN=1`, so a check does not take the screen). It passes when:
 
-1. `/api/health` answers (version 0.3.0 read from the bundle) and `/` serves the UI;
-2. the process listens on `127.0.0.1:<port>` and nothing else (public page off);
-3. `lsof` shows no file opened from Homebrew, `/usr/local`, a Python.org install, `~/.local` (uv), `~/.cache` or
-   the repository;
-4. no file in the app changed.
+1. the app's server answers `/api/health` (version 0.3.0 read from the bundle; 1–4 s after launch) and serves the
+   UI, and the app's window loads that UI;
+2. the server listens on `127.0.0.1:<port>` and nothing else (public page off); the app itself listens on nothing;
+3. `lsof` shows no file opened by the app or its server from Homebrew, `/usr/local`, a Python.org install,
+   `~/.local` (uv), `~/.cache` or the repository;
+4. with a job set to the local model (and the model downloaded), the app's server starts the bundled
+   `llama-server` (not Homebrew's) on 127.0.0.1, which loads Qwen3.5-0.8B on Metal and answers;
+5. SIGTERM (the same path as Cmd+Q) quits the app within 2 s with the server and `llama-server` stopped and nothing
+   left listening; after `kill -9` of the app, its server stops by itself within 2 s;
+6. no file in the app changed; the bundled HEIC decoders work (below).
 
 This stands in for a Mac without Homebrew, Python, uv or Node. The clean macOS user account test is TSK-009.9.
-Since TSK-009.2 the check also verifies the signatures of the copy and runs the native programs below the same way.
 
 ## Native programs (TSK-009.2)
 
@@ -98,8 +105,7 @@ What the check runs, with an empty environment:
 
 - the bundled `heic2png` converts a HEIC photo to PNG, and the bundled backend picks that copy;
 - pi-heif decodes the same photo inside the bundled Python;
-- the bundled `llama-server` sees the Metal GPU; when the model is downloaded, the bundled `scripts/local-llm.sh`
-  starts the bundled `llama-server` (not Homebrew's), which loads Qwen3.5-0.8B and answers a chat request.
+- the bundled `llama-server` sees the Metal GPU (serving is checked through the app, above).
 
 ### Signing
 
@@ -113,14 +119,66 @@ pass, on the build and on the copied app. `SHOGAI_SIGN_IDENTITY` chooses the ide
   files then share one Team ID, so library validation passes. `llama-server` already runs under the hardened runtime
   with Metal (tested ad hoc); whether Python needs entitlements under it is checked once the account exists.
 
+## The app (TSK-009.3)
+
+`desktop/` is the app's executable: Tauri 2.13 (wry and tao, the system's WebKit), no IPC, plugins or Tauri bundler.
+`scripts/macos-native.sh` builds it with cargo like heic2png and `scripts/macos-app.sh` puts it in
+`Contents/MacOS/Shogai`. It does three things:
+
+- **Starts the backend** with the bundled Python on 127.0.0.1 (always; `SHOGAI_HOST` is not taken from outside),
+  the public page off unless `SHOGAI_PUBLIC_PORT` is set, and `SHOGAI_DESKTOP=1`. Port **47800**, fixed: WebKit keeps
+  the UI's saved Advisor and Review chats per origin, so a new port each launch would hide them. If another program
+  holds 47800, a free port is used for that run and the log says so. Data: `SHOGAI_DATA_DIR`, else
+  `~/Library/Application Support/Shogai` (the location proposed in TSK-009; importing an existing `data/` is
+  TSK-009.4). Log: `~/Library/Logs/Shogai/shogai.log`, the previous run's kept as `shogai.previous.log`.
+- **Shows the UI** in a window: a start page from the binary until `/api/health` answers, then the backend's own
+  page, so the UI is the same as in a browser. If the server does not start or stops, the window says so and names
+  the log. Pages of other sites, `target="_blank"` links and `window.open` go to the default browser; downloads go
+  to `~/Downloads` and are shown in Finder; files dropped on the Consume page reach the page (Tauri's own drop
+  handler is off).
+- **Quits cleanly**: closing the window, Cmd+Q, Quit in the Dock, logging out and SIGTERM/SIGINT/SIGHUP all take
+  one path. The window hides at once; the server gets SIGTERM, finishes running jobs (up to `SHOGAI_SHUTDOWN_GRACE`,
+  240 s) and stops the local model it started; the app then quits. A server still running 15 s after that is
+  killed, and so is any `llama-server` of this app left behind.
+
+In the backend, `SHOGAI_DESKTOP=1` starts the local model when a job uses it, as `./scripts/local-llm.sh ensure` does
+for `local.sh` (in Python, so a Mac without `python3` can run it; `SHOGAI_LOCAL_LLM_AUTOSTART` applies), stops what
+it started on exit, and turns off uvicorn's request log, whose lines name people (`/api/people/<name>`). The app also
+passes `SHOGAI_PARENT_PID`: if the app dies without stopping the server, the server stops itself.
+
+What building it found, each fixed and covered by the check or a test:
+
+| Finding | Effect without the fix | Fix |
+|---|---|---|
+| wry implements none of WebKit's panels for `alert()`, `confirm()` and `prompt()` | in the window `confirm()` returns false at once, so every "Delete …?" and "Discard …?" in the UI silently does nothing | `desktop/src/appkit.rs` adds them to wry's UI delegate class: sheets on the window, like Safari's |
+| tao does not answer AppKit's terminate request | Cmd+Q, Dock Quit and logout end the process at once, the server still running | the app answers "terminate later", stops the server, then lets AppKit quit |
+| Rust's `Command` on macOS passes the parent's blocked signals to the child | the server never sees the SIGTERM that should stop it (nor the one it sends itself when the app dies) | the mask is cleared in the child before `exec` |
+| A quit requested from a main-queue block waits inside that block | the "quit now" answer, queued behind it, never runs: the app hangs after stopping the server | the quit is requested through the run loop instead |
+| `window.open` returns null when the address goes to the default browser | the Google Calendar button reports a blocked tab | a small page script reports the tab as opened |
+
+Not yet tried by hand (the check cannot click inside the window): the confirm and prompt sheets, the microphone
+(macOS asks for it on the first recording; `NSMicrophoneUsageDescription` is set, and with a Developer ID the app is
+signed with `desktop/entitlements.plist`), links to the default browser, the CSV download and dropping files.
+The window was seen working on a copy of 8 people's folders. These belong to the TSK-009.9 checklist, or a quick
+run of the built app on a regular desktop Space.
+
+The app's Rust crates (203, as built for arm64 macOS) are listed with their licences in
+`Resources/licenses/native/desktop/crates.txt`, each crate's own licence files beside it. All are MIT, Apache-2.0,
+Zlib, Unicode-3.0 or similar, except five MPL-2.0 crates (CSS parsing used by Tauri's HTML handling, unmodified; the
+MPL asks for the notice and a pointer to the source, both there). The 12 crates whose packages have no licence file
+get a NOTICE with their licence, authors and source, and the standard texts are in `native/rust-standard/`. The
+build fails if a crate is GPL or LGPL only.
+
+The app is now 199 MB (the executable 10.5 MB).
+
 ## Not in the bundle yet
 
 | Item | Subtask |
 |---|---|
-| Launcher: compiled executable (a script cannot take the hardened runtime), start on 127.0.0.1, open the UI, quit cleanly within `SHOGAI_SHUTDOWN_GRACE`. Decide: default browser (the browser asks for the microphone, as today) or an app window (then the app needs `NSMicrophoneUsageDescription`) | TSK-009.3 |
-| Data folder outside the app (`SHOGAI_DATA_DIR`; today `data/` relative to the app) and the Gemini key without `backend/.env` | TSK-009.4 |
+| Data folder: confirm `~/Library/Application Support/Shogai` (the app's default since TSK-009.3), import an existing `data/` with a backup first; the Gemini key without `backend/.env` (the app has none, so Gemini is off) | TSK-009.4 |
+| A way to turn the public page on in the app (off unless `SHOGAI_PUBLIC_PORT` is set) | open |
 | Model download on first launch; `local-llm.sh ensure` needs `python3`, which a clean Mac lacks, so the app must use `serve` | TSK-009.5 |
-| Developer ID signing (`SHOGAI_SIGN_IDENTITY`; the hardened runtime comes with it), notarization, DMG; bundle id `app.shogai.Shogai` is a placeholder | TSK-009.6 |
+| Developer ID signing (`SHOGAI_SIGN_IDENTITY`; the hardened runtime and the microphone entitlement come with it), notarization, DMG; bundle id `app.shogai.Shogai` is a placeholder, and changing it later loses what WebKit keeps for the window (saved chats). The bundle is assembled by `scripts/macos-app.sh`, not Tauri's bundler: whether that bundler can hold the Python tree is open | TSK-009.6 |
 | Pin the exact Python patch release (today: whatever 3.13 uv has, 3.13.5) | TSK-009.6 |
 | Licence texts of the libraries python-build-standalone links into Python (OpenSSL, SQLite, libffi and others; only CPython's `LICENSE.txt` ships today), from its full distribution | TSK-009.6 |
 

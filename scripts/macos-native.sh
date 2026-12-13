@@ -2,7 +2,8 @@
 # Build the native programs Shogai.app ships, from pinned sources, without Homebrew (TSK-009.2):
 #   heic2png      HEIC -> PNG, linked to libheif + libde265 (HEVC decoding only), shipped as dylibs
 #   llama-server  llama.cpp's server, one static binary with Metal, for every Apple Silicon Mac (M1 and later)
-# Results: build/native/out/{bin,lib,licenses}; scripts/macos-app.sh copies them into the app. A part already built
+#   Shogai        the app's own executable (desktop/, Tauri, TSK-009.3): starts the backend, shows its UI
+# Results: build/native/out/{bin,lib,macos,licenses}; scripts/macos-app.sh copies them into the app. A part already built
 # from the same pins and options is skipped, so only the first build is slow.
 #
 #   ./scripts/macos-native.sh          build what is missing
@@ -149,6 +150,18 @@ if ! done_already heic2png "$stamp"; then
   mark_done heic2png "$stamp"
 fi
 
+# ------------------------------------------------------------------ the app's executable (desktop/, MIT), Tauri
+stamp="desktop remap $(cat "$ROOT/desktop/Cargo.lock" "$ROOT/desktop/Cargo.toml" "$ROOT/desktop/build.rs" \
+  "$ROOT/desktop/tauri.conf.json" "$ROOT"/desktop/src/*.rs "$ROOT"/desktop/splash/* "$ROOT"/desktop/icons/* | shasum -a 256)"
+if ! done_already desktop "$stamp"; then
+  echo "Building the app's executable (Tauri; a few minutes the first time) ..."
+  CARGO_TARGET_DIR="$NATIVE/build-desktop" \
+  RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$ROOT=/shogai" \
+  PATH="$CARGO_BIN:$PATH" \
+    cargo build --quiet --release --locked --manifest-path "$ROOT/desktop/Cargo.toml"
+  mark_done desktop "$stamp"
+fi
+
 # ------------------------------------------------------------------ llama-server (MIT), static, Metal
 # GGML_NATIVE=OFF: code for every Apple Silicon chip, not only this Mac's. The Metal shaders are embedded.
 # No OpenSSL (the app talks to it over 127.0.0.1), no OpenMP (Homebrew's libomp), and no prebuilt chat UI fetched
@@ -172,17 +185,18 @@ fi
 
 # ------------------------------------------------------------------ results
 rm -rf "$OUT"
-mkdir -p "$OUT/bin" "$OUT/lib" "$OUT/licenses"
+mkdir -p "$OUT/bin" "$OUT/lib" "$OUT/macos" "$OUT/licenses"
 cp "$NATIVE/build-heic2png/release/heic2png" "$OUT/bin/"
+cp "$NATIVE/build-desktop/release/Shogai" "$OUT/macos/"
 cp "$NATIVE/build-llama/bin/llama-server" "$OUT/bin/"
 # The dylibs under the names they are linked by (their install names), not the versioned file names.
 for lib in libheif libde265; do
   real="$(otool -D "$PREFIX/lib/$lib.dylib" | tail -1)"
   cp "$PREFIX/lib/$lib.dylib" "$OUT/lib/${real#@rpath/}"
 done
-chmod u+w "$OUT"/bin/* "$OUT"/lib/*
+chmod u+w "$OUT"/bin/* "$OUT"/lib/* "$OUT"/macos/*
 
-mkdir -p "$OUT/licenses/libde265" "$OUT/licenses/libheif" "$OUT/licenses/llama.cpp" "$OUT/licenses/heic2png"
+mkdir -p "$OUT/licenses/libde265" "$OUT/licenses/libheif" "$OUT/licenses/llama.cpp"
 cp "$SRC/libde265/COPYING" "$OUT/licenses/libde265/COPYING"
 cp "$SRC/libheif/COPYING" "$OUT/licenses/libheif/COPYING"
 cp "$SRC/llama.cpp/LICENSE" "$OUT/licenses/llama.cpp/LICENSE"
@@ -205,12 +219,19 @@ libde265 ${LIBDE265[1]} (commit ${LIBDE265[2]}), LGPL-3.0: ${LIBDE265[3]}
 libheif ${LIBHEIF[1]} (commit ${LIBHEIF[2]}), LGPL-3.0: ${LIBHEIF[3]}
 llama.cpp ${LLAMA[1]} (commit ${LLAMA[2]}), MIT: ${LLAMA[3]}
 heic2png (part of Shōgai), MIT, with the Rust crates listed in heic2png/crates.txt
+Shogai, the app's executable (part of Shōgai), MIT, with Tauri and the Rust crates listed in desktop/crates.txt
 
 libde265 and libheif are unmodified and linked dynamically (Contents/Resources/app/lib); you may replace them with
 your own build of the same libraries. The exact source of each is the commit above.
 EOF
-# heic2png's Rust crates and their licences (from Cargo.lock, as built).
-(cd "$ROOT/heic2png" && PATH="$CARGO_BIN:$PATH" cargo metadata --quiet --format-version 1 --locked) | python3 -c '
+# A Rust program's crates and their licences (from Cargo.lock, as built for this Mac): crates.txt and each crate's
+# licence files, in licenses/<name>/. A crate whose package has no licence file gets a NOTICE (licence, authors,
+# source) pointing to the standard texts in licenses/rust-standard/.
+crate_licences() {
+  local crate_dir="$1" name="$2" dest="$OUT/licenses/$2" crate dir licence authors repo
+  mkdir -p "$dest"
+  (cd "$crate_dir" && PATH="$CARGO_BIN:$PATH" cargo metadata --quiet --format-version 1 --locked \
+    --filter-platform aarch64-apple-darwin) | python3 -c '
 import json, os, sys
 meta = json.load(sys.stdin)
 nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
@@ -228,24 +249,82 @@ while todo:  # normal dependencies only: what is linked into the binary
 for pid in sorted(seen, key=lambda i: pkgs[i]["name"]):
     p = pkgs[pid]
     print("%s %s: %s" % (p["name"], p["version"], p.get("license") or "see its licence file"))
-    if p["name"] != "heic2png":
-        print("@", p["name"] + "-" + p["version"], os.path.dirname(p["manifest_path"]), file=sys.stderr)
-' > "$OUT/licenses/heic2png/crates.txt" 2> "$NATIVE/crate-dirs.txt"
-while read -r _ crate dir; do
-  mkdir -p "$OUT/licenses/heic2png/$crate"
-  find "$dir" -maxdepth 1 -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'UNLICENSE*' -o -iname 'NOTICE*' \) \
-    -exec cp {} "$OUT/licenses/heic2png/$crate/" \;
-  [ -n "$(ls "$OUT/licenses/heic2png/$crate")" ] || echo "Note: $crate ships no licence file; see crates.txt" >&2
-done < "$NATIVE/crate-dirs.txt"
+    if pid != root:
+        print("\t".join([p["name"] + "-" + p["version"], os.path.dirname(p["manifest_path"]), p.get("license") or "",
+                         ", ".join(p.get("authors") or []) or "see the source", p.get("repository") or "crates.io"]),
+              file=sys.stderr)
+' > "$dest/crates.txt" 2> "$NATIVE/crate-dirs.txt"
+  while IFS=$'\t' read -r crate dir licence authors repo; do
+    mkdir -p "$dest/$crate"
+    find "$dir" -maxdepth 1 -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'UNLICENSE*' -o -iname 'NOTICE*' \) \
+      -exec cp {} "$dest/$crate/" \;
+    if [ -z "$(ls "$dest/$crate")" ]; then
+      echo "$licence" | grep -qE 'MIT|Apache-2.0|Zlib|MPL-2.0' || die "$crate ($licence) ships no licence file and no standard text here fits."
+      printf '%s\nLicence: %s\nAuthors: %s\nSource: %s\n\nIts package has no licence file: the licence texts are in ../../rust-standard/.\n' \
+        "$crate" "$licence" "$authors" "$repo" > "$dest/$crate/NOTICE"
+    fi
+  done < "$NATIVE/crate-dirs.txt"
+  # No GPL or LGPL code is statically linked into a Rust program.
+  if grep -E 'GPL' "$dest/crates.txt" | grep -vE 'OR [^:]*(MIT|Apache)|(MIT|Apache)[^:]* OR'; then
+    die "$name links copyleft crates (above)."
+  fi
+}
+mkdir -p "$OUT/licenses/rust-standard"
+cp "$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -path '*/tauri-2.*/LICENSE-APACHE-2.0' | head -1)" \
+  "$OUT/licenses/rust-standard/Apache-2.0.txt"
+cat > "$OUT/licenses/rust-standard/MIT.txt" <<'EOF'
+MIT License
+
+Copyright (c) the authors named in the crate's NOTICE
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+EOF
+cat > "$OUT/licenses/rust-standard/Zlib.txt" <<'EOF'
+zlib License
+
+Copyright (c) the authors named in the crate's NOTICE
+
+This software is provided 'as-is', without any express or implied warranty. In no event will the authors be held
+liable for any damages arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose, including commercial applications, and to alter
+it and redistribute it freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not claim that you wrote the original software.
+   If you use this software in a product, an acknowledgment in the product documentation would be appreciated but is
+   not required.
+2. Altered source versions must be plainly marked as such, and must not be misrepresented as being the original
+   software.
+3. This notice may not be removed or altered from any source distribution.
+EOF
+# MPL-2.0: selectors (CSS parsing in Tauri's HTML handling, unmodified) ships none; its sibling cssparser does.
+cp "$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -path '*/cssparser-0.*/LICENSE' | head -1)" \
+  "$OUT/licenses/rust-standard/MPL-2.0.txt"
+for f in Apache-2.0 MPL-2.0; do
+  [ -s "$OUT/licenses/rust-standard/$f.txt" ] || die "No $f text found in the cargo registry."
+done
+crate_licences "$ROOT/heic2png" heic2png
+crate_licences "$ROOT/desktop" desktop
 
 # ------------------------------------------------------------------ checks
-for exe in "$OUT"/bin/* "$OUT"/lib/*; do
+for exe in "$OUT"/bin/* "$OUT"/lib/* "$OUT"/macos/*; do
   otool -L "$exe" | tail -n +2 | grep -vE '^\s+(/usr/lib/|/System/Library/|@rpath/|@loader_path/|@executable_path/)' \
     && die "$(basename "$exe") links outside the system and the app (above)."
   lipo -archs "$exe" | grep -qx arm64 || die "$(basename "$exe") is not arm64."
 done
 otool -l "$OUT/bin/heic2png" | grep -q '@executable_path/../lib' || die "heic2png has no rpath to the app's lib/."
-leaks="$(grep -rlF -e "$HOME" -e "$ROOT" "$OUT/bin" "$OUT/lib" || true)"
+leaks="$(grep -rlF -e "$HOME" -e "$ROOT" "$OUT/bin" "$OUT/lib" "$OUT/macos" || true)"
 [ -z "$leaks" ] || die "These name this Mac's folders (a path not remapped):"$'\n'"$leaks"
 "$OUT/bin/llama-server" --version 2>&1 | grep -q "${LLAMA[1]#b}" || die "llama-server does not report build ${LLAMA[1]}."
-echo "Native programs ready in $OUT: $(cd "$OUT" && ls bin lib | grep -v ':' | tr '\n' ' ')"
+echo "Native programs ready in $OUT: $(cd "$OUT" && ls bin lib macos | grep -v ':' | tr '\n' ' ')"

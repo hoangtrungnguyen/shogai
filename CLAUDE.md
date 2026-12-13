@@ -9,6 +9,8 @@ Gemini turns each input into a cited source note and merges them into one Markdo
 - `relay/` — separate service where people with a key you gave them ask you questions; the app polls it.
 - `heic2png/` — Rust CLI (libheif) that turns HEIC photos into PNG before they go to the AI model; the scripts build
   it when Rust is installed (needs `brew install libheif`), the Dockerfile always does.
+- `desktop/` — the macOS app's executable (Tauri): starts the bundled backend on 127.0.0.1:47800 (`SHOGAI_DESKTOP=1`),
+  shows its UI in a WebKit window, stops it on quit. Built by `scripts/macos-native.sh`; see docs/macos-packaging.md.
 - `data/` — the Markdown database. Port 8000 has no login and holds all personal data; only 8001 (public page) may be exposed.
 
 ## Start
@@ -24,8 +26,8 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
                                        # with SHOGAI_LOCAL_LLM_VISION=off (about 1.1 GB with vision);
                                        # used for the jobs set by SHOGAI_PROVIDER=local / SHOGAI_PROVIDER_<JOB>=local
 ./scripts/macos-app.sh check           # macOS app (TSK-009, in progress): build build/macos/Shogai.app with its own
-                                       # Python, heic2png and llama-server (scripts/macos-native.sh, from pinned
-                                       # sources), then check a copy with an empty environment
+                                       # Python, heic2png, llama-server and Tauri window (scripts/macos-native.sh),
+                                       # then run a copy with an empty environment and check it
 ```
 
 ## Test
@@ -34,4 +36,5 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
 cd backend && uv run pytest   # offline, Gemini faked
 cd frontend && npm test
 cd heic2png && cargo test
+cd desktop && cargo test      # the macOS app's link policy (builds Tauri: minutes the first time)
 ```

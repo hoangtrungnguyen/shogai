@@ -1,0 +1,31 @@
+[package]
+name = "shogai-desktop"
+version = "0.1.0"
+edition = "2024"
+description = "Shōgai's macOS app: runs the bundled backend on 127.0.0.1 and shows its UI in a WebKit window"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "Shogai"
+path = "src/main.rs"
+
+[dependencies]
+# No IPC, plugins or bundler: the window shows the backend's own UI. custom-protocol serves splash/ from the binary.
+tauri = { version = "2.13", default-features = false, features = ["wry", "custom-protocol"] }
+libc = "0.2"
+# AppKit pieces Tauri leaves out (src/appkit.rs); the versions wry itself uses.
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSGeometry", "NSArray"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std", "block2", "NSAlert", "NSApplication", "NSResponder", "NSWindow", "NSView", "NSControl", "NSTextField",
+  "NSRunningApplication", "NSGraphics",
+] }
+
+[build-dependencies]
+tauri-build = { version = "2.8", default-features = false }
+
+[profile.release]
+strip = true
+lto = "thin"

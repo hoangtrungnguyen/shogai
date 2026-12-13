@@ -157,3 +157,74 @@ def test_local_status_picks_up_the_running_size(settings):
 
     status = asyncio.run(local_status(s, transport=httpx.MockTransport(handler)))
     assert status["context"] == 32768 and s.local_context == 32768
+
+
+# ---------------------------------------------------------------- the macOS app (SHOGAI_DESKTOP)
+def test_autostart_only_when_a_job_uses_the_local_model(settings, fake_script):
+    runner, s = runner_for(settings, fake_script)
+    assert runner.autostart() == "not started: no job uses it"
+    assert runner.proc is None
+    s.choices.update({"advisor": "local"})  # picked on the Models page
+    s.choices.set_context(16384)
+    try:
+        assert runner.autostart() == f"starting on port {runner.port} (context 16384)"
+        assert wait_for(lambda: "ctx=16384" in runner.log_tail())
+    finally:
+        runner.stop_started()
+    assert runner.proc.poll() is not None
+
+
+def test_autostart_settings(settings, fake_script):
+    runner, s = runner_for(settings.with_overrides(provider="local", local_autostart="off"), fake_script)
+    assert runner.autostart() == "not started: SHOGAI_LOCAL_LLM_AUTOSTART=off"
+    runner, s = runner_for(settings.with_overrides(local_autostart="on", local_ctx=4096), fake_script)
+    try:
+        assert runner.autostart() == f"starting on port {runner.port} (context 4096)"  # "on": even with no job
+    finally:
+        runner.stop_started()
+    runner, _ = runner_for(settings.with_overrides(local_autostart="sometimes"), fake_script)
+    assert "use auto, on or off" in runner.autostart()
+
+
+def test_autostart_leaves_a_running_model_alone(settings, fake_script):
+    with socket.socket() as other:  # something already answers on the model's port
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        runner, _ = runner_for(settings.with_overrides(provider="local"), fake_script, port=other.getsockname()[1])
+        assert runner.autostart() == f"already running on port {runner.port}"
+        assert runner.proc is None
+        runner.stop_started()  # started nothing, stops nothing
+        other.getsockname()
+
+
+def test_the_app_starts_and_stops_the_model_with_the_server(settings, fake_script, monkeypatch):
+    monkeypatch.setattr(model_choices, "local_status", offline)
+    monkeypatch.setattr(local_runner, "SCRIPT", fake_script)
+    started = []
+    real_start = LocalRunner.start
+    monkeypatch.setattr(LocalRunner, "start", lambda self, ctx: (started.append(self), real_start(self, ctx))[1])
+    s = settings.with_overrides(local_llm_url=f"http://127.0.0.1:{free_port()}/v1", provider="local", desktop=True)
+    with TestClient(create_app(settings=s)) as c:
+        assert c.get("/api/models").json()["local"]["started_here"]
+        proc = started[0].proc
+        assert proc.poll() is None
+    assert proc.poll() is not None  # stopped with the server
+    assert started[0].log_path.is_file()
+
+
+def test_from_source_the_model_outlives_the_server(settings, fake_script, monkeypatch):
+    """Without SHOGAI_DESKTOP nothing starts by itself, and a model started from the Models page keeps running when
+    the server stops (hot reload, deploy)."""
+    monkeypatch.setattr(model_choices, "local_status", offline)
+    monkeypatch.setattr(local_runner, "SCRIPT", fake_script)
+    started = []
+    real_start = LocalRunner.start
+    monkeypatch.setattr(LocalRunner, "start", lambda self, ctx: (started.append(self), real_start(self, ctx))[1])
+    s = settings.with_overrides(local_llm_url=f"http://127.0.0.1:{free_port()}/v1", provider="local")
+    with TestClient(create_app(settings=s)) as c:
+        assert not started
+        assert c.post("/api/models/local/start", json={"context": 4096}).status_code == 200
+    try:
+        assert started[0].proc.poll() is None
+    finally:
+        started[0].stop_started()
