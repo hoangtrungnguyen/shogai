@@ -101,6 +101,19 @@ def test_reasons_it_cannot_run_here(settings, tmp_path, fake_script, monkeypatch
     assert "brew install llama.cpp" in LocalRunner(settings, script=fake_script).unavailable()
 
 
+def test_the_apps_own_llama_server_counts(settings, tmp_path, fake_script, monkeypatch):
+    """The macOS app ships llama-server in its bin/ folder: no Homebrew needed."""
+    from shogai import config
+
+    monkeypatch.setattr(local_runner.shutil, "which", lambda name: None)
+    bundled = tmp_path / "bin" / "llama-server"
+    bundled.parent.mkdir()
+    bundled.write_text("#!/bin/sh\n")
+    bundled.chmod(0o755)
+    monkeypatch.setattr(config, "BUNDLED_BIN", bundled.parent)
+    assert LocalRunner(settings, script=fake_script).unavailable() is None
+
+
 def test_in_docker_it_points_to_the_host(settings, fake_script):
     docker = LocalRunner(settings.with_overrides(local_llm_url="http://host.docker.internal:8095/v1"),
                          script=fake_script)

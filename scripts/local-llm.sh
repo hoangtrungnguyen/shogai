@@ -12,7 +12,7 @@
 #                                     running yet (used by local.sh and docker.sh); it keeps running afterwards
 #   python3 scripts/local-llm-bench.py  measure RAM and tokens/sec of the running server
 #
-# Needs llama.cpp: brew install llama.cpp
+# Needs llama.cpp: brew install llama.cpp. The macOS app ships its own llama-server in bin/, used first.
 #
 # Environment (all optional):
 #   SHOGAI_MODELS_DIR         where GGUF files live (default ~/.cache/shogai/models; never in data/)
@@ -51,6 +51,12 @@ REASONING="${SHOGAI_LOCAL_LLM_REASONING:-off}"
 THINK_BUDGET="${SHOGAI_LOCAL_LLM_THINK_BUDGET:-512}"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# The macOS app's own llama-server (Contents/Resources/app/bin), else the one on PATH (Homebrew).
+if [ -x "$ROOT/bin/llama-server" ]; then
+  LLAMA_SERVER="$ROOT/bin/llama-server"
+else
+  LLAMA_SERVER="$(command -v llama-server || true)"
+fi
 
 # ---------------------------------------------------------------- ensure
 # Does any job run on the local model (the Models page's choice, else backend/.env)? Prints "yes"/"no", the
@@ -94,7 +100,7 @@ ensure() {
   if [ "$autostart" = auto ] && [ "$want" != yes ]; then
     return 0  # no job uses it: don't take 1 GB of RAM
   fi
-  if ! command -v llama-server > /dev/null; then
+  if [ -z "$LLAMA_SERVER" ]; then
     echo "Local model: not started; llama.cpp is not installed (brew install llama.cpp)" >&2
     return 0
   fi
@@ -151,7 +157,7 @@ else
 fi
 [ "$MODE" = download ] && { echo "Model ready: $MODEL"; exit 0; }
 
-command -v llama-server >/dev/null || die "llama-server not found — install llama.cpp: brew install llama.cpp"
+[ -n "$LLAMA_SERVER" ] || die "llama-server not found — install llama.cpp: brew install llama.cpp"
 if command -v lsof >/dev/null && lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
   die "Port $PORT is in use (the relay container takes 8090) — set SHOGAI_LOCAL_LLM_PORT to a free port"
 fi
@@ -164,7 +170,7 @@ fi
 #   -ub 256             smaller compute buffers during prompt processing
 #   --no-mmproj-auto    never fetch a projector by itself; vision only as set above
 #   --image-max-tokens  a 2048 px photo takes about 4,100 tokens and pushes the process past 1 GB
-exec llama-server \
+exec "$LLAMA_SERVER" \
   --model "$MODEL" \
   ${MMPROJ_ARGS[@]+"${MMPROJ_ARGS[@]}"} \
   --no-mmproj-auto \

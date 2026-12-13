@@ -24,7 +24,8 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
                                        # with SHOGAI_LOCAL_LLM_VISION=off (about 1.1 GB with vision);
                                        # used for the jobs set by SHOGAI_PROVIDER=local / SHOGAI_PROVIDER_<JOB>=local
 ./scripts/macos-app.sh check           # macOS app (TSK-009, in progress): build build/macos/Shogai.app with its own
-                                       # Python, then start a copy with an empty environment and check it
+                                       # Python, heic2png and llama-server (scripts/macos-native.sh, from pinned
+                                       # sources), then check a copy with an empty environment
 ```
 
 ## Test

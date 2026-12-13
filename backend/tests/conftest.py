@@ -6,9 +6,16 @@ os.environ["SHOGAI_DATA_DIR"] = tempfile.mkdtemp(prefix="shogai-test-")
 os.environ["SHOGAI_PUBLIC_DIR"] = ""
 os.environ["SHOGAI_PUBLIC_PORT"] = "0"
 
+import pi_heif  # noqa: E402
+import pillow_heif  # noqa: E402
 import pytest  # noqa: E402
 
 from shogai.config import load_settings  # noqa: E402
+
+# Tests write HEIC files with pillow-heif (a dev dependency: its x265 encoder is GPL) and read them with pi-heif, the
+# decode-only library the app ships. Registering pi-heif second makes it the one that opens HEIC files.
+pillow_heif.register_heif_opener()
+pi_heif.register_heif_opener()
 from shogai.store import Store  # noqa: E402
 
 

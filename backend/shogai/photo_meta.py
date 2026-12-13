@@ -15,12 +15,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-import pillow_heif
+import pi_heif
 from PIL import ExifTags, Image
 
 from .places import Place, nearest_place
 
-pillow_heif.register_heif_opener()  # lets Pillow open .heic / .heif
+pi_heif.register_heif_opener()  # lets Pillow open .heic / .heif (decoding only)
 
 log = logging.getLogger(__name__)
 

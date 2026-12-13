@@ -1,6 +1,7 @@
-# macOS packaging: bundler spike
+# macOS packaging
 
-TSK-009.1 · run 2026-12-13 · Apple M4 (16 GB), macOS 15 (Darwin 24.3) · Shōgai 0.3.0
+TSK-009.1 (bundler) and TSK-009.2 (native programs) · run 2026-12-13 · Apple M4 (16 GB), macOS 15 (Darwin 24.3) ·
+Shōgai 0.3.0
 
 **Verdict:** ship the backend as an **embedded, relocatable CPython** (python-build-standalone, the build uv
 installs) with the locked dependencies in its own `site-packages`, inside `Shogai.app`. It runs from a copy of the
@@ -38,6 +39,9 @@ Shogai.app/Contents/
     lib/python3.13/site-packages/shogai-app.pth   puts Resources/app/backend on sys.path
   Resources/app/                   the repository's layout, so config.py's PROJECT_DIR paths work unchanged
     backend/shogai/  frontend/dist/  scripts/local-llm.sh  VERSION
+    bin/heic2png  bin/llama-server  TSK-009.2; used before any copy on PATH
+    lib/libheif.1.dylib  lib/libde265.0.dylib
+  Resources/licenses/              native/ (texts and sources of the native programs), python-packages.txt
 ```
 
 - `-I` ignores `PYTHON*` variables and the user's site-packages, so nothing installed on the Mac leaks in.
@@ -60,17 +64,65 @@ Shogai.app/Contents/
 4. no file in the app changed.
 
 This stands in for a Mac without Homebrew, Python, uv or Node. The clean macOS user account test is TSK-009.9.
+Since TSK-009.2 the check also verifies the signatures of the copy and runs the native programs below the same way.
+
+## Native programs (TSK-009.2)
+
+`scripts/macos-native.sh` builds them from pinned sources (tag and commit checked after cloning) with cmake and
+ninja from PyPI, so the build machine needs no Homebrew either. Homebrew's folders are kept out of every search path,
+and the build fails if a result links outside the system and the app, is not arm64, or names this Mac's folders.
+A part already built from the same pins and options is skipped: the first build takes about 4 minutes, later ones
+seconds. `./scripts/macos-native.sh clean` starts over.
+
+| Program | Source | Built as | Licence |
+|---|---|---|---|
+| `llama-server` | llama.cpp `b12977` (commit `1579b02`, the build Homebrew's 1.1.1 tested in TSK-002) | one static binary, 22 MB: Metal shaders embedded, Accelerate, code for every Apple Silicon chip (`GGML_NATIVE=OFF`); no OpenSSL, OpenMP or downloaded chat UI | MIT, plus the code it vendors (cpp-httplib, nlohmann/json, stb_image, miniaudio, subprocess.h, sha256, xxhash, rotate-bits): MIT, BSD-2, public domain |
+| `heic2png` | this repository | Rust, linked to the libheif below, finding it through `@executable_path/../lib` | MIT; its 26 crates MIT, Apache-2.0, Zlib or similar (`crates.txt`) |
+| `libheif.1.dylib` | libheif `v1.23.7` | HEIC decoding only, through libde265: no encoders, no AV1, JPEG or VVC codecs, no plugin loading | LGPL-3.0 |
+| `libde265.0.dylib` | libde265 `v1.1.3` | HEVC decoder library only | LGPL-3.0 |
+
+The two LGPL libraries are unmodified and linked dynamically, so a user can replace them;
+`Resources/licenses/native/SOURCES.txt` names the exact source commits. The Python packages' licences are listed in
+`Resources/licenses/python-packages.txt` (all MIT, BSD, Apache-2.0, PSF, MIT-CMU or, for certifi, MPL-2.0); each
+package's own licence files stay in its `dist-info` folder.
+
+The app is now 186 MB: Python and its packages 154 MB (pi-heif is smaller than pillow-heif with x265),
+`llama-server` 21 MB, libheif and libde265 2.3 MB.
+
+**A GPL library was in the app until this subtask.** pillow-heif's wheel bundles libx265, the GPL-2.0 HEVC encoder,
+even though the app only ever reads HEIC. The backend now reads HEIC with pi-heif, the same authors' decode-only
+build (libheif and libde265 only). pillow-heif stays as a development dependency so the tests can still write HEIC
+files. The app build now fails if any Python package declares a GPL licence or any x265 file is in the bundle.
+
+What the check runs, with an empty environment:
+
+- the bundled `heic2png` converts a HEIC photo to PNG, and the bundled backend picks that copy;
+- pi-heif decodes the same photo inside the bundled Python;
+- the bundled `llama-server` sees the Metal GPU; when the model is downloaded, the bundled `scripts/local-llm.sh`
+  starts the bundled `llama-server` (not Homebrew's), which loads Qwen3.5-0.8B and answers a chat request.
+
+### Signing
+
+Every Mach-O file is signed, then the app, which seals all other files; `codesign --verify --strict --deep` must
+pass, on the build and on the copied app. `SHOGAI_SIGN_IDENTITY` chooses the identity:
+
+- **Ad hoc (default, `-`):** enough to run on this Mac. No hardened runtime: with ad hoc signatures it refuses to load
+  `libpython3.13.dylib` ("mapping process and mapped file (non-platform) have different Team IDs"). Tested
+  2026-12-13.
+- **Developer ID (TSK-009.6):** adds the hardened runtime and a secure timestamp, as notarization requires. All
+  files then share one Team ID, so library validation passes. `llama-server` already runs under the hardened runtime
+  with Metal (tested ad hoc); whether Python needs entitlements under it is checked once the account exists.
 
 ## Not in the bundle yet
 
 | Item | Subtask |
 |---|---|
-| `heic2png` + libheif, `llama-server` without Homebrew; licences | TSK-009.2 |
 | Launcher: compiled executable (a script cannot take the hardened runtime), start on 127.0.0.1, open the UI, quit cleanly within `SHOGAI_SHUTDOWN_GRACE`. Decide: default browser (the browser asks for the microphone, as today) or an app window (then the app needs `NSMicrophoneUsageDescription`) | TSK-009.3 |
 | Data folder outside the app (`SHOGAI_DATA_DIR`; today `data/` relative to the app) and the Gemini key without `backend/.env` | TSK-009.4 |
 | Model download on first launch; `local-llm.sh ensure` needs `python3`, which a clean Mac lacks, so the app must use `serve` | TSK-009.5 |
-| Signing every Mach-O with the hardened runtime, notarization, DMG; bundle id `app.shogai.Shogai` is a placeholder | TSK-009.6 |
+| Developer ID signing (`SHOGAI_SIGN_IDENTITY`; the hardened runtime comes with it), notarization, DMG; bundle id `app.shogai.Shogai` is a placeholder | TSK-009.6 |
 | Pin the exact Python patch release (today: whatever 3.13 uv has, 3.13.5) | TSK-009.6 |
+| Licence texts of the libraries python-build-standalone links into Python (OpenSSL, SQLite, libffi and others; only CPython's `LICENSE.txt` ships today), from its full distribution | TSK-009.6 |
 
 ## Local model for the package
 

@@ -13,11 +13,12 @@ dependencies = [
     "httpx>=0.27",  # talks to your Shōgai Relay
     "openai>=1.40",
     "pillow>=11.0",
-    "pillow-heif>=0.21",
+    "pi-heif>=1.4",  # reads HEIC / HEIF; decode-only, so no GPL x265 encoder ships with the app
 ]
 
 [dependency-groups]
 dev = [
+    "pillow-heif>=0.21",  # tests only: writes the HEIC files they read (its x265 encoder is GPL, never in the app)
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "httpx>=0.27",

@@ -18,6 +18,17 @@ PROJECT_DIR = BACKEND_DIR.parent
 load_dotenv(BACKEND_DIR / ".env", override=True)
 
 
+# Programs shipped inside the macOS app (Contents/Resources/app/bin): heic2png and llama-server. A source checkout has
+# no bin/ folder; there the copies on PATH are used, as before.
+BUNDLED_BIN = PROJECT_DIR / "bin"
+
+
+def bundled_program(name: str) -> Path | None:
+    """The app's own copy of a program, or None outside the macOS app."""
+    path = BUNDLED_BIN / name
+    return path if path.is_file() and os.access(path, os.X_OK) else None
+
+
 def _env(name: str, default: str) -> str:
     value = os.environ.get(name, "").strip()
     return value or default

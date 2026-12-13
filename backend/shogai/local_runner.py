@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from . import config
 from .config import PROJECT_DIR, Settings
 
 SCRIPT = PROJECT_DIR / "scripts" / "local-llm.sh"
@@ -88,7 +89,7 @@ class LocalRunner:
             return self._elsewhere("start")
         if not self.script.is_file():
             return f"{self.script.name} is missing (the app runs from a build without the scripts folder)."
-        if shutil.which("llama-server") is None:
+        if config.bundled_program("llama-server") is None and shutil.which("llama-server") is None:
             return "llama.cpp is not installed: brew install llama.cpp"
         return None
 
