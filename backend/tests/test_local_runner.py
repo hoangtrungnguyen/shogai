@@ -137,7 +137,7 @@ def test_local_status_picks_up_the_running_size(settings):
 
     def handler(request):
         if request.url.path == "/v1/models":
-            return httpx.Response(200, json={"data": [{"id": "visionpsy2-850m"}]})
+            return httpx.Response(200, json={"data": [{"id": "qwen3.5-0.8b"}]})
         return httpx.Response(200, json={"default_generation_settings": {"n_ctx": 32768}, "modalities": {}})
 
     import asyncio

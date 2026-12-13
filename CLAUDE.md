@@ -20,7 +20,8 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
 ./scripts/docker.sh                    # Docker deploy of the main branch (backs up data first)
 ./scripts/local.sh                     # from source beside Docker: free ports, relay/public page left to Docker
                                        # (local.sh and docker.sh start the local model if a job uses it)
-./scripts/local-llm.sh                 # local model (llama.cpp, VisionPsy2-850M + vision) on :8095, under 1 GB RAM;
+./scripts/local-llm.sh                 # local model (llama.cpp, Qwen3.5-0.8B + vision) on :8095; under 1 GB RAM only
+                                       # with SHOGAI_LOCAL_LLM_VISION=off (about 1.1 GB with vision);
                                        # used for the jobs set by SHOGAI_PROVIDER=local / SHOGAI_PROVIDER_<JOB>=local
 ```
 

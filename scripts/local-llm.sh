@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Local AI runtime: llama.cpp's llama-server on localhost, serving VisionPsy2-850M (a Qwen3.5-0.8B fine-tune,
-# Q4_K_M) with its vision projector, through an OpenAI-compatible API at http://127.0.0.1:$SHOGAI_LOCAL_LLM_PORT/v1.
-# Offline once downloaded. Settings are capped to keep the process under 1 GB of RAM. VisionPsy2 won the
-# TSK-002.2 comparison (docs/local-model-comparison.md); the backend uses it when SHOGAI_PROVIDER=local.
+# Local AI runtime: llama.cpp's llama-server on localhost, serving Qwen3.5-0.8B (Q4_K_M, unsloth's GGUF) with its
+# vision projector, through an OpenAI-compatible API at http://127.0.0.1:$SHOGAI_LOCAL_LLM_PORT/v1.
+# Offline once downloaded. Settings are capped for a 1 GB RAM budget, which the model keeps without the vision projector
+# (850 MB at 8k) but not with it (1082 MB; docs/macos-packaging.md). The model is the owner's pick for the packaged app
+# (TSK-009, 2026-12-13); the backend uses it when SHOGAI_PROVIDER=local.
 #
 #   ./scripts/local-llm.sh            download the model if missing, then run the server (foreground)
 #   ./scripts/local-llm.sh download   only download the model
@@ -15,7 +16,7 @@
 #
 # Environment (all optional):
 #   SHOGAI_MODELS_DIR         where GGUF files live (default ~/.cache/shogai/models; never in data/)
-#   SHOGAI_LOCAL_LLM_VISION   on | off (default on: also load the 114 MB vision projector so photos work)
+#   SHOGAI_LOCAL_LLM_VISION   on | off (default on: also load the 205 MB vision projector so photos work)
 #   SHOGAI_LOCAL_LLM_MODEL    path to another GGUF to serve instead (no download, no vision), e.g. benchmarks
 #   SHOGAI_LOCAL_LLM_PORT     port (default 8095); the server listens on 127.0.0.1 only
 #   SHOGAI_LOCAL_LLM_CTX      context window in tokens (default 8192); the KV cache grows with it
@@ -35,11 +36,12 @@ case "$MODE" in
   *) die "Unknown mode '$MODE' (use: serve, download, ensure)" ;;
 esac
 
-REPO="qvac/VisionPsy2-850M-GGUF"
-REVISION="3a168bfe746bed171d34199423356138ca6a761c"  # pinned commit, so the files never change under us
-# file  size-in-bytes  sha256
-MODEL_FILE=(VisionPsy2-850M-q4_k_m-imat.gguf 463741152 9f808ec89a2470e3af3d5ac77ad8ae4e580aceeab1a0842f4f71e8494ec3a401)
-MMPROJ_FILE=(mmproj-VisionPsy2-850M-q8.gguf 113564288 fb80f1cd24bc14b359cc19e5507bcd27b002b52bf82efe9e2810fed435cbc5d8)
+REPO="unsloth/Qwen3.5-0.8B-GGUF"
+REVISION="6ab461498e2023f6e3c1baea90a8f0fe38ab64d0"  # pinned commit, so the files never change under us
+# file-in-repo  size-in-bytes  sha256  [saved-as: the projector's name in the repo says nothing about the model]
+MODEL_FILE=(Qwen3.5-0.8B-Q4_K_M.gguf 532517120 bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517)
+MMPROJ_FILE=(mmproj-F16.gguf 204987232 56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453
+  Qwen3.5-0.8B-mmproj-F16.gguf)
 MODELS_DIR="${SHOGAI_MODELS_DIR:-$HOME/.cache/shogai/models}"
 VISION="${SHOGAI_LOCAL_LLM_VISION:-on}"
 PORT="${SHOGAI_LOCAL_LLM_PORT:-8095}"
@@ -114,9 +116,12 @@ fi
 file_size() { stat -f %z "$1" 2>/dev/null || stat -c %s "$1"; }
 sha256() { { shasum -a 256 "$1" 2>/dev/null || sha256sum "$1"; } | cut -d' ' -f1; }
 
-# fetch FILE SIZE SHA256: download into MODELS_DIR unless already there; resume a partial download.
+# local_name FILE SIZE SHA256 [SAVED_AS]: the name a file gets in MODELS_DIR.
+local_name() { echo "${4:-$1}"; }
+
+# fetch FILE SIZE SHA256 [SAVED_AS]: download into MODELS_DIR unless already there; resume a partial download.
 fetch() {
-  local file="$1" size="$2" sum="$3" path="$MODELS_DIR/$1"
+  local file="$1" size="$2" sum="$3" path="$MODELS_DIR/$(local_name "$@")"
   [ -f "$path" ] && [ "$(file_size "$path")" = "$size" ] && return 0
   mkdir -p "$MODELS_DIR"
   echo "Downloading $file ($((size / 1000000)) MB) from huggingface.co/$REPO ..."
@@ -129,7 +134,7 @@ fetch() {
   mv "$path.part" "$path"
 }
 
-ALIAS=visionpsy2-850m
+ALIAS=qwen3.5-0.8b
 MMPROJ_ARGS=()
 if [ -n "${SHOGAI_LOCAL_LLM_MODEL:-}" ]; then
   MODEL="$SHOGAI_LOCAL_LLM_MODEL"
@@ -138,10 +143,10 @@ if [ -n "${SHOGAI_LOCAL_LLM_MODEL:-}" ]; then
   [ "$MODE" = download ] && die "SHOGAI_LOCAL_LLM_MODEL is set: nothing to download"
 else
   fetch "${MODEL_FILE[@]}"
-  MODEL="$MODELS_DIR/${MODEL_FILE[0]}"
+  MODEL="$MODELS_DIR/$(local_name "${MODEL_FILE[@]}")"
   if [ "$VISION" = on ]; then
     fetch "${MMPROJ_FILE[@]}"
-    MMPROJ_ARGS=(--mmproj "$MODELS_DIR/${MMPROJ_FILE[0]}" --image-max-tokens "$IMAGE_TOKENS")
+    MMPROJ_ARGS=(--mmproj "$MODELS_DIR/$(local_name "${MMPROJ_FILE[@]}")" --image-max-tokens "$IMAGE_TOKENS")
   fi
 fi
 [ "$MODE" = download ] && { echo "Model ready: $MODEL"; exit 0; }

@@ -24,14 +24,15 @@ LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 DOCKER_HOST = "host.docker.internal"
 IN_DOCKER = Path("/.dockerenv").exists()
 
-# Context sizes offered on the Models page, with the peak RAM measured for each (VisionPsy2-850M with its vision
-# projector, Apple M4, Metal; weights included). The budget is 1 GB.
-# Measured 2026-12-07 with python3 scripts/local-llm-bench.py --ctx 4096,8192,16384,32768.
+# Context sizes offered on the Models page, with the peak RAM measured for each (Qwen3.5-0.8B Q4_K_M with its F16
+# vision projector, as ./scripts/local-llm.sh starts it; Apple M4, Metal; weights included). The budget is 1 GB: with
+# the projector every size is over it (TSK-009, docs/macos-packaging.md).
+# Measured 2026-12-13 with python3 scripts/local-llm-bench.py --ctx 4096,8192,16384,32768.
 CONTEXT_OPTIONS: list[dict[str, Any]] = [
-    {"tokens": 4096, "ram_mb": 879},
-    {"tokens": 8192, "ram_mb": 982},
-    {"tokens": 16384, "ram_mb": 1039},
-    {"tokens": 32768, "ram_mb": 1233},
+    {"tokens": 4096, "ram_mb": 1033},
+    {"tokens": 8192, "ram_mb": 1082},
+    {"tokens": 16384, "ram_mb": 1189},
+    {"tokens": 32768, "ram_mb": 1390},
 ]
 RAM_BUDGET_MB = 1000
 STOP_WAIT_S = 10
