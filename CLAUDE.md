@@ -31,6 +31,9 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
 ./scripts/macos-app.sh check           # macOS app (TSK-009, in progress): build build/macos/Shogai.app with its own
                                        # Python, heic2png, llama-server and Tauri window (scripts/macos-native.sh),
                                        # then run a copy with an empty environment and check it
+./scripts/macos-app.sh dmg             # ... and build/macos/Shogai-<version>-arm64.dmg, checked from the DMG
+./scripts/release.sh                   # release gate: every test suite below, then the DMG built and checked with
+                                       # every check; copies it to build/release (ad hoc signed: no Apple account yet)
 ```
 
 ## Test

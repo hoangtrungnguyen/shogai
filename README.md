@@ -447,6 +447,10 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 - `SHOGAI_IMAGE` renames the image (default `shogai`), e.g. `ghcr.io/you/shogai` before `./scripts/docker.sh push`.
 - Plain `docker compose up -d --build` works too, but takes no backup and tags the build `shogai:latest` only,
   without commit or build time.
+- **macOS app (beta, in progress):** `./scripts/release.sh` runs every test suite, builds
+  `Shogai-<VERSION>-arm64.dmg` and checks the app copied out of it, then puts the DMG and its SHA256 in
+  `build/release`. It is signed ad hoc until there is an Apple Developer account, so a downloaded copy opens only
+  after System Settings ▸ Privacy & Security ▸ Open Anyway ([details](docs/macos-packaging.md#dmg-and-release-gate-tsk-0096)).
 
 ## Configuration (`backend/.env`)
 

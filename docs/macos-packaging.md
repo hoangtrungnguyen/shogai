@@ -1,17 +1,17 @@
 # macOS packaging
 
 TSK-009.1 (bundler), TSK-009.2 (native programs), TSK-009.3 (the app window), TSK-009.4 (data folder, import,
-Gemini key) and TSK-009.5 (model download) · run 2026-12-13/14 · Apple M4 (16 GB), macOS 15 (Darwin 24.3) ·
-Shōgai 0.3.0
+Gemini key), TSK-009.5 (model download) and TSK-009.6 (DMG and release gate; signing and notarization wait for the
+Apple Developer account) · run 2026-12-13/14 · Apple M4 (16 GB), macOS 15 (Darwin 24.3) · Shōgai 0.3.0
 
-**Verdict:** ship the backend as an **embedded, relocatable CPython** (python-build-standalone, the build uv
-installs) with the locked dependencies in its own `site-packages`, inside `Shogai.app`. It runs from a copy of the
+**Verdict:** ship the backend as an **embedded, relocatable CPython** (python-build-standalone, one pinned build) with the locked dependencies in its own `site-packages`, inside `Shogai.app`. It runs from a copy of the
 app with an empty environment, serves the UI and API from the bundle alone, listens on 127.0.0.1 only and writes
 nothing into the bundle. It needed no change to how the backend finds its files. PyInstaller also starts, but
 needs those paths rewritten and a list of hidden imports kept up to date. py2app was not tried: it has no support
 for uv lockfiles and the least maintenance of the three.
 
-`./scripts/macos-app.sh check` builds the app and repeats the check.
+`./scripts/macos-app.sh check` builds the app and repeats the check; `./scripts/release.sh` runs every test suite,
+then builds the DMG and checks the app copied out of it.
 
 ## What was compared
 
@@ -37,14 +37,15 @@ Shogai.app/Contents/
   Info.plist                       version from VERSION, arm64, macOS 14+ (proposed), microphone purpose string
   MacOS/Shogai                     the app (desktop/, Tauri, TSK-009.3): starts python3 -I -B -u -m shogai, shows its UI
   Resources/Shogai.icns            from desktop/icons/icon.png (the favicon's mark)
-  Resources/python/                CPython 3.13 + site-packages from backend/uv.lock (no pip, Tk, tests)
+  Resources/python/                CPython 3.13.13 + site-packages from backend/uv.lock (no pip, Tk, tests, libpython)
     lib/python3.13/site-packages/shogai-app.pth   puts Resources/app/backend on sys.path
   Resources/app/                   the repository's layout, so config.py's PROJECT_DIR paths work unchanged
     backend/shogai/  frontend/dist/  scripts/local-llm.sh  VERSION  build-info.env (commit, build date)
     bin/heic2png  bin/llama-server  TSK-009.2; used before any copy on PATH
     lib/libheif.1.dylib  lib/libde265.0.dylib
   Resources/licenses/              native/ (texts and sources of the native programs, the app's Rust crates),
-                                   python-packages.txt
+                                   python/ (CPython and the libraries in it, README.txt says which module uses
+                                   which), python-packages.txt
 ```
 
 - `-I` ignores `PYTHON*` variables and the user's site-packages, so nothing installed on the Mac leaks in.
@@ -81,6 +82,11 @@ window hidden with `SHOGAI_APP_HIDDEN=1`, so a check does not take the screen). 
    reports the failure, a retry resumes at byte 100,000,000, both files pass their SHA256, and the server then
    starts the model with vision. Every other app in the check gets a mirror where nothing listens;
 9. no file in the app changed; the bundled HEIC decoders work (below).
+
+`./scripts/macos-app.sh dmg` runs the same check on the app copied out of the DMG, after checking that the DMG holds
+exactly the built app (`diff -r`) and a link to `/Applications`. A check this Mac cannot run (no downloaded model to
+use for 4 and 8, or under 1 GB free disk for 8) prints "Not checked: …" and the rest goes on; with
+`SHOGAI_CHECK_ALL=1`, as `scripts/release.sh` sets it, it fails the run.
 
 This stands in for a Mac without Homebrew, Python, uv or Node. The clean macOS user account test is TSK-009.9.
 
@@ -267,6 +273,40 @@ A drag-to-Applications app has no install step, so the app downloads the local m
 Measured with the mirror on this Mac: the 738 MB came down and passed both checks in about 6 s, so a real first
 launch is bound by the connection (about 1 min at 100 Mbit/s).
 
+## DMG and release gate (TSK-009.6)
+
+Without the Apple Developer account (owner, 2026-12-14: skip that part for now), TSK-009.6 covers what does not need
+it:
+
+- **DMG.** `./scripts/macos-app.sh dmg` writes `build/macos/Shogai-<version>-arm64.dmg`: `Shogai.app` and a link to
+  `/Applications` to drag it onto, LZFSE-compressed (`hdiutil`, format ULFO, macOS 10.11 and later), signed like the
+  app (ad hoc today), verified, with its SHA256 beside it. 198 MB of app make a 59 MB DMG. It is built with
+  `hdiutil`, not Tauri's bundler: the app is assembled by `scripts/macos-app.sh` (Tauri's bundler would have to hold
+  the Python tree), and Tauri's DMG step lays out the window through Finder AppleScript, which is unreliable in a
+  script. A styled window (background, icon positions) can come later.
+- **Release gate.** `./scripts/release.sh` refuses uncommitted changes (`--allow-dirty` to try it anyway), then runs
+  the backend's pytest, the UI's `npm test`, heic2png's and the app window's `cargo test`, and
+  `SHOGAI_CHECK_ALL=1 ./scripts/macos-app.sh dmg`. Only if every step passes does it copy the DMG and its SHA256 to
+  `build/release`. It uploads, tags and pushes nothing. Needs Node 22.18 or later (the UI tests run `.ts` files),
+  the local model downloaded (the check serves it to the app) and about 1.5 GB of free disk.
+- **Python pinned.** The app's Python is python-build-standalone `20260510`, CPython 3.13.13
+  (`install_only_stripped`), downloaded once into `build/python` and checked against the SHA256 from that release's
+  `SHA256SUMS`, whatever uv has installed (before: whichever 3.13 uv had, 3.13.5 on this Mac). This build's
+  `python3` has the interpreter linked in, so `libpython3.13.dylib` (17 MB) is left out, with Tcl/Tk's libraries:
+  the app stays at 198 MB.
+- **Python's licences.** The same release's full archive (`pgo+lto-full`, 58 MB, also pinned; read with `zstd`)
+  gives the licence texts of the libraries linked into Python: `licenses/python/` holds CPython's and those of the
+  modules the app ships (OpenSSL, SQLite, libffi, xz, bzip2, mpdecimal, expat, libedit, ncurses, libuuid, zlib),
+  with a README saying which module uses which. The build names `LICENSE.zlib-ng.txt` for `zlib` but its archive
+  lacks that file; the README lists it as missing.
+
+On this Mac (1.2 GB free disk) the gate passed every test suite and every check of the app from the DMG except the
+model download, which needs 997 MB free beside the check's copies, so the gate stopped there as it should.
+
+**Gatekeeper.** `spctl` rejects the ad hoc app, as expected. A DMG downloaded by a beta user is quarantined: macOS 15
+refuses to open the app until they allow it in System Settings ▸ Privacy & Security ▸ Open Anyway. Developer ID
+signing and notarization remove that step.
+
 ## Not in the bundle yet
 
 | Item | Subtask |
@@ -274,9 +314,8 @@ launch is bound by the connection (about 1 min at 100 Mbit/s).
 | Confirm the data location (`~/Library/Application Support/Shogai/data`) and whether beta users bring their own Gemini key or run local-only | owner |
 | Pruning old backups (each import adds one; `scripts/docker.sh` keeps 20) | open |
 | A way to turn the public page on in the app (off unless `SHOGAI_PUBLIC_PORT` is set) | open |
-| Developer ID signing (`SHOGAI_SIGN_IDENTITY`; the hardened runtime and the microphone entitlement come with it), notarization, DMG; bundle id `app.shogai.Shogai` is a placeholder, and changing it later loses what WebKit keeps for the window (saved chats). The bundle is assembled by `scripts/macos-app.sh`, not Tauri's bundler: whether that bundler can hold the Python tree is open | TSK-009.6 |
-| Pin the exact Python patch release (today: whatever 3.13 uv has, 3.13.5) | TSK-009.6 |
-| Licence texts of the libraries python-build-standalone links into Python (OpenSSL, SQLite, libffi and others; only CPython's `LICENSE.txt` ships today), from its full distribution | TSK-009.6 |
+| Developer ID signing (`SHOGAI_SIGN_IDENTITY`; the hardened runtime and the microphone entitlement come with it) and notarization (`notarytool`, then stapling the DMG): need the Apple Developer account. Whether Python needs entitlements under the hardened runtime is checked then. Bundle id `app.shogai.Shogai` is a placeholder, and changing it later loses what WebKit keeps for the window (saved chats) | TSK-009.6, account |
+| zlib-ng's licence text, named by python-build-standalone but missing from its archive | open |
 
 ## Local model for the package
 

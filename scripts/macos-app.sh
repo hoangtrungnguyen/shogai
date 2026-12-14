@@ -3,7 +3,8 @@
 # (TSK-009.1), heic2png with libheif and llama-server built from pinned sources (TSK-009.2), and its executable, a
 # Tauri window (desktop/, TSK-009.3) that starts the backend and shows its UI. Native parts are built by
 # scripts/macos-native.sh. It runs on a Mac with no Homebrew, Python, uv, Node or Rust. Every binary is signed.
-# Not yet in it: Developer ID signing, notarization and the DMG (TSK-009.6).
+# The DMG holds it (TSK-009.6); scripts/release.sh runs every test, then makes and checks the DMG. Not yet: Developer
+# ID signing and notarization, which need the Apple Developer account.
 #
 #   ./scripts/macos-app.sh            build build/macos/Shogai.app
 #   ./scripts/macos-app.sh check      build, then run a copy of the app with an empty environment and check it: its
@@ -14,20 +15,28 @@
 #                                     setup screen downloads the local model, resuming after a cut connection, from
 #                                     a stand-in for Hugging Face (scripts/model-mirror.py; TSK-009.5), the bundled
 #                                     HEIC decoders work
+#   ./scripts/macos-app.sh dmg        build, then make build/macos/Shogai-<version>-arm64.dmg (the app and a link to
+#                                     Applications, with its SHA256 beside it) and run the check on the app copied
+#                                     out of it, as dragging it to Applications does
 #
-# Layout: Contents/Resources/python is a relocatable CPython (python-build-standalone, as uv installs it) with the
+# Layout: Contents/Resources/python is a relocatable CPython (python-build-standalone) with the
 # dependencies of backend/uv.lock in its site-packages; Contents/Resources/app mirrors the repository (backend/shogai,
 # frontend/dist, scripts/local-llm.sh, VERSION), so the backend finds its files the way it does from source, plus
 # bin/ (heic2png, llama-server) and lib/ (libheif, libde265), which the backend and local-llm.sh use first. A .pth
 # file puts app/backend on the import path, so `python3 -I -B -m shogai` runs it from anywhere. Licences of everything
 # shipped: Contents/Resources/licenses.
 #
-# Needs (build machine only): uv, npm, and what scripts/macos-native.sh needs (git, cargo, Xcode command line tools).
-# Apple Silicon (arm64), macOS 14 or later.
+# Python is one pinned python-build-standalone build (below), checked against its SHA256, whichever uv is installed;
+# its full archive, also pinned, gives the licence texts of the libraries linked into it (OpenSSL, SQLite, ...).
+# Both are downloaded once into build/python.
+#
+# Needs (build machine only): uv, npm, zstd (brew install zstd: reads Python's full archive), and what
+# scripts/macos-native.sh needs (git, cargo, Xcode command line tools). Apple Silicon (arm64), macOS 14 or later.
 #
 # Environment (all optional):
-#   SHOGAI_APP_PYTHON     Python version for the bundle (default 3.13, as in the Dockerfile)
 #   SHOGAI_APP_OUT        output folder (default build/macos)
+#   SHOGAI_CHECK_ALL      1: a check this Mac cannot run (no downloaded model to use, too little free disk) fails
+#                         the run instead of being skipped with a note; scripts/release.sh sets it
 #   SHOGAI_SIGN_IDENTITY  codesign identity (default "-": ad hoc, for this Mac). A Developer ID identity also turns
 #                         on the hardened runtime and a secure timestamp, as notarization requires (TSK-009.6)
 set -euo pipefail
@@ -36,9 +45,9 @@ die() { echo "$*" >&2; exit 1; }
 
 MODE="${1:-build}"
 case "$MODE" in
-  build | check) ;;
-  -h | --help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-  *) die "Unknown mode '$MODE' (use: build, check)" ;;
+  build | check | dmg) ;;
+  -h | --help) sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  *) die "Unknown mode '$MODE' (use: build, check, dmg)" ;;
 esac
 
 [ "$(uname -s)" = Darwin ] || die "Builds the macOS app: run it on a Mac."
@@ -47,42 +56,113 @@ command -v uv > /dev/null || die "uv is needed to build the app: https://docs.as
 command -v npm > /dev/null || die "npm is needed to build the UI."
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PY_VERSION="${SHOGAI_APP_PYTHON:-3.13}"
+# CPython 3.13 (as in the Dockerfile): python-build-standalone release, version, and the SHA256 of its archives
+# (from the release's SHA256SUMS): the stripped install the app runs, and the full build for its licence texts.
+PY_RELEASE=20260510
+PY_VERSION=3.13.13
+PY_INSTALL=(install_only_stripped.tar.gz 16d2332d950178968534e65fe09f01f876d13af1147176fd0c77a74c9e4d1a4b)
+PY_FULL=(pgo+lto-full.tar.zst ed9ff7ac1df91017169e9d76695d060064e4529f2c11758a9f826fb5e49a105b)
+PY_CACHE="$ROOT/build/python"
 OUT="${SHOGAI_APP_OUT:-$ROOT/build/macos}"
 APP="$OUT/Shogai.app"
 RES="$APP/Contents/Resources"
 VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION")"
 IDENTITY="${SHOGAI_SIGN_IDENTITY:--}"
+DMG="$OUT/Shogai-$VERSION-arm64.dmg"
 NATIVE_OUT="$ROOT/build/native/out"
+
+# fetch_python VARIANT SHA256: prints the path of that python-build-standalone archive in build/python, downloaded
+# once (resumed if cut) and checked against its SHA256 each time; a wrong file is deleted.
+fetch_python() {
+  local name="cpython-$PY_VERSION+$PY_RELEASE-aarch64-apple-darwin-$1" path
+  path="$PY_CACHE/$name"
+  if [ ! -f "$path" ]; then
+    mkdir -p "$PY_CACHE"
+    echo "Downloading $name ..." >&2
+    curl -fL --silent --show-error --retry 3 -C - -o "$path.part" \
+      "https://github.com/astral-sh/python-build-standalone/releases/download/$PY_RELEASE/${name//+/%2B}" >&2 \
+      || die "Downloading $name failed; run again to resume."
+    mv "$path.part" "$path"
+  fi
+  if [ "$(shasum -a 256 "$path" | cut -d' ' -f1)" != "$2" ]; then
+    rm -f "$path"
+    die "$name has the wrong SHA256 and was deleted; run again."
+  fi
+  echo "$path"
+}
+
+# python_licences PYTHON DEST: CPython's licence and those of the libraries linked into the modules the app ships
+# (from the full build's licenses/ and PYTHON.json), with an index of which module uses which. A text the index
+# names but the archive lacks is listed as missing, not made up.
+python_licences() {
+  local py="$1" dest="$2" full work="$OUT/python-full"
+  full="$(fetch_python "${PY_FULL[@]}")"
+  command -v zstd > /dev/null || die "zstd is needed to read Python's licences: brew install zstd"
+  rm -rf "$work" "$dest"
+  mkdir -p "$work" "$dest"
+  zstd -dcq "$full" | tar -xf - -C "$work" python/licenses python/PYTHON.json
+  "$py" -I -B - "$work/python" "$RES" "$dest" "$PY_VERSION+$PY_RELEASE" <<'PYLIC'
+import json, shutil, sys
+from pathlib import Path
+
+full, res, dest, version = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
+info = json.loads((full / "PYTHON.json").read_text())
+shutil.copy(full / info["license_path"], dest)
+rows, missing = [], set()
+for name, variants in sorted(info["build_info"]["extensions"].items()):
+    v = next((x for x in variants if x.get("variant") == "default"), variants[0])
+    lib = v.get("shared_lib")
+    if not v.get("license_paths") or (lib and not (res / "python" / lib.removeprefix("install/")).exists()):
+        continue  # needs no other licence, or left out of the app
+    texts = []
+    for rel in v["license_paths"]:
+        if (full / rel).is_file():
+            shutil.copy(full / rel, dest)
+            texts.append(Path(rel).name)
+        else:
+            missing.add(Path(rel).name)
+    ids = ", ".join(v.get("licenses") or [])
+    rows.append(f"{name}: {', '.join(texts) or 'no text'}" + (f" ({ids})" if ids else ""))
+index = [f"CPython {version} (python-build-standalone): {', '.join(info['licenses'])}, "
+         f"{Path(info['license_path']).name}.", "", "Its modules built from other libraries, and their licences:", ""]
+index += rows
+if missing:
+    index += ["", "Named by the build but not in its archive: " + ", ".join(sorted(missing))]
+(dest / "README.txt").write_text("\n".join(index) + "\n")
+PYLIC
+  rm -rf "$work"
+}
 
 build() {
   echo "Building $APP (Shōgai $VERSION, Python $PY_VERSION, arm64)"
   rm -rf "$APP"
   mkdir -p "$APP/Contents/MacOS" "$RES/app/backend" "$RES/app/frontend" "$RES/app/scripts"
 
-  # --- Python: a managed (relocatable) CPython; never the system's or Homebrew's.
-  uv python install --quiet "$PY_VERSION"
+  # --- Python: the pinned relocatable CPython; never the system's, Homebrew's or whichever uv has.
   local src
-  src="$(uv python find --managed-python "$PY_VERSION")"
-  src="$(cd "$(dirname "$src")/.." && pwd -P)"
-  cp -R "$src" "$RES/python"
+  src="$(fetch_python "${PY_INSTALL[@]}")"
+  tar -xzf "$src" -C "$RES"  # its one folder is python/
   local py="$RES/python/bin/python3"
   local minor
+  [ "$("$py" -I -c 'import platform; print(platform.python_version())')" = "$PY_VERSION" ] \
+    || die "The Python archive is not $PY_VERSION."
   minor="$("$py" -I -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')"
   local stdlib="$RES/python/lib/python$minor"
   # Not used by the app: the test suite, Tk, IDLE, pip's bootstrap.
   rm -rf "$stdlib/test" "$stdlib/idlelib" "$stdlib/tkinter" "$stdlib/turtledemo" "$stdlib/ensurepip" \
+    "$stdlib/lib-dynload"/_tkinter.* "$RES/python/lib"/libtcl* "$RES/python/lib"/libtk* "$RES/python/lib/pkgconfig" \
     "$RES/python/lib/tcl"* "$RES/python/lib/tk"* "$RES/python/lib/itcl"* "$RES/python/lib/thread"* \
     "$RES/python/share" "$RES/python/include"
   find "$RES/python" -name __pycache__ -type d -prune -exec rm -rf {} +
-  # uv stamps this Mac's install path into its copy: give libpython a relative install name again (then re-sign
-  # ad hoc: arm64 runs no unsigned code) and put back python-build-standalone's neutral prefix in sysconfig.
-  install_name_tool -id "@rpath/libpython$minor.dylib" "$RES/python/lib/libpython$minor.dylib" 2> /dev/null
-  codesign --force --sign - "$RES/python/lib/libpython$minor.dylib" 2> /dev/null
-  local sysconfig
-  for sysconfig in "$stdlib"/_sysconfigdata_*.py; do
-    SRC="$src" perl -pi -e 's/\Q$ENV{SRC}\E/\/install/g' "$sysconfig"
-  done
+  # This build's python3 has the interpreter linked in, and nothing else in the app loads libpython (17 MB): leave it
+  # out. A build whose python3 links it keeps it, with a relative install name instead of python-build-standalone's
+  # /install prefix (then re-signed ad hoc: arm64 runs no unsigned code).
+  if otool -L "$RES/python/bin/python$minor" | grep -q "libpython$minor"; then
+    install_name_tool -id "@rpath/libpython$minor.dylib" "$RES/python/lib/libpython$minor.dylib" 2> /dev/null
+    codesign --force --sign - "$RES/python/lib/libpython$minor.dylib" 2> /dev/null
+  else
+    rm -f "$RES/python/lib/libpython$minor.dylib"
+  fi
 
   # --- Dependencies: exactly backend/uv.lock, wheels only.
   local req="$OUT/requirements.txt"
@@ -107,9 +187,11 @@ build() {
   "$ROOT/scripts/macos-native.sh"
   cp -R "$NATIVE_OUT/bin" "$NATIVE_OUT/lib" "$RES/app/"
 
-  # --- Licences: the native programs' texts, and each Python package's (its dist-info keeps its own files).
+  # --- Licences: the native programs' texts, Python's and its libraries', and each Python package's (its dist-info
+  # keeps its own files).
   mkdir -p "$RES/licenses"
   cp -R "$NATIVE_OUT/licenses/" "$RES/licenses/native"
+  python_licences "$py" "$RES/licenses/python"
   "$py" -I -B - "$stdlib/site-packages" > "$RES/licenses/python-packages.txt" <<'PYLIC'
 import sys
 from importlib.metadata import distributions
@@ -195,8 +277,9 @@ PLIST
 
 # Sign every Mach-O file (Python, its extension modules, libheif, heic2png, llama-server), then the app with its
 # executable, which seals all other files. Ad hoc by default: enough to run on this Mac (Apple Silicon runs no
-# unsigned code). The hardened runtime only comes with a real identity: with ad hoc signatures it refuses to load
-# libpython ("different Team IDs"). It also needs the microphone entitlement for the voice recorder.
+# unsigned code). The hardened runtime only comes with a real identity: with ad hoc signatures it refused to load
+# libpython ("different Team IDs"), as it would Python's extension modules. It also needs the microphone entitlement
+# for the voice recorder.
 sign() {
   local flags=(--force --sign "$IDENTITY") app_flags=()
   [ "$IDENTITY" = - ] || flags+=(--options runtime --timestamp)
@@ -217,6 +300,12 @@ sign() {
 # folder), its window hidden, and check it serves the API and UI from the bundle alone, on 127.0.0.1 only, starts
 # and stops the local model with it, and leaves nothing running when it quits or is killed.
 tmp="" app_pid=""
+# not_checked WHAT: a check this Mac cannot run: a note, or with SHOGAI_CHECK_ALL=1 the end of the run.
+not_checked() {
+  [ "${SHOGAI_CHECK_ALL:-}" != 1 ] || die "Not checked, and SHOGAI_CHECK_ALL=1 needs every check: $*"
+  echo "Not checked: $*"
+}
+
 free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 app_log() { cat "$tmp/home/Library/Logs/Shogai/shogai.log" 2> /dev/null; }
 listening() { lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2> /dev/null | head -1; }
@@ -255,7 +344,7 @@ check() {
   local server  # tmp and app_pid stay global: the EXIT trap runs after this function returns
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/shogai-app-check.XXXXXX")"
   trap '[ -z "${app_pid:-}" ] || kill -9 "$app_pid" 2> /dev/null; [ -z "${mirror_pid:-}" ] || kill "$mirror_pid" 2> /dev/null
-    sleep 2; chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT
+    sleep 2; chmod -R u+w "$tmp"; rm -rf "$tmp" ${dmg_copy:+"$dmg_copy"}' EXIT
   mkdir -p "$tmp/home" "$tmp/data"
   ditto "$APP" "$tmp/Shogai.app"  # elsewhere than where it was built: nothing may depend on build/macos
   chmod -R a-w "$tmp/Shogai.app"  # read-only, like a signed app: any write into it fails loudly
@@ -307,7 +396,7 @@ check() {
       | grep -q '"content"' || die "llama-server gave no answer."
     echo "Local model: the app started its own llama-server (Qwen3.5-0.8B, Metal) on 127.0.0.1:$lport; it answers."
   else
-    echo "Local model: not downloaded ($models), so starting it with the app is not checked."
+    not_checked "starting the local model with the app (it is not downloaded in $models; ./scripts/local-llm.sh download)"
   fi
 
   # Quit (SIGTERM takes the same path as Cmd+Q): the server and the model stop, then the app.
@@ -343,11 +432,11 @@ check() {
   app_pid=""
 
   check_import "$own"
+  check_native
   check_download "$own"
 
   [ -z "$(find "$tmp/Shogai.app" -newer "$tmp/before" -print -quit)" ] || die "Something was written into the app."
   echo "Wrote nothing into the bundle."
-  check_native
   echo "Check passed."
 }
 
@@ -409,7 +498,14 @@ check_download() {
   local own="$1" cache="${SHOGAI_MODELS_DIR:-$HOME/.cache/shogai/models}" mport lport llama start
   local model="Qwen3.5-0.8B-Q4_K_M.gguf" mmproj="Qwen3.5-0.8B-mmproj-F16.gguf"
   if [ ! -f "$cache/$model" ] || [ ! -f "$cache/$mmproj" ]; then
-    echo "Model download: not checked ($cache lacks $model or $mmproj to serve)."
+    not_checked "the model download ($cache lacks $model or $mmproj to serve; ./scripts/local-llm.sh download)"
+    return
+  fi
+  # The app refuses a download without room for it plus 200 MB (backend/shogai/model_download.py).
+  local need=$(((737504352 + 209715200) / 1000000 + 50)) free
+  free=$(($(df -k "$tmp" | awk 'NR == 2 { print $4 }') * 1024 / 1000000))
+  if [ "$free" -lt "$need" ]; then
+    not_checked "the model download (it needs $need MB free on the disk of $tmp, $free MB are)"
     return
   fi
   mport="$(free_port)"
@@ -481,6 +577,52 @@ with Image.open(sys.argv[1]) as png, Image.open(sys.argv[2]) as photo:
   echo "llama-server sees the Metal GPU."
 }
 
+# dmg: the file users download. Shogai.app and a link to /Applications to drag it onto, compressed with LZFSE
+# (macOS 10.11 and later), signed like the app, verified, and its SHA256 written beside it.
+dmg() {
+  local stage="$OUT/dmg-stage" flags=(--force --sign "$IDENTITY")
+  [ "$IDENTITY" = - ] || flags+=(--timestamp)
+  rm -rf "$stage" "$DMG" "$DMG.sha256"
+  mkdir -p "$stage"
+  ditto "$APP" "$stage/Shogai.app"
+  ln -s /Applications "$stage/Applications"
+  hdiutil create -quiet -volname "Shogai $VERSION" -srcfolder "$stage" -fs HFS+ -format ULFO "$DMG"
+  rm -rf "$stage"
+  codesign "${flags[@]}" "$DMG"
+  hdiutil verify -quiet "$DMG" || die "$DMG does not verify."
+  (cd "$OUT" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
+  echo "Built $DMG ($(du -h "$DMG" | cut -f1)), SHA256 $(cut -c1-16 "$DMG.sha256")…"
+}
+
+# check_dmg: open the DMG as a user would (read-only, not in Finder), check what it holds, copy the app out of it as
+# dragging it to Applications does, and run the whole check on that copy.
+check_dmg() {
+  local mnt copy="$OUT/from-dmg" verdict
+  dmg_copy="$copy"  # removed with the check's other files, also when it fails
+  mnt="$(mktemp -d "${TMPDIR:-/tmp}/shogai-dmg.XXXXXX")"
+  hdiutil attach -quiet -nobrowse -noautoopen -readonly -mountpoint "$mnt" "$DMG" || die "$DMG does not open."
+  [ "$(ls "$mnt" | tr '\n' ' ')" = "Applications Shogai.app " ] && [ "$(readlink "$mnt/Applications")" = /Applications ] \
+    || { ls -la "$mnt" >&2; hdiutil detach -quiet "$mnt"; die "The DMG should hold Shogai.app and a link to /Applications."; }
+  rm -rf "$copy"
+  mkdir -p "$copy"
+  ditto "$mnt/Shogai.app" "$copy/Shogai.app"
+  hdiutil detach -quiet "$mnt" && rmdir "$mnt"
+  diff -r "$APP" "$copy/Shogai.app" > /dev/null || die "The app in the DMG differs from the one built."
+  codesign --verify --strict --deep "$copy/Shogai.app" || die "The app copied out of the DMG does not verify."
+  echo "The DMG holds the built app, file for file, and a link to /Applications."
+  verdict="$(spctl --assess --type execute "$copy/Shogai.app" 2>&1 && echo accepted || true)"
+  case "$verdict" in
+    *accepted*) echo "Gatekeeper accepts the app." ;;
+    *) echo "Gatekeeper rejects the app (${verdict%%$'\n'*}): expected until it is signed with a Developer ID and" \
+      "notarized; downloaded, it needs System Settings > Privacy & Security > Open Anyway." ;;
+  esac
+  APP="$copy/Shogai.app"
+  check
+}
+
 build
-[ "$MODE" = check ] && check
+case "$MODE" in
+  check) check ;;
+  dmg) dmg && check_dmg ;;
+esac
 exit 0
