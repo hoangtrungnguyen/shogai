@@ -287,7 +287,9 @@ python3 scripts/local-llm-bench.py        # RAM and tokens/sec of the running se
 Then choose which jobs it runs on the **Models** page (sidebar): a Cloud / Local switch per job, plus "all jobs"
 buttons. A switch applies to the next request without a restart and is saved in `data/settings/models.json`. The
 page also shows whether the Gemini key is set and whether the local model is running (and can see images).
-"Back to .env" forgets the switches.
+"Back to .env" forgets the switches. If the model isn't downloaded yet, the page downloads it (738 MB, with a
+progress bar, Pause and Retry; a stopped download resumes) before it can start; the macOS app does this on first
+launch.
 
 The same page starts, stops and restarts the local model and sets its **context window** (4k to 32k tokens, with
 the RAM each size takes). llama-server fixes its context when it starts, so a new size restarts it; the size is
@@ -457,6 +459,8 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `SHOGAI_LOCAL_LLM_URL` | `http://127.0.0.1:8095/v1` | The local model's API (`./scripts/local-llm.sh`) |
 | `SHOGAI_LOCAL_LLM_CTX` | `8192` | Its context window; set the same value for the script and the backend |
 | `SHOGAI_LOCAL_LLM_AUTOSTART` | `auto` | Whether `local.sh` / `docker.sh` start the local model: `auto` (when a job uses it), `on`, `off` |
+| `SHOGAI_MODELS_DIR` | `~/.cache/shogai/models` | Where the local model's files are downloaded (the Mac app: `~/Library/Application Support/Shogai/models`) |
+| `SHOGAI_LOCAL_LLM_MIRROR` | `https://huggingface.co` | A Hugging Face mirror to download the local model from; the files are still checked against their pinned SHA256 |
 | `SHOGAI_MODEL_ANALYZE` | `gemini-flash-latest` | Image / text / video / audio / paper analysis + fact-check |
 | `SHOGAI_MODEL_SYNTHESIZE` | `gemini-flash-latest` | Merging sources into `profile.md` |
 | `SHOGAI_MODEL_ADVISOR` | `gemini-flash-latest` | Chat agent (e.g. `gemini-pro-latest` for deeper answers) |

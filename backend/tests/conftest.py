@@ -5,6 +5,8 @@ import tempfile
 os.environ["SHOGAI_DATA_DIR"] = tempfile.mkdtemp(prefix="shogai-test-")
 os.environ["SHOGAI_PUBLIC_DIR"] = ""
 os.environ["SHOGAI_PUBLIC_PORT"] = "0"
+# ...and the local model's download (local-llm.sh files) away from the models this machine may have downloaded.
+os.environ["SHOGAI_MODELS_DIR"] = tempfile.mkdtemp(prefix="shogai-test-models-")
 
 import pi_heif  # noqa: E402
 import pillow_heif  # noqa: E402

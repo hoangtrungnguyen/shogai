@@ -8,8 +8,9 @@
 //! for that run. Links to other sites open in the default browser. Data: SHOGAI_DATA_DIR, else
 //! ~/Library/Application Support/Shogai/data, outside the app, so updates and reinstalls leave it alone; backups
 //! beside it in backups/ (SHOGAI_BACKUP_PATH). File > Import Data Folder… replaces the data with a copy of another
-//! data folder, after a backup (backend/shogai/datafolder.py). Log: ~/Library/Logs/Shogai/shogai.log (the previous
-//! run's is kept as shogai.previous.log).
+//! data folder, after a backup (backend/shogai/datafolder.py). The local model is downloaded into models/ beside it
+//! (SHOGAI_MODELS_DIR) from the setup screen the UI shows while it is missing. Log: ~/Library/Logs/Shogai/shogai.log
+//! (the previous run's is kept as shogai.previous.log).
 
 mod appkit;
 
@@ -75,6 +76,7 @@ struct Paths {
     llama_server: PathBuf,
     data: PathBuf,
     backups: PathBuf,
+    models: PathBuf,
     log: PathBuf,
 }
 
@@ -97,6 +99,7 @@ impl Paths {
             llama_server: resources.join("app/bin/llama-server"),
             data: chosen("SHOGAI_DATA_DIR", own.join("data")),
             backups: chosen("SHOGAI_BACKUP_PATH", own.join("backups")),
+            models: chosen("SHOGAI_MODELS_DIR", own.join("models")),
             log: home.join("Library/Logs/Shogai/shogai.log"),
         })
     }
@@ -143,6 +146,7 @@ fn python(paths: &Paths, args: &[&str]) -> Result<Command, String> {
         .current_dir(&paths.data)
         .env("SHOGAI_DATA_DIR", &paths.data)
         .env("SHOGAI_BACKUP_PATH", &paths.backups)
+        .env("SHOGAI_MODELS_DIR", &paths.models) // the local model, downloaded on first launch (TSK-009.5)
         .env("SHOGAI_DESKTOP", "1")
         .stdin(Stdio::null());
     unblock_signals_in_child(&mut command);

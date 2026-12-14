@@ -1,6 +1,7 @@
 import type {
   ChatEvent,
   Correction,
+  DownloadStatus,
   ReviewEvent,
   GraphData,
   Health,
@@ -76,6 +77,10 @@ export const api = {
   /** (Re)start the local model with a context window of this many tokens. */
   startLocalModel: (context: number) => request<ModelsInfo>("/api/models/local/start", json("POST", { context })),
   stopLocalModel: () => request<ModelsInfo>("/api/models/local/stop", { method: "POST" }),
+  /** Download the local model's files, or resume a partial download; returns at once. */
+  downloadLocalModel: () => request<ModelsInfo>("/api/models/local/download", { method: "POST" }),
+  pauseLocalModelDownload: () => request<ModelsInfo>("/api/models/local/download", { method: "DELETE" }),
+  localModelDownload: () => request<DownloadStatus>("/api/models/local/download"),
   // The Mac app keeps the Gemini key in the keychain; from source it is GEMINI_API_KEY in backend/.env.
   setGeminiKey: (key: string) => request<ModelsInfo>("/api/models/gemini-key", json("PUT", { key })),
   removeGeminiKey: () => request<ModelsInfo>("/api/models/gemini-key", { method: "DELETE" }),

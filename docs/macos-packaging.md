@@ -1,7 +1,8 @@
 # macOS packaging
 
-TSK-009.1 (bundler), TSK-009.2 (native programs), TSK-009.3 (the app window) and TSK-009.4 (data folder, import,
-Gemini key) · run 2026-12-13/14 · Apple M4 (16 GB), macOS 15 (Darwin 24.3) · Shōgai 0.3.0
+TSK-009.1 (bundler), TSK-009.2 (native programs), TSK-009.3 (the app window), TSK-009.4 (data folder, import,
+Gemini key) and TSK-009.5 (model download) · run 2026-12-13/14 · Apple M4 (16 GB), macOS 15 (Darwin 24.3) ·
+Shōgai 0.3.0
 
 **Verdict:** ship the backend as an **embedded, relocatable CPython** (python-build-standalone, the build uv
 installs) with the locked dependencies in its own `site-packages`, inside `Shogai.app`. It runs from a copy of the
@@ -74,7 +75,12 @@ window hidden with `SHOGAI_APP_HIDDEN=1`, so a check does not take the screen). 
 7. an import of a small source checkout (two people, a 2 MB photo, a cache) through the bundled Python backs up the
    app's data first (archive mode 600, holding the old profile), leaves a copy `diff -r` finds identical, without the
    cache, and the app then lists the two people;
-8. no file in the app changed; the bundled HEIC decoders work (below).
+8. the window's setup screen downloads the local model by itself into `~/Library/Application Support/Shogai/models`,
+   from `scripts/model-mirror.py` serving the files already downloaded on this Mac at Hugging Face's paths (no
+   738 MB download per check; skipped when they aren't there). The mirror cuts the connection after 100 MB: the app
+   reports the failure, a retry resumes at byte 100,000,000, both files pass their SHA256, and the server then
+   starts the model with vision. Every other app in the check gets a mirror where nothing listens;
+9. no file in the app changed; the bundled HEIC decoders work (below).
 
 This stands in for a Mac without Homebrew, Python, uv or Node. The clean macOS user account test is TSK-009.9.
 
@@ -225,6 +231,42 @@ Not yet tried by hand: the menu, the folder picker and the sheets around the imp
 Models page into the keychain (the parts above them are covered by the check and the tests). Belongs with the
 TSK-009.3 items in the TSK-009.9 checklist.
 
+## Model download (TSK-009.5)
+
+A drag-to-Applications app has no install step, so the app downloads the local model **on first launch**:
+
+```
+~/Library/Application Support/Shogai/models/      SHOGAI_MODELS_DIR overrides (from source: ~/.cache/shogai/models)
+  Qwen3.5-0.8B-Q4_K_M.gguf          533 MB
+  Qwen3.5-0.8B-mmproj-F16.gguf      205 MB   the vision projector: the owner accepted about 1.1 GB of RAM for it
+```
+
+- **No new downloader** (owner, 2026-12-13): the backend runs `scripts/local-llm.sh download`, which fetches the files
+  of the pinned commit with curl (`-C -` resumes a partial `.part` file), checks size and SHA256, and only then
+  renames each file into place. The app's copy of the script needs `curl`, `shasum` and `stat` from macOS, not
+  `python3` (only `ensure` does). `local-llm.sh files` lists the files with their sizes, so the backend
+  (`backend/shogai/model_download.py`) follows the progress through the `.part` sizes without a second copy of the
+  pins. The download runs in a process group of its own: Pause, quitting the app or a server stop end curl too, and
+  the next download resumes.
+- **Setup screen.** While the model is missing, the app's UI (`ModelSetup`) shows a screen over the app that starts
+  the download at once, with progress. "Continue in the background" hides it and resumes an unfinished download at
+  each launch; "Skip: use Gemini only" stops and leaves it. Either choice is remembered in the window's
+  `localStorage`, and the screen never opens by itself after launch.
+- **When it fails** (no connection, disk full, a wrong SHA256: the script deletes that file), the screen and the
+  Models page say why and offer Retry, which continues where it stopped; the app works without the model. The Models
+  page shows Download / Resume / Retry or Pause with progress, Start stays off until the files are there, and jobs
+  set to Local say "isn't downloaded yet". A job that runs on the missing model fails with a message pointing to the
+  Models page. A download first checks free space (what is missing plus 200 MB), and offline mode
+  (`SHOGAI_OFFLINE=1`) refuses it.
+- **Then the model starts by itself** if a job uses it, as it does at launch. From source nothing changes for
+  `local.sh` and `docker.sh` (`local-llm.sh ensure` still downloads as it starts); the Models page's Start now asks
+  for the download first instead of downloading out of sight.
+- `SHOGAI_LOCAL_LLM_MIRROR` points the script at a Hugging Face mirror; the files are still checked against the
+  pinned SHA256, so a mirror can make a download fail but not change what runs.
+
+Measured with the mirror on this Mac: the 738 MB came down and passed both checks in about 6 s, so a real first
+launch is bound by the connection (about 1 min at 100 Mbit/s).
+
 ## Not in the bundle yet
 
 | Item | Subtask |
@@ -232,7 +274,6 @@ TSK-009.3 items in the TSK-009.9 checklist.
 | Confirm the data location (`~/Library/Application Support/Shogai/data`) and whether beta users bring their own Gemini key or run local-only | owner |
 | Pruning old backups (each import adds one; `scripts/docker.sh` keeps 20) | open |
 | A way to turn the public page on in the app (off unless `SHOGAI_PUBLIC_PORT` is set) | open |
-| Model download on first launch; `local-llm.sh ensure` needs `python3`, which a clean Mac lacks, so the app must use `serve` | TSK-009.5 |
 | Developer ID signing (`SHOGAI_SIGN_IDENTITY`; the hardened runtime and the microphone entitlement come with it), notarization, DMG; bundle id `app.shogai.Shogai` is a placeholder, and changing it later loses what WebKit keeps for the window (saved chats). The bundle is assembled by `scripts/macos-app.sh`, not Tauri's bundler: whether that bundler can hold the Python tree is open | TSK-009.6 |
 | Pin the exact Python patch release (today: whatever 3.13 uv has, 3.13.5) | TSK-009.6 |
 | Licence texts of the libraries python-build-standalone links into Python (OpenSSL, SQLite, libffi and others; only CPython's `LICENSE.txt` ships today), from its full distribution | TSK-009.6 |
@@ -251,9 +292,9 @@ weights; budget 1 GB):
 | Generation | 53 tok/s | 51 tok/s | 45 tok/s | 49 tok/s |
 
 **Vision does not fit the 1 GB budget with this model.** VisionPsy2-850M's q8 projector was 114 MB and kept it under
-(982 MB at 8k). Without the projector Qwen3.5-0.8B fits at every size up to 16k. This needs the owner's call before
-TSK-009.5 decides what the install downloads: ship without vision (photos stay on the cloud model), accept about
-1.1 GB, or find a smaller projector.
+(982 MB at 8k). Without the projector Qwen3.5-0.8B fits at every size up to 16k. The owner accepted going over the
+budget for vision (2026-12-14): the app downloads and loads the projector, and the Models page lists each size's RAM
+without a budget warning. `SHOGAI_LOCAL_LLM_VISION=off` still leaves it out.
 
 Every bench case passes at every size, the tool call and thinking cases included (VisionPsy2-850M failed both). The
 app's advisor prompt still gets the right tool in 2 of 6 questions. On note analysis (TSK-002.2) Qwen3.5-0.8B scored

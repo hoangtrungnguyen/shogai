@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
+import { ModelSetup } from "./components/ModelSetup";
 import { Sidebar } from "./components/Sidebar";
 import { AdvisorPage } from "./pages/AdvisorPage";
 import { CirclePage } from "./pages/CirclePage";
@@ -50,6 +51,7 @@ function App() {
           </Routes>
         </main>
       </div>
+      <ModelSetup />
     </AppProvider>
   );
 }

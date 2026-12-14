@@ -27,7 +27,8 @@ def free_port():
 def fake_script(tmp_path, monkeypatch):
     """A local-llm.sh that logs what it was given and waits, like a server that is loading."""
     script = tmp_path / "local-llm.sh"
-    script.write_text(f"#!/bin/sh\necho \"serve $1 ctx=$SHOGAI_LOCAL_LLM_CTX port=$SHOGAI_LOCAL_LLM_PORT\"\n"
+    script.write_text(f"#!/bin/sh\n[ \"$1\" = files ] && exit 0  # nothing to download\n"
+                      f"echo \"serve $1 ctx=$SHOGAI_LOCAL_LLM_CTX port=$SHOGAI_LOCAL_LLM_PORT\"\n"
                       f"exec {sys.executable} -c 'import time; time.sleep(60)'\n")
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setattr(local_runner.shutil, "which", lambda name: "/usr/local/bin/" + name)

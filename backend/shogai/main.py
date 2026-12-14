@@ -26,6 +26,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import heic, model_choices, usage
 from .local_runner import LocalRunner, RunnerError
+from .model_download import DownloadError
 from .advisor import Advisor
 from .analyzers import Analyzer, Item
 from .config import (BUILD_COMMIT, BUILD_DATE, LOCAL_JOBS, VERSION, Settings, load_settings, missing_key_message,
@@ -236,6 +237,7 @@ def create_app(
         # Stopping (a deploy, `docker compose stop`, Ctrl-C): let running jobs write their
         # results instead of cancelling them half-way.
         await jobs.drain(settings.shutdown_grace)
+        await run_in_threadpool(runner.download.stop)  # resumes at the next Download
         if settings.desktop:
             await run_in_threadpool(runner.stop_started)
 
@@ -310,6 +312,8 @@ def create_app(
             "keep_media": settings.keep_media,
             "data_dir": str(settings.data_dir),
             "people": len(store.list_people()),
+            "desktop": settings.desktop,  # the macOS app: it offers its setup screen while the model is missing
+            "local_model": await run_in_threadpool(runner.download.state),  # ready | downloading | missing | …
         }
 
     # ----------------------------------------------------------------- models
@@ -331,6 +335,25 @@ def create_app(
             await run_in_threadpool(runner.start, body.context)
         except RunnerError as exc:
             raise HTTPException(409, str(exc)) from exc
+        return await model_choices.snapshot(settings, runner)
+
+    @app.get("/api/models/local/download", summary="How far the local model's download is")
+    async def local_model_download():
+        return await run_in_threadpool(runner.download.status)
+
+    @app.post("/api/models/local/download", summary="Download the local model (resumes a partial download)")
+    async def download_local_model():
+        if runner.port is None:
+            raise HTTPException(409, runner.unavailable())
+        try:
+            await run_in_threadpool(runner.download.start)
+        except (DownloadError, OSError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return await model_choices.snapshot(settings, runner)
+
+    @app.delete("/api/models/local/download", summary="Pause the download; the next one continues where it stopped")
+    async def pause_local_model_download():
+        await run_in_threadpool(runner.download.stop)
         return await model_choices.snapshot(settings, runner)
 
     @app.post("/api/models/local/stop", summary="Stop the local model (frees its memory)")

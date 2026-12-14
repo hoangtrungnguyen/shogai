@@ -165,6 +165,8 @@ def _describe(endpoint: Endpoint, settings: Settings, exc: openai.APIError) -> s
     """What went wrong, in words the user can act on."""
     name = endpoint.name
     if isinstance(exc, openai.APIConnectionError):
+        if endpoint.local and settings.desktop:
+            return f"{name} isn't running. Download or start it on the Models page, or switch this job to Cloud."
         if endpoint.local:
             return f"{name} is not reachable at {endpoint.base_url}. Start it with ./scripts/local-llm.sh"
         return f"{name} is not reachable at {endpoint.base_url}: {exc}"

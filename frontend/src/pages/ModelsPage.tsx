@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { Icon } from "../components/Icon";
+import { DownloadBar } from "../components/ModelSetup";
+import { downloadAction, downloadPercent } from "../download";
 import { usePeople } from "../state";
 import type { ContextOption, LocalModelStatus, ModelJob, ModelsInfo, Provider } from "../types";
 
@@ -14,6 +16,11 @@ function jobWarning(job: ModelJob, info: ModelsInfo): string | undefined {
     return info.gemini.key_editable
       ? "No Gemini key: add yours above, or switch this job to Local."
       : "No Gemini key: add GEMINI_API_KEY to backend/.env.";
+  const download = info.local.download;
+  if (job.provider === "local" && info.local.can_manage && download.state === "downloading")
+    return `The local model is downloading (${downloadPercent(download)}%)…`;
+  if (job.provider === "local" && info.local.can_manage && download.state !== "ready")
+    return "The local model isn't downloaded yet: download it above.";
   if (job.provider === "local" && info.local.starting) return "The local model is starting…";
   if (job.provider === "local" && !info.local.reachable) return "The local model isn't running.";
   if (job.job === "image" && job.provider === "local" && info.local.vision === false)
@@ -23,9 +30,55 @@ function jobWarning(job: ModelJob, info: ModelsInfo): string | undefined {
 
 const k = (tokens: number) => `${Math.round(tokens / 1024)}k`;
 
-function optionLabel(o: ContextOption, budgetMb: number): string {
-  const ram = o.ram_mb ? ` · ${o.ram_mb.toLocaleString()} MB` : "";
-  return `${k(o.tokens)} tokens${ram}${o.over_budget ? ` (over ${budgetMb / 1000} GB)` : ""}`;
+function optionLabel(o: ContextOption): string {
+  return `${k(o.tokens)} tokens${o.ram_mb ? ` · ${o.ram_mb.toLocaleString()} MB` : ""}`;
+}
+
+/** The model's files: progress, and Download / Resume / Retry or Pause, until they are all here. */
+function DownloadRow({
+  local,
+  busy,
+  onDownload,
+  onPause,
+}: {
+  local: LocalModelStatus;
+  busy: boolean;
+  onDownload: () => void;
+  onPause: () => void;
+}) {
+  const download = local.download;
+  const action = downloadAction(download.state);
+  return (
+    <div className="models-download">
+      <DownloadBar download={download} />
+      <div className="models-context">
+        {action && (
+          <button type="button" className="btn small primary" disabled={busy} onClick={onDownload}>
+            <Icon name="refresh" size={14} /> {action}
+          </button>
+        )}
+        {download.state === "downloading" && (
+          <button type="button" className="btn small ghost" disabled={busy} onClick={onPause}>
+            <Icon name="pause" size={14} /> Pause
+          </button>
+        )}
+        <span className="muted">
+          From Hugging Face, checked against its SHA256 before use
+          {download.folder && (
+            <>
+              {" "}
+              · <code>{download.folder}</code>
+            </>
+          )}
+        </span>
+      </div>
+      {download.state === "failed" && download.error && (
+        <p className="models-warning">
+          <Icon name="alert" size={13} /> {download.error}
+        </p>
+      )}
+    </div>
+  );
 }
 
 function LocalCard({
@@ -33,16 +86,20 @@ function LocalCard({
   busy,
   onStart,
   onStop,
+  onDownload,
+  onPause,
 }: {
   local: LocalModelStatus;
   busy: boolean;
   onStart: (tokens: number) => void;
   onStop: () => void;
+  onDownload: () => void;
+  onPause: () => void;
 }) {
   const [picked, setPicked] = useState(local.saved_context ?? local.context);
-  const option = local.options.find((o) => o.tokens === picked);
   const running = local.reachable || local.starting;
   const failed = local.exit_code !== null && !!local.log_tail;
+  const needsDownload = local.can_manage && !running && local.download.state !== "ready";
   let action = "Start";
   if (running) action = picked === local.context ? "Restart" : `Restart with ${k(picked)}`;
 
@@ -62,10 +119,14 @@ function LocalCard({
           <strong>{local.context.toLocaleString()}</strong>-token context
         </p>
       ) : local.starting ? (
-        <p>Starting… loading the model (the first start also downloads it, about 580 MB).</p>
+        <p>Starting… loading the model.</p>
+      ) : needsDownload ? (
+        <p>Not downloaded yet: Qwen3.5-0.8B with its vision projector, so it reads photos too.</p>
       ) : (
         <p>Not running.</p>
       )}
+
+      {needsDownload && <DownloadRow local={local} busy={busy} onDownload={onDownload} onPause={onPause} />}
 
       {local.can_manage ? (
         <div className="models-context">
@@ -74,12 +135,18 @@ function LocalCard({
             <select value={picked} disabled={busy} onChange={(e) => setPicked(Number(e.target.value))}>
               {local.options.map((o) => (
                 <option key={o.tokens} value={o.tokens}>
-                  {optionLabel(o, local.budget_mb)}
+                  {optionLabel(o)}
                 </option>
               ))}
             </select>
           </label>
-          <button type="button" className="btn small primary" disabled={busy} onClick={() => onStart(picked)}>
+          <button
+            type="button"
+            className="btn small primary"
+            disabled={busy || needsDownload}
+            title={needsDownload ? "Download the model first" : undefined}
+            onClick={() => onStart(picked)}
+          >
             <Icon name="refresh" size={14} /> {action}
           </button>
           {running && (
@@ -92,11 +159,6 @@ function LocalCard({
         <p className="muted">
           {local.unavailable} To change the context, start it yourself:{" "}
           <code>SHOGAI_LOCAL_LLM_CTX={picked} ./scripts/local-llm.sh</code>
-        </p>
-      )}
-      {option?.over_budget && (
-        <p className="models-warning">
-          <Icon name="alert" size={13} /> Above the {local.budget_mb / 1000} GB memory budget.
         </p>
       )}
       {failed && (
@@ -214,6 +276,8 @@ function StatusCards({
   busy,
   onStart,
   onStop,
+  onDownload,
+  onPause,
   onSaveKey,
   onRemoveKey,
 }: {
@@ -221,13 +285,22 @@ function StatusCards({
   busy: boolean;
   onStart: (tokens: number) => void;
   onStop: () => void;
+  onDownload: () => void;
+  onPause: () => void;
   onSaveKey: (key: string) => void;
   onRemoveKey: () => void;
 }) {
   return (
     <div className="models-status">
       <GeminiCard info={info} busy={busy} onSaveKey={onSaveKey} onRemoveKey={onRemoveKey} />
-      <LocalCard local={info.local} busy={busy} onStart={onStart} onStop={onStop} />
+      <LocalCard
+        local={info.local}
+        busy={busy}
+        onStart={onStart}
+        onStop={onStop}
+        onDownload={onDownload}
+        onPause={onPause}
+      />
     </div>
   );
 }
@@ -251,13 +324,18 @@ export function ModelsPage() {
     void load();
   }, [load]);
 
-  // While the local model starts, check every 2 seconds until it answers (or fails).
+  // While the local model starts, check every 2 seconds until it answers (or fails);
+  // while it downloads, every second; when the download ends the sidebar's health is refreshed too.
   const starting = !!info?.local.starting;
+  const downloading = info?.local.download.state === "downloading";
   useEffect(() => {
-    if (!starting) return;
-    const timer = window.setInterval(() => void load(), 2000);
+    if (!starting && !downloading) return;
+    const timer = window.setInterval(() => void load(), downloading ? 1000 : 2000);
     return () => window.clearInterval(timer);
-  }, [starting, load]);
+  }, [starting, downloading, load]);
+  useEffect(() => {
+    if (!downloading) void refreshHealth();
+  }, [downloading, refreshHealth]);
 
   const apply = async (key: string, change: () => Promise<ModelsInfo>) => {
     setBusy(key);
@@ -317,6 +395,8 @@ export function ModelsPage() {
             busy={!!busy}
             onStart={(tokens) => void apply("local", () => api.startLocalModel(tokens))}
             onStop={() => void apply("local", api.stopLocalModel)}
+            onDownload={() => void apply("local", api.downloadLocalModel)}
+            onPause={() => void apply("local", api.pauseLocalModelDownload)}
             onSaveKey={(key) => void apply("key", () => api.setGeminiKey(key))}
             onRemoveKey={() => void apply("key", api.removeGeminiKey)}
           />

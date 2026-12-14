@@ -10,8 +10,10 @@
 #                                     server answers on 127.0.0.1 only and its window loads the UI, it starts the
 #                                     local model when a job uses it (if downloaded) and stops both on quit, its
 #                                     server stops if the app is killed, its data folder is in Application Support
-#                                     and an import backs it up and copies another one in exactly (TSK-009.4), the
-#                                     bundled HEIC decoders work
+#                                     and an import backs it up and copies another one in exactly (TSK-009.4), its
+#                                     setup screen downloads the local model, resuming after a cut connection, from
+#                                     a stand-in for Hugging Face (scripts/model-mirror.py; TSK-009.5), the bundled
+#                                     HEIC decoders work
 #
 # Layout: Contents/Resources/python is a relocatable CPython (python-build-standalone, as uv installs it) with the
 # dependencies of backend/uv.lock in its site-packages; Contents/Resources/app mirrors the repository (backend/shogai,
@@ -35,7 +37,7 @@ die() { echo "$*" >&2; exit 1; }
 MODE="${1:-build}"
 case "$MODE" in
   build | check) ;;
-  -h | --help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h | --help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) die "Unknown mode '$MODE' (use: build, check)" ;;
 esac
 
@@ -231,11 +233,14 @@ wait_until() {
 }
 
 # start_app [VAR=value ...]: start the copied app on a free port (sets app_pid, port, base); wait until it serves.
+# Its setup screen downloads the local model if it is missing: from a mirror where nothing listens, unless VARs
+# name another (check_download), so the check never fetches 738 MB from Hugging Face.
 start_app() {
   port="$(free_port)"
   base="http://127.0.0.1:$port"
   (cd "$tmp/home" && exec env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 TMPDIR="$tmp" \
-    SHOGAI_DATA_DIR="$tmp/data" SHOGAI_PORT="$port" SHOGAI_RELAY_POLL=0 SHOGAI_APP_HIDDEN=1 "$@" \
+    SHOGAI_DATA_DIR="$tmp/data" SHOGAI_PORT="$port" SHOGAI_RELAY_POLL=0 SHOGAI_APP_HIDDEN=1 \
+    SHOGAI_LOCAL_LLM_MIRROR=http://127.0.0.1:9 "$@" \
     "$tmp/Shogai.app/Contents/MacOS/Shogai") > "$tmp/app-stdout.log" 2>&1 &
   app_pid=$!
   local start=$SECONDS
@@ -249,7 +254,8 @@ start_app() {
 check() {
   local server  # tmp and app_pid stay global: the EXIT trap runs after this function returns
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/shogai-app-check.XXXXXX")"
-  trap '[ -z "${app_pid:-}" ] || kill -9 "$app_pid" 2> /dev/null; sleep 2; chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT
+  trap '[ -z "${app_pid:-}" ] || kill -9 "$app_pid" 2> /dev/null; [ -z "${mirror_pid:-}" ] || kill "$mirror_pid" 2> /dev/null
+    sleep 2; chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT
   mkdir -p "$tmp/home" "$tmp/data"
   ditto "$APP" "$tmp/Shogai.app"  # elsewhere than where it was built: nothing may depend on build/macos
   chmod -R a-w "$tmp/Shogai.app"  # read-only, like a signed app: any write into it fails loudly
@@ -337,6 +343,7 @@ check() {
   app_pid=""
 
   check_import "$own"
+  check_download "$own"
 
   [ -z "$(find "$tmp/Shogai.app" -newer "$tmp/before" -print -quit)" ] || die "Something was written into the app."
   echo "Wrote nothing into the bundle."
@@ -387,6 +394,59 @@ check_import() {
   wait_until 30 "the app quits" gone "$app_pid"
   app_pid=""
   echo "The app shows the 2 imported people."
+}
+
+# download_is STATE: the local model's download is in STATE (ready, downloading, failed, ...), as the app reports it.
+download_is() {
+  [ "$(curl -fsS "$base/api/models/local/download" | sed -n 's/.*"state": *"\([a-z]*\)".*/\1/p')" = "$1" ]
+}
+
+# The local model's download (TSK-009.5), from scripts/model-mirror.py serving the files already downloaded on this
+# Mac at Hugging Face's paths, with the connection cut after 100 MB. The app's window starts it by itself (its setup
+# screen), the cut shows as a failure, a retry resumes where it stopped, the files pass the SHA256 check into the
+# default folder (Application Support/Shogai/models), and the model then starts by itself, with vision.
+check_download() {
+  local own="$1" cache="${SHOGAI_MODELS_DIR:-$HOME/.cache/shogai/models}" mport lport llama start
+  local model="Qwen3.5-0.8B-Q4_K_M.gguf" mmproj="Qwen3.5-0.8B-mmproj-F16.gguf"
+  if [ ! -f "$cache/$model" ] || [ ! -f "$cache/$mmproj" ]; then
+    echo "Model download: not checked ($cache lacks $model or $mmproj to serve)."
+    return
+  fi
+  mport="$(free_port)"
+  lport="$(free_port)"
+  "$tmp/Shogai.app/Contents/Resources/python/bin/python3" -I -B "$ROOT/scripts/model-mirror.py" --port "$mport" \
+    --rate 300 --cut-after 100000000 "$model=$cache/$model" "mmproj-F16.gguf=$cache/$mmproj" > "$tmp/mirror.log" 2>&1 &
+  mirror_pid=$!
+  wait_until 10 "the mirror listens" grep -q '^port' "$tmp/mirror.log"
+
+  start=$SECONDS
+  start_app SHOGAI_DATA_DIR= SHOGAI_LOCAL_LLM_MIRROR="http://127.0.0.1:$mport" SHOGAI_PROVIDER_TEXT=local \
+    SHOGAI_LOCAL_LLM_URL="http://127.0.0.1:$lport/v1"
+  wait_until 60 "the setup screen starts the download" grep -q "^GET $model from 0" "$tmp/mirror.log"
+  wait_until 60 "the cut download fails" download_is failed
+  curl -fsS "$base/api/models/local/download" | grep -q 'connection to Hugging Face failed' \
+    || die "The failure does not say what went wrong: $(curl -fsS "$base/api/models/local/download")"
+  echo "Model download: the app's setup screen started it; a cut connection shows as a failure with a retry."
+
+  curl -fsS -X POST "$base/api/models/local/download" -o /dev/null || die "Retry refused."
+  wait_until 120 "the download completes" download_is ready
+  grep -q "^GET $model from 100000000" "$tmp/mirror.log" || { cat "$tmp/mirror.log" >&2; die "The retry did not resume."; }
+  cmp -s "$cache/$model" "$own/models/$model" && cmp -s "$cache/$mmproj" "$own/models/$mmproj" \
+    || die "The downloaded files differ from the originals."
+  [ -z "$(find "$own/models" -name '*.part')" ] || die "A partial file was left in $own/models."
+  echo "Model download: the retry resumed at 100 MB; both files passed their SHA256 into Application Support/Shogai/models."
+
+  wait_until 90 "the downloaded model starts" answers "http://127.0.0.1:$lport/health"
+  curl -fsS "http://127.0.0.1:$lport/props" | grep -q '"vision": *true' || die "The model started without vision."
+  llama="$(listening "$lport")"
+  echo "Model download: done in $((SECONDS - start)) s; the model then started by itself, with vision."
+
+  kill -TERM "$app_pid"
+  wait_until 30 "the app quits" gone "$app_pid"
+  gone "$llama" || die "llama-server is still running after the app quit."
+  app_pid=""
+  { kill "$mirror_pid" && wait "$mirror_pid"; } 2> /dev/null || true
+  mirror_pid=""
 }
 
 # The bundled native programs, run with an empty environment like the app above.

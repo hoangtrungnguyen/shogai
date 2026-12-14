@@ -6,6 +6,9 @@ Only a llama-server process is ever stopped: another program on the port is repo
 
 In the macOS app (SHOGAI_DESKTOP) the backend also starts the model when a job uses it, as ./scripts/local-llm.sh
 ensure does for local.sh, and stops what it started when it exits.
+
+The model is downloaded first, with progress (shogai.model_download, the setup screen and the Models page); a start
+or autostart waits for that instead of downloading 737 MB unseen.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ from urllib.parse import urlparse
 
 from . import config
 from .config import PROJECT_DIR, Settings
+from .model_download import ModelDownload
 
 SCRIPT = PROJECT_DIR / "scripts" / "local-llm.sh"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -29,8 +33,8 @@ DOCKER_HOST = "host.docker.internal"
 IN_DOCKER = Path("/.dockerenv").exists()
 
 # Context sizes offered on the Models page, with the peak RAM measured for each (Qwen3.5-0.8B Q4_K_M with its F16
-# vision projector, as ./scripts/local-llm.sh starts it; Apple M4, Metal; weights included). The budget is 1 GB: with
-# the projector every size is over it (TSK-009, docs/macos-packaging.md).
+# vision projector, as ./scripts/local-llm.sh starts it; Apple M4, Metal; weights included). Every size is over 1 GB,
+# which the owner accepted for vision (TSK-009, 2026-12-14; docs/macos-packaging.md).
 # Measured 2026-12-13 with python3 scripts/local-llm-bench.py --ctx 4096,8192,16384,32768.
 CONTEXT_OPTIONS: list[dict[str, Any]] = [
     {"tokens": 4096, "ram_mb": 1033},
@@ -38,7 +42,6 @@ CONTEXT_OPTIONS: list[dict[str, Any]] = [
     {"tokens": 16384, "ram_mb": 1189},
     {"tokens": 32768, "ram_mb": 1390},
 ]
-RAM_BUDGET_MB = 1000
 STOP_WAIT_S = 10
 
 
@@ -64,12 +67,15 @@ def _command(pid: int) -> str:
 
 
 class LocalRunner:
-    def __init__(self, settings: Settings, script: Path = SCRIPT):
+    def __init__(self, settings: Settings, script: Path | None = None):
         self.settings = settings
-        self.script = script
+        self.script = script or SCRIPT  # looked up here, so tests can swap the module's SCRIPT for a stand-in
         self.log_path = settings.data_dir / "logs" / "local-llm.log"
         self.proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
+        self.download = ModelDownload(settings, self.script)
+        if settings.desktop:  # the app starts the model once it is downloaded, as it does at launch
+            self.download.on_ready = self.autostart
 
     # ------------------------------------------------------------------ state
     @property
@@ -106,8 +112,8 @@ class LocalRunner:
             "started_here": running,  # this backend started it and it hasn't exited
             "exit_code": None if running or proc is None else proc.returncode,
             "log_tail": self.log_tail() if failed else None,
-            "options": [dict(o, over_budget=o["ram_mb"] > RAM_BUDGET_MB) for o in CONTEXT_OPTIONS],
-            "budget_mb": RAM_BUDGET_MB,
+            "options": [dict(o) for o in CONTEXT_OPTIONS],
+            "download": self.download.status(),
         }
 
     def log_tail(self, lines: int = 12) -> str:
@@ -174,6 +180,8 @@ class LocalRunner:
             return f"not started: {reason}"
         if _pids_listening(self.port):
             return f"already running on port {self.port}"
+        if not self.download.ready():
+            return "not started: not downloaded yet (the setup screen and the Models page download it)"
         sizes = [o["tokens"] for o in CONTEXT_OPTIONS]
         saved = self.settings.choices.saved_context() if self.settings.choices is not None else None
         context = next((c for c in (saved, self.settings.local_ctx) if c in sizes), sizes[1])
@@ -202,10 +210,12 @@ class LocalRunner:
 
     def start(self, context: int) -> None:
         """(Re)start the local model with a context window of ``context`` tokens; returns once it is launched.
-        The model loads in a few seconds (the first start downloads it); the Models page polls until it answers."""
+        The model loads in a few seconds; the Models page polls until it answers."""
         reason = self.unavailable()
         if reason:
             raise RunnerError(reason)
+        if not self.download.ready():
+            raise RunnerError("The local model isn't downloaded yet: download it first.")
         if context not in {o["tokens"] for o in CONTEXT_OPTIONS}:
             raise RunnerError(f"Unsupported context size {context}; choose one of "
                               f"{', '.join(str(o['tokens']) for o in CONTEXT_OPTIONS)}.")

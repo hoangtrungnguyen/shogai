@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Local AI runtime: llama.cpp's llama-server on localhost, serving Qwen3.5-0.8B (Q4_K_M, unsloth's GGUF) with its
 # vision projector, through an OpenAI-compatible API at http://127.0.0.1:$SHOGAI_LOCAL_LLM_PORT/v1.
-# Offline once downloaded. Settings are capped for a 1 GB RAM budget, which the model keeps without the vision projector
-# (850 MB at 8k) but not with it (1082 MB; docs/macos-packaging.md). The model is the owner's pick for the packaged app
-# (TSK-009, 2026-12-13); the backend uses it when SHOGAI_PROVIDER=local.
+# Offline once downloaded. Memory is capped below llama.cpp's defaults: 850 MB at 8k without the vision projector,
+# 1082 MB with it (docs/macos-packaging.md). The model is the owner's pick for the packaged app (TSK-009,
+# 2026-12-13), vision included although that is over 1 GB (2026-12-14); the backend uses it when SHOGAI_PROVIDER=local.
 #
 #   ./scripts/local-llm.sh            download the model if missing, then run the server (foreground)
-#   ./scripts/local-llm.sh download   only download the model
+#   ./scripts/local-llm.sh download   only download the model (the macOS app runs this from its setup screen)
+#   ./scripts/local-llm.sh files      list what download fetches: "<bytes><TAB><path>" per file, nothing else
 #   ./scripts/local-llm.sh serve ARGS  extra llama-server flags, e.g. --n-gpu-layers 0 (CPU only)
 #   ./scripts/local-llm.sh ensure     start it in the background if a job is set to the local model and it isn't
 #                                     running yet (used by local.sh and docker.sh); it keeps running afterwards
@@ -16,6 +17,8 @@
 #
 # Environment (all optional):
 #   SHOGAI_MODELS_DIR         where GGUF files live (default ~/.cache/shogai/models; never in data/)
+#   SHOGAI_LOCAL_LLM_MIRROR   download from this Hugging Face mirror instead of https://huggingface.co (same paths);
+#                             the files are still checked against the pinned sizes and SHA256
 #   SHOGAI_LOCAL_LLM_VISION   on | off (default on: also load the 205 MB vision projector so photos work)
 #   SHOGAI_LOCAL_LLM_MODEL    path to another GGUF to serve instead (no download, no vision), e.g. benchmarks
 #   SHOGAI_LOCAL_LLM_PORT     port (default 8095); the server listens on 127.0.0.1 only
@@ -31,9 +34,9 @@ die() { echo "$*" >&2; exit 1; }
 MODE="${1:-serve}"
 [ $# -gt 0 ] && shift
 case "$MODE" in
-  serve | download | ensure) ;;
-  -h | --help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-  *) die "Unknown mode '$MODE' (use: serve, download, ensure)" ;;
+  serve | download | ensure | files) ;;
+  -h | --help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  *) die "Unknown mode '$MODE' (use: serve, download, ensure, files)" ;;
 esac
 
 REPO="unsloth/Qwen3.5-0.8B-GGUF"
@@ -43,6 +46,7 @@ MODEL_FILE=(Qwen3.5-0.8B-Q4_K_M.gguf 532517120 bd258782e35f7f458f8aced1adc053e6e
 MMPROJ_FILE=(mmproj-F16.gguf 204987232 56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453
   Qwen3.5-0.8B-mmproj-F16.gguf)
 MODELS_DIR="${SHOGAI_MODELS_DIR:-$HOME/.cache/shogai/models}"
+MIRROR="${SHOGAI_LOCAL_LLM_MIRROR:-https://huggingface.co}"
 VISION="${SHOGAI_LOCAL_LLM_VISION:-on}"
 PORT="${SHOGAI_LOCAL_LLM_PORT:-8095}"
 CTX="${SHOGAI_LOCAL_LLM_CTX:-8192}"
@@ -130,8 +134,10 @@ fetch() {
   local file="$1" size="$2" sum="$3" path="$MODELS_DIR/$(local_name "$@")"
   [ -f "$path" ] && [ "$(file_size "$path")" = "$size" ] && return 0
   mkdir -p "$MODELS_DIR"
-  echo "Downloading $file ($((size / 1000000)) MB) from huggingface.co/$REPO ..."
-  curl -fL --progress-bar --retry 3 -C - -o "$path.part" "https://huggingface.co/$REPO/resolve/$REVISION/$file"
+  echo "Downloading $file ($((size / 1000000)) MB) from ${MIRROR#https://}/$REPO ..."
+  local progress=(--progress-bar)
+  [ -t 2 ] || progress=(--silent --show-error)  # a log (the app) gets errors only; it follows the .part file's size
+  curl -fL "${progress[@]}" --retry 3 -C - -o "$path.part" "${MIRROR%/}/$REPO/resolve/$REVISION/$file"
   [ "$(file_size "$path.part")" = "$size" ] || die "Download incomplete: $path.part (run again to resume)"
   if [ "$(sha256 "$path.part")" != "$sum" ]; then
     rm -f "$path.part"
@@ -139,6 +145,13 @@ fetch() {
   fi
   mv "$path.part" "$path"
 }
+
+if [ "$MODE" = files ]; then
+  [ -n "${SHOGAI_LOCAL_LLM_MODEL:-}" ] && exit 0  # serves a file of its own: nothing to download
+  printf '%s\t%s\n' "${MODEL_FILE[1]}" "$MODELS_DIR/$(local_name "${MODEL_FILE[@]}")"
+  [ "$VISION" != on ] || printf '%s\t%s\n' "${MMPROJ_FILE[1]}" "$MODELS_DIR/$(local_name "${MMPROJ_FILE[@]}")"
+  exit 0
+fi
 
 ALIAS=qwen3.5-0.8b
 MMPROJ_ARGS=()
