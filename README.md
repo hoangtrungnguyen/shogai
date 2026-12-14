@@ -370,7 +370,9 @@ in the User-Agent. Only public internet addresses can be opened: links to this c
 the vision API (`SHOGAI_VISION_API_KEY`) and the local model's internet tools fails with one clear message instead.
 Jobs set to Local keep working; jobs still on the cloud (and video, audio and papers, which only Gemini reads) answer
 "Offline mode is on". The sidebar and the Models page show it, and the Models page flags each job still on the cloud.
-Your Shōgai Relay is not affected.
+Your Shōgai Relay is not affected. In the macOS app: `open --env SHOGAI_OFFLINE=1 /Applications/Shogai.app`;
+`./scripts/privacy-check.sh` runs an offline session in the app and checks that it connects to nothing outside the
+Mac and leaves no personal detail in logs or caches.
 
 ```bash
 cd backend && uv run python -m shogai.local_llm "What is Hội An known for?"

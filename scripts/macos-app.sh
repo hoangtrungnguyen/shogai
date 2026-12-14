@@ -14,7 +14,8 @@
 #                                     and an import backs it up and copies another one in exactly (TSK-009.4), its
 #                                     setup screen downloads the local model, resuming after a cut connection, from
 #                                     a stand-in for Hugging Face (scripts/model-mirror.py; TSK-009.5), the bundled
-#                                     HEIC decoders work
+#                                     HEIC decoders work, and an offline session makes no outbound connection and
+#                                     leaves no personal data in logs or caches (scripts/privacy-check.sh; TSK-009.8)
 #   ./scripts/macos-app.sh dmg        build, then make build/macos/Shogai-<version>-arm64.dmg (the app and a link to
 #                                     Applications, with its SHA256 beside it) and run the check on the app copied
 #                                     out of it, as dragging it to Applications does
@@ -433,6 +434,7 @@ check() {
 
   check_import "$own"
   check_native
+  "$ROOT/scripts/privacy-check.sh" "$tmp/Shogai.app"  # an offline session: traffic, ports, logs (TSK-009.8)
   check_download "$own"
 
   [ -z "$(find "$tmp/Shogai.app" -newer "$tmp/before" -print -quit)" ] || die "Something was written into the app."

@@ -32,6 +32,8 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
                                        # Python, heic2png, llama-server and Tauri window (scripts/macos-native.sh),
                                        # then run a copy with an empty environment and check it
 ./scripts/macos-app.sh dmg             # ... and build/macos/Shogai-<version>-arm64.dmg, checked from the DMG
+./scripts/privacy-check.sh             # offline session against build/macos/Shogai.app: no outbound connection,
+                                       # 127.0.0.1 only, no planted personal detail in logs/caches (part of check)
 ./scripts/release.sh                   # release gate: every test suite below, then the DMG built and checked with
                                        # every check; copies it to build/release (ad hoc signed: no Apple account yet)
 ```

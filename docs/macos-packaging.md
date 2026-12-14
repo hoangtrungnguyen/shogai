@@ -1,8 +1,8 @@
 # macOS packaging
 
 TSK-009.1 (bundler), TSK-009.2 (native programs), TSK-009.3 (the app window), TSK-009.4 (data folder, import,
-Gemini key), TSK-009.5 (model download) and TSK-009.6 (DMG and release gate; signing and notarization wait for the
-Apple Developer account) · run 2026-12-13/14 · Apple M4 (16 GB), macOS 15 (Darwin 24.3) · Shōgai 0.3.0
+Gemini key), TSK-009.5 (model download), TSK-009.6 (DMG and release gate; signing and notarization wait for the
+Apple Developer account) and TSK-009.8 (privacy and offline checks) · run 2026-12-13/14 · Apple M4 (16 GB), macOS 15 (Darwin 24.3) · Shōgai 0.3.0
 
 **Verdict:** ship the backend as an **embedded, relocatable CPython** (python-build-standalone, one pinned build) with the locked dependencies in its own `site-packages`, inside `Shogai.app`. It runs from a copy of the
 app with an empty environment, serves the UI and API from the bundle alone, listens on 127.0.0.1 only and writes
@@ -81,11 +81,13 @@ window hidden with `SHOGAI_APP_HIDDEN=1`, so a check does not take the screen). 
    738 MB download per check; skipped when they aren't there). The mirror cuts the connection after 100 MB: the app
    reports the failure, a retry resumes at byte 100,000,000, both files pass their SHA256, and the server then
    starts the model with vision. Every other app in the check gets a mirror where nothing listens;
-9. no file in the app changed; the bundled HEIC decoders work (below).
+9. no file in the app changed; the bundled HEIC decoders work (below);
+10. an offline session makes no outbound connection and leaves no planted personal detail in a log, a cache or a
+    crash report (`scripts/privacy-check.sh`, see "Privacy and offline").
 
 `./scripts/macos-app.sh dmg` runs the same check on the app copied out of the DMG, after checking that the DMG holds
 exactly the built app (`diff -r`) and a link to `/Applications`. A check this Mac cannot run (no downloaded model to
-use for 4 and 8, or under 1 GB free disk for 8) prints "Not checked: …" and the rest goes on; with
+use for 4, 8 and 10, or under 1 GB free disk for 8) prints "Not checked: …" and the rest goes on; with
 `SHOGAI_CHECK_ALL=1`, as `scripts/release.sh` sets it, it fails the run.
 
 This stands in for a Mac without Homebrew, Python, uv or Node. The clean macOS user account test is TSK-009.9.
@@ -307,6 +309,61 @@ model download, which needs 997 MB free beside the check's copies, so the gate s
 refuses to open the app until they allow it in System Settings ▸ Privacy & Security ▸ Open Anyway. Developer ID
 signing and notarization remove that step.
 
+## Privacy and offline (TSK-009.8)
+
+`./scripts/privacy-check.sh [Shogai.app]` (run by `macos-app.sh check`, so by the release gate) starts the app
+offline: `SHOGAI_OFFLINE=1`, every job on the local model, a fresh HOME, the window hidden. It runs a full session
+through the API with made-up details planted in it: a person, a note with a phone number and an e-mail address, a
+link, a photo with GPS, a broken HEIC photo, a voice memo and an advisor question. Run 2026-12-14 (3 min 18 s):
+
+- **No outbound connection.** `nettop -t external` (no root needed) records, every second, each process's
+  connections to anything but this Mac. `ps` every 0.2 s gives the app's process tree (the app, its Python server,
+  `llama-server`, `heic2png`); the window's WebKit networking process is the new one that holds the app's WebKit
+  cache open. None of them connected out, while nettop saw 31 other processes on the Mac do so. nettop lists a
+  connection only while it is open, so a quick request is caught by its process's external byte count instead: a
+  copy of the check that connected the relay client to `https://example.com` failed, naming the Python server and
+  the address. DNS lookups go through `mDNSResponder` and are not counted; the connection that follows one is.
+- **127.0.0.1 only.** The server and `llama-server` listen on 127.0.0.1, the app on nothing; the public page is off.
+- **What ran where.** The note, the photo and the chat ran on the local model. The voice memo and the link, which
+  only Gemini reads, were refused before anything was sent. The profile merge failed in both runs because the 0.8B
+  model's answer ran past 3,000 tokens: a quality issue for the local model, not a privacy one.
+- **No personal data outside the data folder.** Every planted detail was searched for, in UTF-8 and UTF-16, in:
+  - everything the app wrote outside its data folder (its log, temporary files, WebKit's cache and storage for the
+    app);
+  - the logs inside the data folder (`local-llm.log`, `token_usage.csv`);
+  - macOS's log of the app's processes (about 670 entries a run; macOS shows the variable parts of its own entries as
+    `<private>`);
+  - crash reports (a crash during the session fails the check).
+
+  None were found. A build from before the fixes below fails this check: it logs the broken photo's name.
+
+Found and fixed:
+
+| Found | Fix |
+|---|---|
+| WebKit kept copies of photos the window showed in `~/Library/Caches/app.shogai.Shogai`, under URLs that name the person (2 records from earlier use), out of reach of backups and deletion | every `/api` answer is sent with `Cache-Control: no-store` |
+| Log lines named people. The backend: a HEIC that failed to convert (its file name, and heic2png's message with the path `people/<slug>/media/…`), a profile that failed to link (its slug), a failed preview. The app: a download's file name, and after a reload the page's path (`/people/<slug>`) | these lines give no file name or path: the folder a download went to, the server a page came from |
+| An exception's message can quote what failed: a line of a note, a model's answer, a name | the app's log (`SHOGAI_DESKTOP`) shows each traceback with its frames and exception types, and each message only as its length. Exceptions nothing catches go the same way |
+| A remote image in a note (a tracking pixel, a photo linked from the web) would load each time its profile is opened, offline mode or not | the UI page's Content-Security-Policy lets it load only from its own server (and the `data:` and `blob:` URLs it makes itself); links still open in the browser. Checked in a browser on every page: nothing was refused but a test image and a fetch from example.com |
+
+Checked, nothing to change:
+- **Crash reports** (`~/Library/Logs/DiagnosticReports/*.ips`) hold the program's path, its stack frames and the
+  libraries it loaded: no memory, arguments or environment.
+- **The Gemini key** never appears in the app's arguments: it reaches `security` on its standard input. A test checks
+  that saving and removing it never logs it.
+- **Other logs:** `llama-server` logs timings and token counts, not prompts. `token_usage.csv` holds counts and
+  error messages; the import report gives counts and folders.
+- **Preferences:** the app's preference file holds only where the Import Data Folder panel last opened.
+
+Left as they are:
+- **Saved chats** are in WebKit's storage, `~/Library/WebKit/app.shogai.Shogai`, outside the data folder (below).
+- **WebKit ignores HOME.** It keeps the window's cache and storage in the user's own `~/Library`, even when the app
+  is started with another HOME. Checks therefore leave cache records of the UI's files there, and the privacy check
+  scans there for the files its session wrote.
+- **No offline switch in the app.** `SHOGAI_OFFLINE` reaches the app only through the environment:
+  `open --env SHOGAI_OFFLINE=1 /Applications/Shogai.app`. Without a Gemini key nothing goes to Gemini anyway.
+  Offline mode leaves a connected relay running, as the README says.
+
 ## Not in the bundle yet
 
 | Item | Subtask |
@@ -316,6 +373,8 @@ signing and notarization remove that step.
 | A way to turn the public page on in the app (off unless `SHOGAI_PUBLIC_PORT` is set) | open |
 | Developer ID signing (`SHOGAI_SIGN_IDENTITY`; the hardened runtime and the microphone entitlement come with it) and notarization (`notarytool`, then stapling the DMG): need the Apple Developer account. Whether Python needs entitlements under the hardened runtime is checked then. Bundle id `app.shogai.Shogai` is a placeholder, and changing it later loses what WebKit keeps for the window (saved chats) | TSK-009.6, account |
 | zlib-ng's licence text, named by python-build-standalone but missing from its archive | open |
+| A switch for offline mode in the app (today `open --env SHOGAI_OFFLINE=1 /Applications/Shogai.app`); its "Offline mode is on" message still points to `backend/.env` | open |
+| Saved chats live in WebKit's storage (`~/Library/WebKit/app.shogai.Shogai`), outside the data folder: not in backups or imports, and not deleted with a person | open |
 
 ## Local model for the package
 

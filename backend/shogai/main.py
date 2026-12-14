@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import heic, model_choices, usage
+from . import heic, model_choices, privacy, usage
 from .local_runner import LocalRunner, RunnerError
 from .model_download import DownloadError
 from .advisor import Advisor
@@ -253,6 +253,7 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(privacy.NoStoreMiddleware)  # no disk cache keeps a copy of personal data (privacy.py)
 
     @app.exception_handler(NotFound)
     async def _not_found(_: Request, exc: NotFound):
@@ -528,7 +529,7 @@ def create_app(
                 png = await heic.preview(path, settings.data_dir / ".cache" / "previews" / slug, settings)
                 return FileResponse(png, media_type="image/png")
             except heic.HeicError as exc:
-                logging.getLogger("shogai").warning("No PNG preview for %s: %s", path.name, exc)
+                logging.getLogger("shogai").warning("No PNG preview for a HEIC photo: %s", exc)
         return FileResponse(path)
 
     @app.delete("/api/people/{slug}/media/{name}")
@@ -835,14 +836,16 @@ def create_app(
         if (dist / "assets").is_dir():
             app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 
+        page_headers = {"Content-Security-Policy": privacy.CONTENT_SECURITY_POLICY}  # loads from here only
+
         @app.get("/{full_path:path}", include_in_schema=False)
         async def spa(full_path: str):
             if full_path.startswith("api/"):
                 raise HTTPException(404, "Not found")
             candidate = (dist / full_path).resolve()
             if full_path and candidate.is_file() and dist.resolve() in candidate.parents:
-                return FileResponse(candidate)
-            return FileResponse(dist / "index.html")
+                return FileResponse(candidate, headers=page_headers)
+            return FileResponse(dist / "index.html", headers=page_headers)
 
     return app
 
@@ -880,7 +883,11 @@ def run() -> None:
 
     settings = load_settings()
     _exit_with_parent()
-    # The app (SHOGAI_DESKTOP) logs no request lines, which name people (/api/people/<name>), and does not wait
-    # for the UI's open event streams on quit: its window is already gone.
+    # The app (SHOGAI_DESKTOP) logs no request lines, which name people (/api/people/<name>), nor exception messages,
+    # which can quote a note (privacy.py); and it does not wait for the UI's open event streams on quit: its window
+    # is already gone.
+    if settings.desktop:
+        privacy.log_uncaught_exceptions()
     uvicorn.run("shogai.main:app", host=settings.host, port=settings.port, access_log=not settings.desktop,
+                log_config=privacy.app_log_config() if settings.desktop else uvicorn.config.LOGGING_CONFIG,
                 timeout_graceful_shutdown=5 if settings.desktop else None)

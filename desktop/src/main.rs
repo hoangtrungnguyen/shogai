@@ -432,6 +432,17 @@ fn download_path(suggested: &Path) -> PathBuf {
     path
 }
 
+/// The log line for a download: the folder only. The file's name can be a person's (a photo, a note), and the log
+/// holds no personal data (TSK-009.8).
+fn download_note(path: &Path) -> String {
+    format!("Download into {}.", path.parent().unwrap_or(Path::new("?")).display())
+}
+
+/// Where a page came from, for the log: the server, not the page, whose path can name a person (/people/<slug>).
+fn page_origin(url: &Url) -> String {
+    format!("{}/", url.origin().ascii_serialization())
+}
+
 /// The menu bar: the standard items, and in File the data folder's.
 fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let sep = || PredefinedMenuItem::separator(app);
@@ -594,7 +605,7 @@ fn main() {
                     match event {
                         DownloadEvent::Requested { url, destination } => {
                             *destination = download_path(destination);
-                            log(format!("Download to {}.", destination.display()));
+                            log(download_note(destination));
                             downloads.lock().unwrap().push((url, destination.clone()));
                         }
                         DownloadEvent::Finished { url, success, .. } => {
@@ -612,7 +623,7 @@ fn main() {
                 })
                 .on_page_load(move |_window, payload| {
                     if payload.event() == PageLoadEvent::Finished && payload.url().scheme() == "http" {
-                        log(format!("UI loaded from {}.", payload.url()));
+                        log(format!("UI loaded from {}.", page_origin(payload.url())));
                     }
                 })
                 .build()?;
@@ -664,6 +675,14 @@ mod tests {
         assert!(!ok("http://localhost:47800/")); // another origin: its saved chats would differ
         assert!(!ok("https://calendar.google.com/calendar/render"));
         assert!(!ok("file:///etc/hosts"));
+    }
+
+    #[test]
+    fn log_lines_name_no_one() {
+        let page = Url::parse("http://127.0.0.1:47800/people/quillon-brevaszky?tab=media").unwrap();
+        assert_eq!(page_origin(&page), "http://127.0.0.1:47800/");
+        let note = download_note(Path::new("/Users/me/Downloads/Quillon Brevaszky (2).md"));
+        assert_eq!(note, "Download into /Users/me/Downloads.");
     }
 
     #[test]
