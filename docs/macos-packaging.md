@@ -1,7 +1,7 @@
 # macOS packaging
 
-TSK-009.1 (bundler), TSK-009.2 (native programs) and TSK-009.3 (the app window) · run 2026-12-13 · Apple M4 (16 GB),
-macOS 15 (Darwin 24.3) · Shōgai 0.3.0
+TSK-009.1 (bundler), TSK-009.2 (native programs), TSK-009.3 (the app window) and TSK-009.4 (data folder, import,
+Gemini key) · run 2026-12-13/14 · Apple M4 (16 GB), macOS 15 (Darwin 24.3) · Shōgai 0.3.0
 
 **Verdict:** ship the backend as an **embedded, relocatable CPython** (python-build-standalone, the build uv
 installs) with the locked dependencies in its own `site-packages`, inside `Shogai.app`. It runs from a copy of the
@@ -69,7 +69,12 @@ window hidden with `SHOGAI_APP_HIDDEN=1`, so a check does not take the screen). 
    `llama-server` (not Homebrew's) on 127.0.0.1, which loads Qwen3.5-0.8B on Metal and answers;
 5. SIGTERM (the same path as Cmd+Q) quits the app within 2 s with the server and `llama-server` stopped and nothing
    left listening; after `kill -9` of the app, its server stops by itself within 2 s;
-6. no file in the app changed; the bundled HEIC decoders work (below).
+6. without `SHOGAI_DATA_DIR`, the data is in `~/Library/Application Support/Shogai/data`, that folder and its parent
+   readable only by you; an import is refused while the server runs;
+7. an import of a small source checkout (two people, a 2 MB photo, a cache) through the bundled Python backs up the
+   app's data first (archive mode 600, holding the old profile), leaves a copy `diff -r` finds identical, without the
+   cache, and the app then lists the two people;
+8. no file in the app changed; the bundled HEIC decoders work (below).
 
 This stands in for a Mac without Homebrew, Python, uv or Node. The clean macOS user account test is TSK-009.9.
 
@@ -129,8 +134,8 @@ pass, on the build and on the copied app. `SHOGAI_SIGN_IDENTITY` chooses the ide
   the public page off unless `SHOGAI_PUBLIC_PORT` is set, and `SHOGAI_DESKTOP=1`. Port **47800**, fixed: WebKit keeps
   the UI's saved Advisor and Review chats per origin, so a new port each launch would hide them. If another program
   holds 47800, a free port is used for that run and the log says so. Data: `SHOGAI_DATA_DIR`, else
-  `~/Library/Application Support/Shogai` (the location proposed in TSK-009; importing an existing `data/` is
-  TSK-009.4). Log: `~/Library/Logs/Shogai/shogai.log`, the previous run's kept as `shogai.previous.log`.
+  `~/Library/Application Support/Shogai/data` (TSK-009.4, below). Log: `~/Library/Logs/Shogai/shogai.log`, the
+  previous run's kept as `shogai.previous.log`.
 - **Shows the UI** in a window: a start page from the binary until `/api/health` answers, then the backend's own
   page, so the UI is the same as in a browser. If the server does not start or stops, the window says so and names
   the log. Pages of other sites, `target="_blank"` links and `window.open` go to the default browser; downloads go
@@ -171,11 +176,61 @@ build fails if a crate is GPL or LGPL only.
 
 The app is now 199 MB (the executable 10.5 MB).
 
+## Data folder, import and Gemini key (TSK-009.4)
+
+```
+~/Library/Application Support/Shogai/     mode 700, created by the app
+  data/        the Markdown database (SHOGAI_DATA_DIR overrides), mode 700
+  backups/     <UTC time>-before-import.tar.gz, mode 600 (SHOGAI_BACKUP_PATH overrides)
+```
+
+- **Outside the app**, so replacing or reinstalling `Shogai.app` leaves it alone. Time Machine backs up
+  `~/Library/Application Support`; `data/.cache` (image previews, rebuilt on demand) is left out of the app's own
+  backups and imports. Nothing in it is synced to iCloud, unlike `~/Documents`.
+- **One server per data folder.** The app's server holds `data/.shogai.lock` (an `flock`) while it runs; an import and
+  a second copy of the app on the same folder are refused. From source, servers take no lock: running `local.sh`
+  beside Docker on the same `data/` still works as before.
+- **File ▸ Import Data Folder…** asks for a folder (a source checkout or its `data/`; anything without `people/` is
+  refused), says how many people come in and how many are replaced, and on Import stops the server, runs
+  `python -m shogai import FOLDER`, starts the server again and reports. The window says "Importing your data…"
+  meanwhile. The import (`backend/shogai/datafolder.py`):
+  1. refuses the app's own folder, a folder inside it, and a backups folder inside the source;
+  2. checks free space (copy plus backup, when on the same disk) before changing anything;
+  3. archives the current data, if it has any file, and reads the archive back (every name and size);
+  4. copies the folder beside the data folder and compares every file with its original (size and SHA-256, links by
+     target);
+  5. swaps the copy in with one rename and deletes the replaced folder, which the archive holds.
+
+  A failure at any step leaves the data as it was. Archives have `scripts/docker.sh`'s names and layout, so
+  `./scripts/docker.sh restore` reads them. With this repository's `data/` (223 people, 1,713 files, 350 MB) the
+  import took 4 s; a backup of a folder that size takes 13 s (342 MB: photos and videos do not compress).
+  `python -m shogai backup` makes one by hand. **File ▸ Show Data in Finder** opens the folder.
+- **Gemini key.** From source it stays `GEMINI_API_KEY` in `backend/.env`. The app has no `.env`, and the data folder
+  is the wrong place for a key (backups and imports copy it), so the Models page shows a key field in the app, and the
+  key goes to the login keychain (service `Shogai`, account `GEMINI_API_KEY`, label "Shōgai: Gemini API key"). It
+  applies at once, no restart; Remove takes it out again. The page shows only the key's last four characters.
+  - The keychain is reached through `/usr/bin/security`, so the item belongs to that Apple program: the app reads it
+    back without a prompt, whatever its own signature (it changes with every ad hoc build). The key is never on a
+    command line, where other programs of the user could read it: `security -i` takes the command on standard input,
+    and only keys of letters, digits and `-_.` (20 to 256 of them) are accepted.
+  - `security -i` reports a write's success even when it went elsewhere, so a key counts as saved only once it reads
+    back. (Found while testing: `security -i` ignores a keychain path given at the end of the command and writes to
+    the default keychain.)
+  - The keychain belongs to the macOS user, not to `HOME`: the app check, which runs with an empty HOME, still reads
+    the builder's keychain (and finds no Shōgai item). The check therefore does not write keys; the tests use a fake
+    `security`.
+  - Messages that pointed at `backend/.env` point at the Models page in the app.
+
+Not yet tried by hand: the menu, the folder picker and the sheets around the import, and saving a real key from the
+Models page into the keychain (the parts above them are covered by the check and the tests). Belongs with the
+TSK-009.3 items in the TSK-009.9 checklist.
+
 ## Not in the bundle yet
 
 | Item | Subtask |
 |---|---|
-| Data folder: confirm `~/Library/Application Support/Shogai` (the app's default since TSK-009.3), import an existing `data/` with a backup first; the Gemini key without `backend/.env` (the app has none, so Gemini is off) | TSK-009.4 |
+| Confirm the data location (`~/Library/Application Support/Shogai/data`) and whether beta users bring their own Gemini key or run local-only | owner |
+| Pruning old backups (each import adds one; `scripts/docker.sh` keeps 20) | open |
 | A way to turn the public page on in the app (off unless `SHOGAI_PUBLIC_PORT` is set) | open |
 | Model download on first launch; `local-llm.sh ensure` needs `python3`, which a clean Mac lacks, so the app must use `serve` | TSK-009.5 |
 | Developer ID signing (`SHOGAI_SIGN_IDENTITY`; the hardened runtime and the microphone entitlement come with it), notarization, DMG; bundle id `app.shogai.Shogai` is a placeholder, and changing it later loses what WebKit keeps for the window (saved chats). The bundle is assembled by `scripts/macos-app.sh`, not Tauri's bundler: whether that bundler can hold the Python tree is open | TSK-009.6 |

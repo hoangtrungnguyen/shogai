@@ -76,6 +76,9 @@ export const api = {
   /** (Re)start the local model with a context window of this many tokens. */
   startLocalModel: (context: number) => request<ModelsInfo>("/api/models/local/start", json("POST", { context })),
   stopLocalModel: () => request<ModelsInfo>("/api/models/local/stop", { method: "POST" }),
+  // The Mac app keeps the Gemini key in the keychain; from source it is GEMINI_API_KEY in backend/.env.
+  setGeminiKey: (key: string) => request<ModelsInfo>("/api/models/gemini-key", json("PUT", { key })),
+  removeGeminiKey: () => request<ModelsInfo>("/api/models/gemini-key", { method: "DELETE" }),
   usage: (limit = 200, since?: string) =>
     request<UsageSummary>(`/api/usage?limit=${limit}${since ? `&since=${encodeURIComponent(since)}` : ""}`),
   people: () => request<PersonSummary[]>("/api/people"),

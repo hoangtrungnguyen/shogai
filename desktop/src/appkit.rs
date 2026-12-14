@@ -1,4 +1,5 @@
-//! Two things Tauri leaves out on macOS that Shōgai needs, added to the Objective-C classes wry and tao register:
+//! Three things Tauri leaves out on macOS that Shōgai needs. The first two are added to the Objective-C classes wry
+//! and tao register:
 //!
 //! - JavaScript `alert()`, `confirm()` and `prompt()`. wry implements none of WebKit's panels for them, so in its
 //!   window `confirm()` returns false at once and every "Delete …?" in the UI would silently do nothing. Here they
@@ -7,8 +8,12 @@
 //!   request, which tao does not answer: the app would vanish with the server still running. Here the app answers
 //!   "later", hides its window, lets `on_quit` stop the server (running jobs get to finish), and quits once
 //!   `finish_quit` is called.
+//! - Native sheets for File > Import Data Folder…: a folder picker, a question and a message (`choose_folder`, `ask`,
+//!   `tell`).
 
+use std::cell::Cell;
 use std::ffi::{CStr, c_void};
+use std::path::PathBuf;
 use std::ptr;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -18,8 +23,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, ffi, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationTerminateReply, NSModalResponse, NSTextField,
-    NSWindow,
+    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationTerminateReply, NSModalResponse, NSOpenPanel,
+    NSTextField, NSWindow,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
@@ -140,6 +145,76 @@ fn show_panel(
         }
         _ => answered(alert.runModal()),
     }
+}
+
+// ------------------------------------------------------------------------------------------- File menu sheets
+
+const MODAL_OK: NSModalResponse = 1; // NSModalResponseOK
+
+/// The app's window while it is on screen: sheets attach to it (else they show as dialogs of their own).
+fn visible_window(mtm: MainThreadMarker) -> Option<Retained<NSWindow>> {
+    NSApplication::sharedApplication(mtm).windows().iter().find(|window| window.isVisible())
+}
+
+/// Asks for one folder, as a sheet on the window. `then` gets it, or None if cancelled. On the main thread.
+pub fn choose_folder(message: &str, prompt: &str, then: impl FnOnce(Option<PathBuf>) + 'static) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseFiles(false);
+    panel.setCanChooseDirectories(true);
+    panel.setAllowsMultipleSelection(false);
+    panel.setCanCreateDirectories(false);
+    panel.setMessage(Some(&NSString::from_str(message)));
+    panel.setPrompt(Some(&NSString::from_str(prompt)));
+    let then = Cell::new(Some(then));
+    let chosen = panel.clone();
+    let done = move |response: NSModalResponse| {
+        let folder = (response == MODAL_OK)
+            .then(|| chosen.URLs().firstObject())
+            .flatten()
+            .and_then(|url| url.path())
+            .map(|path| PathBuf::from(path.to_string()));
+        chosen.orderOut(None); // off screen before the next sheet
+        if let Some(then) = then.take() {
+            then(folder);
+        }
+    };
+    match visible_window(mtm) {
+        Some(window) => panel.beginSheetModalForWindow_completionHandler(&window, &RcBlock::new(done)),
+        None => done(panel.runModal()),
+    }
+}
+
+/// `message` and `details` with `buttons` (the first is the default; "Cancel" answers Escape), as a sheet on the
+/// window. `then` gets the index of the button pressed. On the main thread.
+fn alert(message: &str, details: &str, buttons: &[&str], then: impl FnOnce(usize) + 'static) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(message));
+    alert.setInformativeText(&NSString::from_str(details));
+    for title in buttons {
+        alert.addButtonWithTitle(&NSString::from_str(title));
+    }
+    let then = Cell::new(Some(then));
+    let done = move |response: NSModalResponse| {
+        if let Some(then) = then.take() {
+            then((response - NSAlertFirstButtonReturn).max(0) as usize);
+        }
+    };
+    match visible_window(mtm) {
+        Some(window) => alert.beginSheetModalForWindow_completionHandler(&window, Some(&RcBlock::new(done))),
+        None => done(alert.runModal()),
+    }
+}
+
+/// A question with `yes` and Cancel; `then(true)` if `yes` was pressed. On the main thread.
+pub fn ask(message: &str, details: &str, yes: &str, then: impl FnOnce(bool) + 'static) {
+    alert(message, details, &[yes, "Cancel"], move |button| then(button == 0));
+}
+
+/// A message with OK. From any thread.
+pub fn tell(message: String, details: String) {
+    on_main_thread(move |_| alert(&message, &details, &["OK"], |_| {}));
 }
 
 // ------------------------------------------------------------------------------------------------------- quitting

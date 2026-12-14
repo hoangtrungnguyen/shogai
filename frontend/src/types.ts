@@ -204,7 +204,14 @@ export interface LocalModelStatus {
 
 export interface ModelsInfo {
   jobs: ModelJob[];
-  gemini: { configured: boolean; model: string };
+  gemini: {
+    configured: boolean;
+    model: string;
+    key_source: "app" | "env" | null; // saved on the Models page (the Mac app's keychain), or GEMINI_API_KEY
+    key_hint: string | null; // the key's last four characters
+    key_editable: boolean; // the Mac app: the key is set on the Models page
+    key_error: string | null; // the keychain could not be read
+  };
   offline?: boolean; // SHOGAI_OFFLINE: jobs on the cloud fail until switched to local
   local: LocalModelStatus;
   always_gemini: string[];

@@ -6,24 +6,29 @@
 //! The window shows the backend's own page, http://127.0.0.1:47800/, so the UI is the same as in a browser. The port
 //! is fixed because WebKit keeps the UI's saved chats per origin; if another program holds it, a free port is used
 //! for that run. Links to other sites open in the default browser. Data: SHOGAI_DATA_DIR, else
-//! ~/Library/Application Support/Shogai. Log: ~/Library/Logs/Shogai/shogai.log (the previous run's is kept as
-//! shogai.previous.log).
+//! ~/Library/Application Support/Shogai/data, outside the app, so updates and reinstalls leave it alone; backups
+//! beside it in backups/ (SHOGAI_BACKUP_PATH). File > Import Data Folder… replaces the data with a copy of another
+//! data folder, after a backup (backend/shogai/datafolder.py). Log: ~/Library/Logs/Shogai/shogai.log (the previous
+//! run's is kept as shogai.previous.log).
 
 mod appkit;
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
-use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry};
 
 const APP_PORT: u16 = 47800;
 const START_TIMEOUT: Duration = Duration::from_secs(90);
@@ -63,11 +68,13 @@ fn timestamp() -> String {
 }
 
 /// Where the app's parts and files are.
+#[derive(Clone)]
 struct Paths {
     version: String,
     python: PathBuf,
     llama_server: PathBuf,
     data: PathBuf,
+    backups: PathBuf,
     log: PathBuf,
 }
 
@@ -82,15 +89,14 @@ impl Paths {
             .filter(|r| r.join("python").is_dir())
             .ok_or("Resources/python is missing: run the built app (./scripts/macos-app.sh), not this binary alone")?;
         let home = PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?);
-        let data = match env::var_os("SHOGAI_DATA_DIR").filter(|d| !d.is_empty()) {
-            Some(dir) => PathBuf::from(dir),
-            None => home.join("Library/Application Support/Shogai"),
-        };
+        let own = home.join("Library/Application Support/Shogai");
+        let chosen = |name: &str, default: PathBuf| env::var_os(name).filter(|d| !d.is_empty()).map_or(default, PathBuf::from);
         Ok(Paths {
             version: fs::read_to_string(resources.join("app/VERSION")).unwrap_or_default().trim().to_string(),
             python: resources.join("python/bin/python3"),
             llama_server: resources.join("app/bin/llama-server"),
-            data,
+            data: chosen("SHOGAI_DATA_DIR", own.join("data")),
+            backups: chosen("SHOGAI_BACKUP_PATH", own.join("backups")),
             log: home.join("Library/Logs/Shogai/shogai.log"),
         })
     }
@@ -120,29 +126,66 @@ fn pick_port() -> u16 {
     port
 }
 
-fn start_backend(paths: &Paths, port: u16, log_file: &File) -> Result<Child, String> {
-    fs::create_dir_all(&paths.data).map_err(|e| format!("cannot create {}: {e}", paths.data.display()))?;
-    let output = || log_file.try_clone().map(Stdio::from).map_err(|e| e.to_string());
+/// `python3 -m shogai <args>` from the bundle, for the app's data folder. Creates that folder (and the app's folder
+/// in Application Support) readable only by you: it holds personal data.
+fn python(paths: &Paths, args: &[&str]) -> Result<Command, String> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&paths.data)
+        .map_err(|e| format!("cannot create {}: {e}", paths.data.display()))?;
     let mut command = Command::new(&paths.python);
     // -I: ignore PYTHON* variables and the user's site-packages; -B: never write into the signed bundle;
     // -u: log lines reach the log file at once.
     command
         .args(["-I", "-B", "-u", "-m", "shogai"])
+        .args(args)
         .current_dir(&paths.data)
         .env("SHOGAI_DATA_DIR", &paths.data)
+        .env("SHOGAI_BACKUP_PATH", &paths.backups)
+        .env("SHOGAI_DESKTOP", "1")
+        .stdin(Stdio::null());
+    unblock_signals_in_child(&mut command);
+    Ok(command)
+}
+
+fn start_backend(paths: &Paths, port: u16, log_file: &File) -> Result<Child, String> {
+    let output = || log_file.try_clone().map(Stdio::from).map_err(|e| e.to_string());
+    let mut command = python(paths, &[])?;
+    command
         .env("SHOGAI_HOST", "127.0.0.1") // never another interface: port 8000's API has no login
         .env("SHOGAI_PORT", port.to_string())
-        .env("SHOGAI_DESKTOP", "1")
         .env("SHOGAI_PARENT_PID", std::process::id().to_string())
-        .stdin(Stdio::null())
         .stdout(output()?)
         .stderr(output()?)
         .process_group(0);
     if env::var_os("SHOGAI_PUBLIC_PORT").is_none() {
         command.env("SHOGAI_PUBLIC_PORT", "0"); // the public page stays off unless asked for
     }
-    unblock_signals_in_child(&mut command);
     command.spawn().map_err(|e| format!("cannot start {}: {e}", paths.python.display()))
+}
+
+/// Replaces the data folder with a copy of `folder` after backing it up (`python -m shogai import`; the server must
+/// be stopped). Returns whether it worked and what to tell the user.
+fn import_data(paths: &Paths, folder: &Path) -> (bool, String) {
+    log("Importing a data folder.");
+    let started = Instant::now();
+    let output = python(paths, &["import"]).and_then(|mut command| {
+        command.arg(folder).output().map_err(|e| format!("cannot start {}: {e}", paths.python.display()))
+    });
+    let (ok, message) = match output {
+        Ok(out) if out.status.success() => (true, String::from_utf8_lossy(&out.stdout).trim().to_string()),
+        Ok(out) => {
+            let error = String::from_utf8_lossy(&out.stderr);
+            let last = error.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("");
+            (false, if last.is_empty() { format!("Import failed ({}).", out.status) } else { last.to_string() })
+        }
+        Err(e) => (false, format!("Import failed: {e}")),
+    };
+    // Its messages give counts and folders, never a file or person's name.
+    log(format!("{} after {:.1} s: {}", if ok { "Imported" } else { "Not imported" }, started.elapsed().as_secs_f64(),
+                message.replace('\n', " ")));
+    (ok, message)
 }
 
 /// Whether the backend on `port` answers /api/health.
@@ -167,6 +210,14 @@ fn show_failure(app: &AppHandle, message: &str) {
     }
 }
 
+fn show_busy(app: &AppHandle, message: &str) {
+    let mut url = Url::parse(SPLASH).expect("valid URL");
+    url.set_fragment(Some(&format!("busy={}", encode(message))));
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.navigate(url);
+    }
+}
+
 fn encode(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
@@ -176,17 +227,53 @@ fn encode(text: &str) -> String {
         .collect()
 }
 
+/// What the window and the menu ask of the server's supervisor.
+enum Request {
+    Quit,
+    Import(PathBuf),
+}
+
+static IMPORTING: AtomicBool = AtomicBool::new(false);
+
 /// Runs the backend until a quit: shows its UI once it answers, a failure page if it does not start or stops, and on
-/// quit stops it (and any llama-server of this app left behind), then lets AppKit quit.
-fn supervise(app: AppHandle, mut backend: Child, port: u16, llama_server: PathBuf, quit: mpsc::Receiver<()>) {
-    let started = Instant::now();
-    let mut shown = false;
+/// quit stops it (and any llama-server of this app left behind), then lets AppKit quit. An import stops the backend,
+/// runs, and starts it again.
+fn supervise(app: AppHandle, paths: Paths, port: u16, log_file: File, requests: mpsc::Receiver<Request>) {
+    let launch = |app: &AppHandle| match start_backend(&paths, port, &log_file) {
+        Ok(child) => {
+            log(format!("Server starting (pid {}) on 127.0.0.1:{port}.", child.id()));
+            Some(child)
+        }
+        Err(e) => {
+            show_failure(app, &format!("Shōgai's server did not start: {e}"));
+            None
+        }
+    };
+    let mut backend = launch(&app);
+    let mut started = Instant::now();
+    let mut shown = backend.is_none();
     let mut exited: Option<ExitStatus> = None;
     loop {
-        match quit.recv_timeout(Duration::from_millis(if shown { 500 } else { 100 })) {
-            Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+        match requests.recv_timeout(Duration::from_millis(if shown { 500 } else { 100 })) {
+            Ok(Request::Quit) | Err(RecvTimeoutError::Disconnected) => break,
+            Ok(Request::Import(folder)) => {
+                show_busy(&app, "Importing your data…");
+                if let Some(child) = backend.as_mut() {
+                    if exited.is_none() {
+                        stop_backend(child);
+                    }
+                    stop_leftovers(child.id() as i32, &paths.llama_server);
+                }
+                let (ok, message) = import_data(&paths, &folder);
+                backend = launch(&app);
+                (started, shown, exited) = (Instant::now(), backend.is_none(), None);
+                IMPORTING.store(false, Ordering::SeqCst);
+                appkit::tell((if ok { "Import finished" } else { "Nothing was imported" }).into(), message);
+                continue;
+            }
             Err(RecvTimeoutError::Timeout) => {}
         }
+        let Some(backend) = backend.as_mut() else { continue };
         if exited.is_some() {
             continue;
         }
@@ -207,10 +294,12 @@ fn supervise(app: AppHandle, mut backend: Child, port: u16, llama_server: PathBu
             show_failure(&app, &format!("Shōgai's server did not answer within {} s.", START_TIMEOUT.as_secs()));
         }
     }
-    if exited.is_none() {
-        stop_backend(&mut backend);
+    if let Some(child) = backend.as_mut() {
+        if exited.is_none() {
+            stop_backend(child);
+        }
+        stop_leftovers(child.id() as i32, &paths.llama_server);
     }
-    stop_leftovers(backend.id() as i32, &llama_server);
     log("Stopped.");
     appkit::finish_quit();
 }
@@ -339,6 +428,104 @@ fn download_path(suggested: &Path) -> PathBuf {
     path
 }
 
+/// The menu bar: the standard items, and in File the data folder's.
+fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let sep = || PredefinedMenuItem::separator(app);
+    let shogai = Submenu::with_items(app, "Shōgai", true, &[
+        &PredefinedMenuItem::about(app, Some("About Shōgai"), None)?,
+        &sep()?,
+        &PredefinedMenuItem::services(app, None)?,
+        &sep()?,
+        &PredefinedMenuItem::hide(app, Some("Hide Shōgai"))?,
+        &PredefinedMenuItem::hide_others(app, None)?,
+        &PredefinedMenuItem::show_all(app, None)?,
+        &sep()?,
+        &PredefinedMenuItem::quit(app, Some("Quit Shōgai"))?,
+    ])?;
+    let file = Submenu::with_items(app, "File", true, &[
+        &MenuItem::with_id(app, "import", "Import Data Folder…", true, None::<&str>)?,
+        &MenuItem::with_id(app, "show-data", "Show Data in Finder", true, None::<&str>)?,
+        &sep()?,
+        &PredefinedMenuItem::close_window(app, None)?,
+    ])?;
+    let edit = Submenu::with_items(app, "Edit", true, &[
+        &PredefinedMenuItem::undo(app, None)?,
+        &PredefinedMenuItem::redo(app, None)?,
+        &sep()?,
+        &PredefinedMenuItem::cut(app, None)?,
+        &PredefinedMenuItem::copy(app, None)?,
+        &PredefinedMenuItem::paste(app, None)?,
+        &PredefinedMenuItem::select_all(app, None)?,
+    ])?;
+    let view = Submenu::with_items(app, "View", true, &[&PredefinedMenuItem::fullscreen(app, None)?])?;
+    let window = Submenu::with_items(app, "Window", true, &[
+        &PredefinedMenuItem::minimize(app, None)?,
+        &PredefinedMenuItem::maximize(app, None)?,
+    ])?;
+    Menu::with_items(app, &[&shogai, &file, &edit, &view, &window])
+}
+
+/// The data folder someone means by `folder`: itself, or its data/ when they picked a source checkout (as
+/// backend/shogai/datafolder.py's find_data).
+fn data_folder(folder: &Path) -> Option<PathBuf> {
+    [folder.to_path_buf(), folder.join("data")].into_iter().find(|f| f.join("people").is_dir())
+}
+
+fn people_in(folder: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(folder.join("people")) else { return 0 };
+    entries.flatten().filter(|e| e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.')).count()
+}
+
+fn people(n: usize) -> String {
+    if n == 1 { "1 person".into() } else { format!("{n} people") }
+}
+
+/// File > Import Data Folder…: pick a folder and confirm; the supervisor then stops the server, imports, starts it.
+fn ask_import(paths: &Paths, requests: &Sender<Request>) {
+    if IMPORTING.load(Ordering::SeqCst) {
+        appkit::tell("An import is running".into(), "Shōgai opens again when it is done.".into());
+        return;
+    }
+    let (paths, requests) = (paths.clone(), requests.clone());
+    let pick = "Choose a Shōgai data folder: the one with people/ in it (data/ in a source checkout or a Docker install).";
+    appkit::choose_folder(pick, "Import", move |folder| {
+        let Some(folder) = folder else { return };
+        let Some(source) = data_folder(&folder) else {
+            let details = format!("{} has no people folder. Choose the folder with people/ in it.", folder.display());
+            appkit::tell("Not a Shōgai data folder".into(), details);
+            return;
+        };
+        let own = paths.data.canonicalize().unwrap_or_else(|_| paths.data.clone());
+        let source = source.canonicalize().unwrap_or(source);
+        if source.starts_with(&own) || own.starts_with(&source) {
+            appkit::tell("That is Shōgai's own data folder".into(), "Choose the data folder to bring in.".into());
+            return;
+        }
+        let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let message = format!("Import {} from “{name}”?", people(people_in(&source)));
+        let now = people_in(&paths.data);
+        let replaced = if now == 0 {
+            "Shōgai has nobody yet, so nothing is replaced.".to_string()
+        } else {
+            format!(
+                "The {} now in Shōgai {} backed up first, then replaced. Backups are kept in {}.",
+                people(now),
+                if now == 1 { "is" } else { "are" },
+                paths.backups.display()
+            )
+        };
+        let details = format!(
+            "{replaced}\n\nQuit any other Shōgai that uses that folder (from source or Docker) first, so the copy is \
+             complete. Shōgai stops while it copies, and opens again when it is done."
+        );
+        appkit::ask(&message, &details, "Import", move |yes| {
+            if yes && !IMPORTING.swap(true, Ordering::SeqCst) {
+                let _ = requests.send(Request::Import(source));
+            }
+        });
+    });
+}
+
 fn main() {
     quit_on_signals();
     let paths = match Paths::find() {
@@ -355,18 +542,31 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let backend_log = log_file.try_clone().ok();
+    let backend_log = match log_file.try_clone() {
+        Ok(file) => file,
+        Err(e) => {
+            eprintln!("Shōgai: cannot share the log file: {e}");
+            std::process::exit(1);
+        }
+    };
     let _ = LOG.set(Mutex::new(log_file));
     log(format!("Shōgai {} starting; data in {}.", paths.version, paths.data.display()));
 
     let port = pick_port();
-    let backend = backend_log.ok_or("cannot share the log file".to_string()).and_then(|f| start_backend(&paths, port, &f));
-    let (quit_tx, quit_rx) = mpsc::channel::<()>();
+    let (requests, inbox) = mpsc::channel::<Request>();
+    let (menu_paths, menu_requests) = (paths.clone(), requests.clone());
     let hidden = env::var_os("SHOGAI_APP_HIDDEN").is_some_and(|v| v == "1"); // for scripts/macos-app.sh check
-    let llama_server = paths.llama_server.clone();
     let downloads: &'static Mutex<Vec<(Url, PathBuf)>> = Box::leak(Box::default());
 
     let app = tauri::Builder::default()
+        .menu(app_menu)
+        .on_menu_event(move |_app, event| match event.id().as_ref() {
+            "import" => ask_import(&menu_paths, &menu_requests),
+            "show-data" => {
+                let _ = Command::new("/usr/bin/open").arg(&menu_paths.data).spawn();
+            }
+            _ => {}
+        })
         .setup(move |app| {
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Shōgai")
@@ -414,24 +614,12 @@ fn main() {
                 .build()?;
             let _ = window.with_webview(|webview| appkit::add_js_dialogs(webview.inner()));
             if let Err(e) = appkit::handle_quit(move || {
-                let _ = quit_tx.send(());
+                let _ = requests.send(Request::Quit);
             }) {
                 log(format!("Quit handling not installed: {e}"));
             }
             let handle = app.handle().clone();
-            match backend {
-                Ok(child) => {
-                    log(format!("Server starting (pid {}) on 127.0.0.1:{port}.", child.id()));
-                    thread::spawn(move || supervise(handle, child, port, llama_server, quit_rx));
-                }
-                Err(e) => {
-                    show_failure(&handle, &format!("Shōgai's server did not start: {e}"));
-                    thread::spawn(move || {
-                        let _ = quit_rx.recv();
-                        appkit::finish_quit();
-                    });
-                }
-            }
+            thread::spawn(move || supervise(handle, paths, port, backend_log, inbox));
             Ok(())
         })
         .on_window_event(|_window, event| {

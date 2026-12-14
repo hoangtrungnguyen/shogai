@@ -5028,6 +5028,22 @@ mark.hl {
   margin-top: 6px;
 }
 
+.models-key input {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: 14px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  outline: none;
+}
+
+.models-key input:focus {
+  border-color: var(--shu);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--shu) 15%, transparent);
+}
+
 .models-log {
   margin-top: 10px;
   align-items: flex-start;

@@ -55,6 +55,20 @@ def offline_message(service: str) -> str:
             "Models page, or turn offline mode off in backend/.env and restart.")
 
 
+def missing_key_message(in_app: bool) -> str:
+    """The error for a Gemini call without a key: the macOS app (`in_app`) keeps its key on the Models page, a source
+    checkout in backend/.env."""
+    if in_app:
+        return "No Gemini API key yet: add yours on the Models page, or switch the job to Local there."
+    return "GEMINI_API_KEY is not set. Add it to backend/.env and restart the server."
+
+
+def rejected_key_message(code: object) -> str:
+    if _env_bool("SHOGAI_DESKTOP", False):
+        return f"Gemini rejected the API key ({code}). Check the key on the Models page."
+    return f"Gemini rejected the API key ({code}). Check GEMINI_API_KEY in backend/.env."
+
+
 def _provider(name: str, default: str) -> str:
     value = _env(name, default).lower()
     if value not in PROVIDERS:
@@ -130,6 +144,10 @@ class Settings:
     # Choices saved on the Models page (shogai.model_choices.ModelChoices); they win over the environment.
     # Shared by every copy of these settings, so a switch applies at once without a restart.
     choices: Any = field(default=None, compare=False, repr=False)
+    # The macOS app's Gemini key, saved on the Models page into the keychain (shogai.keychain.AppKeys); it wins over
+    # GEMINI_API_KEY. Shared like `choices`, so a new key applies at once. None outside the app.
+    app_keys: Any = field(default=None, compare=False, repr=False)
+    backup_dir: Path | None = None  # SHOGAI_BACKUP_PATH; None means backups/ beside the data folder's project
 
     def with_overrides(self, **kwargs) -> "Settings":
         return replace(self, **kwargs)
@@ -153,6 +171,24 @@ class Settings:
         if job not in LOCAL_JOBS:
             return "gemini"
         return dict(self.provider_overrides).get(job, self.provider)
+
+    @property
+    def gemini_key(self) -> str | None:
+        """The Gemini API key in use: the one saved in the app, else GEMINI_API_KEY."""
+        saved = self.app_keys.gemini if self.app_keys is not None else None
+        return saved or self.gemini_api_key
+
+    @property
+    def gemini_key_source(self) -> str | None:
+        """"app" (saved on the Models page), "env" (GEMINI_API_KEY) or None."""
+        if self.app_keys is not None and self.app_keys.gemini:
+            return "app"
+        return "env" if self.gemini_api_key else None
+
+    @property
+    def backups(self) -> Path:
+        """Where `python -m shogai import` and `backup` put their archives (scripts/docker.sh uses the same)."""
+        return self.backup_dir or PROJECT_DIR / "backups"
 
     def uses_local(self, job: str) -> bool:
         return self.provider_for(job) == "local"
@@ -206,6 +242,7 @@ def load_settings() -> Settings:
         offline=_env_bool("SHOGAI_OFFLINE", False),
         desktop=_env_bool("SHOGAI_DESKTOP", False),
         local_autostart=_env("SHOGAI_LOCAL_LLM_AUTOSTART", "auto").lower(),
+        backup_dir=_resolve_dir(backups) if (backups := _env("SHOGAI_BACKUP_PATH", "")) else None,
         brave_search_key=os.environ.get("BRAVE_SEARCH_API_KEY", "").strip() or None,
         tavily_key=os.environ.get("TAVILY_API_KEY", "").strip() or None,
         searxng_url=os.environ.get("SHOGAI_SEARXNG_URL", "").strip() or None,

@@ -17,10 +17,10 @@ libc = "0.2"
 # AppKit pieces Tauri leaves out (src/appkit.rs); the versions wry itself uses.
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSGeometry", "NSArray"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSGeometry", "NSArray", "NSURL"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
   "std", "block2", "NSAlert", "NSApplication", "NSResponder", "NSWindow", "NSView", "NSControl", "NSTextField",
-  "NSRunningApplication", "NSGraphics",
+  "NSRunningApplication", "NSGraphics", "NSPanel", "NSSavePanel", "NSOpenPanel",
 ] }
 
 [build-dependencies]

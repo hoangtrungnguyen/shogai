@@ -28,12 +28,14 @@ from . import heic, model_choices, usage
 from .local_runner import LocalRunner, RunnerError
 from .advisor import Advisor
 from .analyzers import Analyzer, Item
-from .config import BUILD_COMMIT, BUILD_DATE, LOCAL_JOBS, VERSION, Settings, load_settings, offline_message
+from .config import (BUILD_COMMIT, BUILD_DATE, LOCAL_JOBS, VERSION, Settings, load_settings, missing_key_message,
+                     offline_message)
 from .corrections import ConflictError, Corrector
 from .gemini import GeminiService, friendly_error
 from .graph import build_graph, link_people
 from .ingest import IngestError, IngestPipeline, IngestRequest, detect_kind, link_kind
 from .jobs import JobManager
+from .keychain import AppKeys, KeychainError
 from .observations import ObservationItem, corrected_on, parse_observations
 from .library import Library
 from .properties import migrate_properties
@@ -123,6 +125,10 @@ class LocalStartBody(BaseModel):
     context: int
 
 
+class GeminiKeyBody(BaseModel):
+    key: str = Field(max_length=1000)
+
+
 class ReviewRequest(BaseModel):
     messages: list[ChatMessage]
     sources: list[str] = []  # the source ids under review (those a consume just added)
@@ -183,6 +189,8 @@ def create_app(
     if settings.choices is None:  # the Models page's choices; every component shares this settings object
         settings = settings.with_overrides(
             choices=model_choices.ModelChoices(settings.data_dir / model_choices.CHOICES_FILE))
+    if settings.desktop and settings.app_keys is None:  # the macOS app keeps its Gemini key in the keychain
+        settings = settings.with_overrides(app_keys=AppKeys())
     store = Store(settings.data_dir)
     migrated = migrate_properties(store)
     if migrated["upgraded"]:
@@ -276,7 +284,7 @@ def create_app(
         if settings.offline:
             raise HTTPException(503, offline_message("Gemini"))
         if not gem.configured:
-            raise HTTPException(503, "GEMINI_API_KEY is not configured. Add it to backend/.env and restart.")
+            raise HTTPException(503, missing_key_message(settings.app_keys is not None))
 
     # ----------------------------------------------------------------- health
     @app.get("/api/health")
@@ -331,6 +339,34 @@ def create_app(
             await run_in_threadpool(runner.stop)
         except RunnerError as exc:
             raise HTTPException(409, str(exc)) from exc
+        return await model_choices.snapshot(settings, runner)
+
+    def app_keys() -> AppKeys:
+        if settings.app_keys is None:
+            raise HTTPException(404, "From source, the Gemini key is GEMINI_API_KEY in backend/.env; the Mac app keeps "
+                                     "its key on this page.")
+        return settings.app_keys
+
+    @app.put("/api/models/gemini-key", summary="Mac app: save the Gemini API key in the keychain")
+    async def put_gemini_key(body: GeminiKeyBody):
+        keys = app_keys()
+        try:
+            await run_in_threadpool(keys.set_gemini, body.key)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except KeychainError as exc:
+            raise HTTPException(500, str(exc)) from exc
+        logging.getLogger("shogai").warning("Gemini API key saved in the keychain.")
+        return await model_choices.snapshot(settings, runner)
+
+    @app.delete("/api/models/gemini-key", summary="Mac app: remove the Gemini API key from the keychain")
+    async def delete_gemini_key():
+        keys = app_keys()
+        try:
+            await run_in_threadpool(keys.remove_gemini)
+        except KeychainError as exc:
+            raise HTTPException(500, str(exc)) from exc
+        logging.getLogger("shogai").warning("Gemini API key removed from the keychain.")
         return await model_choices.snapshot(settings, runner)
 
     @app.delete("/api/models", summary="Forget the switches: every job follows .env again")

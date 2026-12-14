@@ -9,7 +9,9 @@
 #   ./scripts/macos-app.sh check      build, then run a copy of the app with an empty environment and check it: its
 #                                     server answers on 127.0.0.1 only and its window loads the UI, it starts the
 #                                     local model when a job uses it (if downloaded) and stops both on quit, its
-#                                     server stops if the app is killed, the bundled HEIC decoders work
+#                                     server stops if the app is killed, its data folder is in Application Support
+#                                     and an import backs it up and copies another one in exactly (TSK-009.4), the
+#                                     bundled HEIC decoders work
 #
 # Layout: Contents/Resources/python is a relocatable CPython (python-build-standalone, as uv installs it) with the
 # dependencies of backend/uv.lock in its site-packages; Contents/Resources/app mirrors the repository (backend/shogai,
@@ -33,7 +35,7 @@ die() { echo "$*" >&2; exit 1; }
 MODE="${1:-build}"
 case "$MODE" in
   build | check) ;;
-  -h | --help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h | --help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) die "Unknown mode '$MODE' (use: build, check)" ;;
 esac
 
@@ -312,8 +314,21 @@ check() {
   app_log | grep -q "Server stopped after" || { app_log | tail -20 >&2; die "The app did not stop its server cleanly."; }
   echo "Quit within $((SECONDS - start + 1)) s: server$([ -z "$llama" ] || echo " and local model") stopped, nothing left running."
 
+  # The default data folder (TSK-009.4): outside the app, readable only by you, locked while the server runs.
+  local own="$tmp/home/Library/Application Support/Shogai" data
+  start_app SHOGAI_DATA_DIR=
+  data="$(cd "$own/data" && pwd -P)"
+  curl -fsS "$base/api/health" | grep -qF "\"data_dir\":\"$data\"" || die "The server does not use $own/data."
+  for dir in "$own" "$own/data"; do
+    [ "$(stat -f %Lp "$dir")" = 700 ] || die "$dir is readable by others ($(stat -f %Lp "$dir"))."
+  done
+  echo "Data folder: ~/Library/Application Support/Shogai/data, readable only by you."
+  make_source "$tmp/src/data"
+  import_data "$tmp/src" > "$tmp/import.log" 2>&1 && die "An import ran while the server was using the data folder."
+  grep -q "Another Shōgai is using" "$tmp/import.log" || { cat "$tmp/import.log" >&2; die "Wrong refusal."; }
+  echo "An import is refused while the server runs."
+
   # Killed outright (a crash): its server notices and stops by itself.
-  start_app
   server="$(listening "$port")"
   start=$SECONDS
   { kill -9 "$app_pid" && wait "$app_pid"; } 2> /dev/null || true
@@ -321,10 +336,57 @@ check() {
   echo "Killed with -9: the server stopped by itself within $((SECONDS - start + 1)) s."
   app_pid=""
 
+  check_import "$own"
+
   [ -z "$(find "$tmp/Shogai.app" -newer "$tmp/before" -print -quit)" ] || die "Something was written into the app."
   echo "Wrote nothing into the bundle."
   check_native
   echo "Check passed."
+}
+
+# import_data FOLDER: what File > Import Data Folder… runs once the server has stopped, with the copied app's Python.
+import_data() {
+  (cd "$tmp/home" && env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 TMPDIR="$tmp" \
+    SHOGAI_DATA_DIR="$tmp/home/Library/Application Support/Shogai/data" \
+    SHOGAI_BACKUP_PATH="$tmp/home/Library/Application Support/Shogai/backups" SHOGAI_DESKTOP=1 \
+    "$tmp/Shogai.app/Contents/Resources/python/bin/python3" -I -B -u -m shogai import "$1")
+}
+
+# make_source DIR: a small data folder of 2 people, as a source checkout's data/ would be.
+make_source() {
+  mkdir -p "$1/people/an/sources" "$1/people/bao" "$1/settings" "$1/.cache/previews"
+  echo "# An" > "$1/people/an/profile.md"
+  echo "a note" > "$1/people/an/sources/note.md"
+  printf '# B\xe1\xba\xa3o Y\xe1\xba\xbfn\n' > "$1/people/bao/profile.md"
+  head -c 2000000 /dev/urandom > "$1/people/bao/photo.jpg"
+  echo '{"text": "gemini"}' > "$1/settings/models.json"
+  echo "preview" > "$1/.cache/previews/p.jpg"
+}
+
+# Import a source checkout ($tmp/src, from make_source) into the app's data folder (OWN/data): the data there is
+# backed up first, the copy matches the original file for file, and the app then shows the imported people.
+check_import() {
+  local own="$1" report archive
+  mkdir -p "$own/data/people/old-friend"
+  echo "# Old friend" > "$own/data/people/old-friend/profile.md"
+
+  report="$(import_data "$tmp/src")" || die "The import failed: $report"
+  case "$report" in "Imported 2 people"*) ;; *) die "Unexpected import report: $report" ;; esac
+  archive="$(find "$own/backups" -name '*-before-import.tar.gz')"
+  [ -n "$archive" ] && [ "$(stat -f %Lp "$archive")" = 600 ] || die "No private backup in $own/backups."
+  tar -xOzf "$archive" ./people/old-friend/profile.md | grep -q "Old friend" || die "The backup lacks the old data."
+  diff -r -x .cache -x .shogai.lock "$tmp/src/data" "$own/data" > /dev/null || die "The imported data differs from its source."
+  [ ! -e "$own/data/.cache" ] && [ "$(stat -f %Lp "$own/data")" = 700 ] || die "The imported folder is not as expected."
+  [ -z "$(find "$own" -maxdepth 1 -name '.data.*')" ] || die "A staging folder was left behind."
+  echo "Import: the old data is backed up (readable only by you), the copy matches its source file for file."
+
+  start_app SHOGAI_DATA_DIR=
+  curl -fsS "$base/api/people" | grep -q '"an"' || die "The app does not show the imported people."
+  curl -fsS "$base/api/health" | grep -q '"people":2' || die "The app counts other than 2 people."
+  kill -TERM "$app_pid"
+  wait_until 30 "the app quits" gone "$app_pid"
+  app_pid=""
+  echo "The app shows the 2 imported people."
 }
 
 # The bundled native programs, run with an empty environment like the app above.

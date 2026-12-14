@@ -467,7 +467,8 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `SHOGAI_USAGE_LOG` | `data/logs/token_usage.csv` | One row per model call (tokens, time); shown on the *Token usage* page |
 | `SHOGAI_*_THINKING` | `low` / `medium` / `medium` | Gemini thinking level per stage |
 | `SHOGAI_LANGUAGE` | `English` | Language profiles and source notes are written in |
-| `SHOGAI_DATA_DIR` | `data` | Database folder (relative to repo root) |
+| `SHOGAI_DATA_DIR` | `data` | Database folder (relative to repo root; the Mac app: `~/Library/Application Support/Shogai/data`) |
+| `SHOGAI_BACKUP_PATH` | `backups` | Where `python -m shogai backup` / `import` and `scripts/docker.sh` put archives |
 | `SHOGAI_KEEP_MEDIA` | `true` | Keep original uploads next to the profile |
 | `SHOGAI_GEMINI_API_VERSION` | `v1beta` | Gemini API version (keys in the `AQ.` format need `v1beta`) |
 | `SHOGAI_SHUTDOWN_GRACE` | `240` | Seconds running jobs get to finish when the server stops (deploy, Ctrl-C); keep it under Docker's 5-minute stop timeout |
