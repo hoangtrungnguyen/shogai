@@ -453,6 +453,8 @@ time. The running version shows in the sidebar footer (hover it for commit and b
   `Shogai-<VERSION>-arm64.dmg` and checks the app copied out of it, then puts the DMG and its SHA256 in
   `build/release`. It is signed ad hoc until there is an Apple Developer account, so a downloaded copy opens only
   after System Settings ▸ Privacy & Security ▸ Open Anyway ([details](docs/macos-packaging.md#dmg-and-release-gate-tsk-0096)).
+  `./scripts/publish-release.sh` then publishes that DMG on the repository's Releases page as `v<VERSION>`, with
+  install notes (`--dry-run` shows what it would publish, `--draft` keeps it unpublished until you press Publish).
 
 ## Configuration (`backend/.env`)
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Release gate for the macOS app (TSK-009.6): every test suite, then the app built, packed into its DMG and checked
 # from that DMG with every check (SHOGAI_CHECK_ALL=1). If all of it passes, the DMG and its SHA256 are copied to
-# build/release. Nothing is uploaded, tagged or pushed.
+# build/release. Nothing is uploaded, tagged or pushed: scripts/publish-release.sh does that.
 #
 #   ./scripts/release.sh                 from a checkout without uncommitted changes to tracked files
 #   ./scripts/release.sh --allow-dirty   run the gate with uncommitted changes (the app's commit reads "-dirty");
@@ -32,7 +32,9 @@ OUT="$ROOT/build/release"
 LOG="$ROOT/build/release-gate.log"
 DMG="$ROOT/build/macos/Shogai-$VERSION-arm64.dmg"
 
-if [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]; then
+# Uncommitted: a tracked file changed, or an untracked one sits where the build reads (the app's rule for "-dirty").
+if [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ] || [ -n "$(git -C "$ROOT" \
+  ls-files --others --exclude-standard -- backend frontend desktop heic2png scripts VERSION)" ]; then
   [ "$ALLOW_DIRTY" = 1 ] || die "Uncommitted changes: commit them (a release is built from a commit), or use --allow-dirty."
   COMMIT="$COMMIT-dirty"
 fi
@@ -75,3 +77,4 @@ fi
 mkdir -p "$OUT"
 cp "$DMG" "$DMG.sha256" "$OUT/"
 echo "Gate passed in $((SECONDS - started)) s: $OUT/$(basename "$DMG") ($COMMIT), SHA256 $(cut -d' ' -f1 "$DMG.sha256")"
+echo "Publish it on GitHub's Releases page: ./scripts/publish-release.sh (--dry-run first shows what it would do)"

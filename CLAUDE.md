@@ -36,6 +36,8 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
                                        # 127.0.0.1 only, no planted personal detail in logs/caches (part of check)
 ./scripts/release.sh                   # release gate: every test suite below, then the DMG built and checked with
                                        # every check; copies it to build/release (ad hoc signed: no Apple account yet)
+./scripts/publish-release.sh --dry-run # that DMG as GitHub release v<VERSION> (tag at its commit, which must be on
+                                       # main; install notes); without --dry-run it publishes, --draft for a draft
 ```
 
 ## Test

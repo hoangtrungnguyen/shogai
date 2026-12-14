@@ -290,7 +290,22 @@ it:
   the backend's pytest, the UI's `npm test`, heic2png's and the app window's `cargo test`, and
   `SHOGAI_CHECK_ALL=1 ./scripts/macos-app.sh dmg`. Only if every step passes does it copy the DMG and its SHA256 to
   `build/release`. It uploads, tags and pushes nothing. Needs Node 22.18 or later (the UI tests run `.ts` files),
-  the local model downloaded (the check serves it to the app) and about 1.5 GB of free disk.
+  the local model downloaded (the check serves it to the app) and about 1.5 GB of free disk. A build counts as
+  uncommitted ("-dirty" in the app) when a tracked file changed, or an untracked one sits where the build reads
+  (`backend`, `frontend`, `desktop`, `heic2png`, `scripts`, `VERSION`); other untracked files, such as notes, don't.
+- **Publishing.** `./scripts/publish-release.sh` puts the DMG from `build/release` on the repository's GitHub
+  Releases page as release `v<VERSION>`, with the DMG and its SHA256 as downloads. Its notes say how to install,
+  how to get past Gatekeeper while the app is signed ad hoc (left out once it is signed with a Developer ID), and
+  how to check the SHA256; GitHub appends the changes since the last release. It opens the DMG and refuses:
+  - a DMG that doesn't match its SHA256;
+  - an app whose version disagrees with `VERSION`;
+  - an app built with uncommitted changes;
+  - an app built from a commit that isn't on GitHub's `main`, where the tag `v<VERSION>` will point;
+  - a version that already has a release.
+
+  `--dry-run` checks all of that and shows the release and its notes; `--draft` saves it unpublished;
+  `--prerelease` marks it (a version with a hyphen, such as `1.0.0-beta.1`, always is); `--notes FILE` adds your
+  own text above the install notes. Needs `gh`, signed in with write access to the repository.
 - **Python pinned.** The app's Python is python-build-standalone `20260510`, CPython 3.13.13
   (`install_only_stripped`), downloaded once into `build/python` and checked against the SHA256 from that release's
   `SHA256SUMS`, whatever uv has installed (before: whichever 3.13 uv had, 3.13.5 on this Mac). This build's
