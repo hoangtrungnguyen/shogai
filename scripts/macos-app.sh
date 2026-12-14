@@ -224,7 +224,12 @@ PYLIC
   # --- The build, as the sidebar shows it (scripts/docker.sh does the same with environment variables).
   local commit
   commit="$(git -C "$ROOT" rev-parse --short HEAD 2> /dev/null || echo unknown)"
-  [ -z "$(git -C "$ROOT" status --porcelain 2> /dev/null)" ] || commit="$commit-dirty"
+  # "-dirty": a tracked file changed, or an untracked one sits where the build reads (scripts/release.sh and
+  # scripts/publish-release.sh go by the same rule). Other untracked files, such as notes, change nothing built.
+  if [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no 2> /dev/null)" ] || [ -n "$(git -C "$ROOT" \
+    ls-files --others --exclude-standard -- backend frontend desktop heic2png scripts VERSION 2> /dev/null)" ]; then
+    commit="$commit-dirty"
+  fi
   printf 'SHOGAI_COMMIT=%s\nSHOGAI_BUILD_DATE=%s\n' "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     > "$RES/app/build-info.env"
 
