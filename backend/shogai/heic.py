@@ -58,6 +58,11 @@ def converter(settings: Settings) -> Path | None:
     return REPO_BINARY if _runnable(REPO_BINARY) else None
 
 
+def _without_paths(text: str, src: Path, dest: Path) -> str:
+    """An error message without the photo's path, which names the person (people/<slug>/media/...): it gets logged."""
+    return text.replace(str(src), "<photo>").replace(str(dest), "<png>")
+
+
 async def convert(src: Path, dest: Path, exe: Path, max_size: int = MAX_SIZE) -> None:
     proc = await asyncio.create_subprocess_exec(
         str(exe), str(src), str(dest), "--max-size", str(max_size),
@@ -71,7 +76,8 @@ async def convert(src: Path, dest: Path, exe: Path, max_size: int = MAX_SIZE) ->
         await proc.wait()
         raise HeicError(f"no result after {TIMEOUT_S} s") from None
     if proc.returncode != 0:
-        raise HeicError(err.decode("utf-8", "replace").strip() or f"exit code {proc.returncode}")
+        raise HeicError(_without_paths(err.decode("utf-8", "replace").strip(), src, dest)
+                        or f"exit code {proc.returncode}")
     if not dest.is_file() or dest.stat().st_size == 0:
         raise HeicError("no PNG written")
 
@@ -116,7 +122,7 @@ async def preview(src: Path, cache_dir: Path, settings: Settings) -> Path:
         except HeicError:
             raise
         except Exception as exc:  # noqa: BLE001 — a broken file gets the original back, not a 500
-            raise HeicError(str(exc)) from exc
+            raise HeicError(_without_paths(str(exc), src, tmp)) from exc
         finally:
             tmp.unlink(missing_ok=True)
     return dest
@@ -151,7 +157,7 @@ async def model_image(
         try:
             await convert(path, dest, exe)
         except (HeicError, OSError) as exc:
-            log.warning("heic2png could not convert %s (%s); sending the HEIC file", path.name, exc)
+            log.warning("heic2png could not convert a photo (%s); sending the HEIC file", exc)
             yield path, mime_type
         else:
             yield dest, "image/png"

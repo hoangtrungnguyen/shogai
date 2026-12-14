@@ -280,7 +280,7 @@ class IngestPipeline:
         try:
             added = link_people(self.store, [slug])["added"].get(slug, [])
         except Exception:  # noqa: BLE001 — linking is a bonus; never fail the merge over it
-            log.exception("Could not link %s to other people", slug)
+            log.exception("Could not link a profile to the people its notes name")  # no name in the log
             return []
         if not added:
             return []

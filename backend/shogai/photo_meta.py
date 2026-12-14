@@ -126,7 +126,7 @@ def read_photo_details(path: Path) -> PhotoDetails:
             )
             position = _gps(exif)
     except Exception as exc:  # noqa: BLE001 — metadata is a bonus; never fail the upload over it
-        log.info("No photo metadata from %s: %s", path.name, exc)
+        log.info("No photo metadata (%s)", type(exc).__name__)  # neither the file's name nor the message: they name people
         return PhotoDetails()
     if position:
         details.lat, details.lon = position
