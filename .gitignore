@@ -12,8 +12,10 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# Rust (heic2png)
+# Rust (heic2png, the macOS app's desktop/; tauri-build writes gen/ at every build)
 heic2png/target/
+desktop/target/
+desktop/gen/
 
 # Node
 frontend/node_modules/
@@ -28,3 +30,6 @@ frontend/dist/
 relay/data/
 relay/.venv/
 relay/.env
+
+# macOS app build (scripts/macos-app.sh)
+build/

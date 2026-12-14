@@ -259,6 +259,14 @@ async def test_stream_text_turns_a_broken_stream_into_a_clear_error(settings):
     assert ",error," in settings.usage_log_path.read_text()
 
 
+def test_the_app_points_to_the_models_page_when_the_local_model_is_not_there(settings):
+    exc = openai.APIConnectionError(request=httpx.Request("POST", "http://127.0.0.1:8095/v1/chat/completions"))
+    endpoint = local_llm.local_endpoint(settings)
+    assert "./scripts/local-llm.sh" in local_llm._describe(endpoint, settings, exc)
+    in_app = local_llm._describe(endpoint, settings.with_overrides(desktop=True), exc)
+    assert "Models page" in in_app and "local-llm.sh" not in in_app
+
+
 async def test_tool_chat_streams_tools_then_text():
     settings = load_settings()
     model = FakeLocal([

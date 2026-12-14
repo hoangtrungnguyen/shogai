@@ -16,6 +16,19 @@ PROJECT_DIR = BACKEND_DIR.parent
 # GEMINI_API_KEY exported globally in the user's shell (possibly stale or for a
 # different project) does not silently shadow the key configured for Shōgai.
 load_dotenv(BACKEND_DIR / ".env", override=True)
+# The macOS app records its build (commit, date) here, as scripts/docker.sh does with environment variables.
+load_dotenv(PROJECT_DIR / "build-info.env", override=False)
+
+
+# Programs shipped inside the macOS app (Contents/Resources/app/bin): heic2png and llama-server. A source checkout has
+# no bin/ folder; there the copies on PATH are used, as before.
+BUNDLED_BIN = PROJECT_DIR / "bin"
+
+
+def bundled_program(name: str) -> Path | None:
+    """The app's own copy of a program, or None outside the macOS app."""
+    path = BUNDLED_BIN / name
+    return path if path.is_file() and os.access(path, os.X_OK) else None
 
 
 def _env(name: str, default: str) -> str:
@@ -40,6 +53,20 @@ def offline_message(service: str) -> str:
     """The error every blocked cloud call gives while SHOGAI_OFFLINE is on."""
     return (f"Offline mode is on (SHOGAI_OFFLINE=1), so nothing is sent to {service}. Switch this job to Local on the "
             "Models page, or turn offline mode off in backend/.env and restart.")
+
+
+def missing_key_message(in_app: bool) -> str:
+    """The error for a Gemini call without a key: the macOS app (`in_app`) keeps its key on the Models page, a source
+    checkout in backend/.env."""
+    if in_app:
+        return "No Gemini API key yet: add yours on the Models page, or switch the job to Local there."
+    return "GEMINI_API_KEY is not set. Add it to backend/.env and restart the server."
+
+
+def rejected_key_message(code: object) -> str:
+    if _env_bool("SHOGAI_DESKTOP", False):
+        return f"Gemini rejected the API key ({code}). Check the key on the Models page."
+    return f"Gemini rejected the API key ({code}). Check GEMINI_API_KEY in backend/.env."
 
 
 def _provider(name: str, default: str) -> str:
@@ -101,18 +128,26 @@ class Settings:
     local_llm_url: str = "http://127.0.0.1:8095/v1"  # the local model (./scripts/local-llm.sh)
     local_web: str = "auto"  # internet tools for the local model: "auto" = while online, "off" = never
     offline: bool = False  # SHOGAI_OFFLINE: every cloud call (Gemini, vision API, internet tools) fails instead
+    # SHOGAI_DESKTOP: run by the macOS app (desktop/), which owns this process: start the local model when a job uses
+    # it, stop it on exit, and log no request URLs (they carry people's names).
+    desktop: bool = False
+    local_autostart: str = "auto"  # SHOGAI_LOCAL_LLM_AUTOSTART for the app: auto (when a job uses it) | on | off
     brave_search_key: str | None = None  # web_search providers, first one set wins; else Wikipedia with a contact
     tavily_key: str | None = None
     searxng_url: str | None = None
     wikipedia_lang: str = "en"
     web_contact: str | None = None  # your email or URL in the User-Agent (Wikimedia requires one); never sent unset
-    local_model: str = "visionpsy2-850m"  # the local model's name in usage logs and source notes
+    local_model: str = "qwen3.5-0.8b"  # the local model's name in usage logs and source notes
     local_ctx: int = 8192  # its context window (SHOGAI_LOCAL_LLM_CTX, shared with ./scripts/local-llm.sh)
     provider: str = "gemini"  # who runs the AI jobs: "gemini" or "local" (SHOGAI_PROVIDER)
     provider_overrides: tuple[tuple[str, str], ...] = ()  # (job, provider) from SHOGAI_PROVIDER_<JOB>
     # Choices saved on the Models page (shogai.model_choices.ModelChoices); they win over the environment.
     # Shared by every copy of these settings, so a switch applies at once without a restart.
     choices: Any = field(default=None, compare=False, repr=False)
+    # The macOS app's Gemini key, saved on the Models page into the keychain (shogai.keychain.AppKeys); it wins over
+    # GEMINI_API_KEY. Shared like `choices`, so a new key applies at once. None outside the app.
+    app_keys: Any = field(default=None, compare=False, repr=False)
+    backup_dir: Path | None = None  # SHOGAI_BACKUP_PATH; None means backups/ beside the data folder's project
 
     def with_overrides(self, **kwargs) -> "Settings":
         return replace(self, **kwargs)
@@ -136,6 +171,24 @@ class Settings:
         if job not in LOCAL_JOBS:
             return "gemini"
         return dict(self.provider_overrides).get(job, self.provider)
+
+    @property
+    def gemini_key(self) -> str | None:
+        """The Gemini API key in use: the one saved in the app, else GEMINI_API_KEY."""
+        saved = self.app_keys.gemini if self.app_keys is not None else None
+        return saved or self.gemini_api_key
+
+    @property
+    def gemini_key_source(self) -> str | None:
+        """"app" (saved on the Models page), "env" (GEMINI_API_KEY) or None."""
+        if self.app_keys is not None and self.app_keys.gemini:
+            return "app"
+        return "env" if self.gemini_api_key else None
+
+    @property
+    def backups(self) -> Path:
+        """Where `python -m shogai import` and `backup` put their archives (scripts/docker.sh uses the same)."""
+        return self.backup_dir or PROJECT_DIR / "backups"
 
     def uses_local(self, job: str) -> bool:
         return self.provider_for(job) == "local"
@@ -187,12 +240,15 @@ def load_settings() -> Settings:
         local_llm_url=_env("SHOGAI_LOCAL_LLM_URL", "http://127.0.0.1:8095/v1"),
         local_web=_env("SHOGAI_LOCAL_WEB", "auto").lower(),
         offline=_env_bool("SHOGAI_OFFLINE", False),
+        desktop=_env_bool("SHOGAI_DESKTOP", False),
+        local_autostart=_env("SHOGAI_LOCAL_LLM_AUTOSTART", "auto").lower(),
+        backup_dir=_resolve_dir(backups) if (backups := _env("SHOGAI_BACKUP_PATH", "")) else None,
         brave_search_key=os.environ.get("BRAVE_SEARCH_API_KEY", "").strip() or None,
         tavily_key=os.environ.get("TAVILY_API_KEY", "").strip() or None,
         searxng_url=os.environ.get("SHOGAI_SEARXNG_URL", "").strip() or None,
         wikipedia_lang=_env("SHOGAI_WIKIPEDIA_LANG", "en"),
         web_contact=os.environ.get("SHOGAI_WEB_CONTACT", "").strip() or None,
-        local_model=_env("SHOGAI_LOCAL_LLM_NAME", "visionpsy2-850m"),
+        local_model=_env("SHOGAI_LOCAL_LLM_NAME", "qwen3.5-0.8b"),
         local_ctx=int(_env("SHOGAI_LOCAL_LLM_CTX", "8192")),
         provider=_provider("SHOGAI_PROVIDER", "gemini"),
         provider_overrides=tuple(

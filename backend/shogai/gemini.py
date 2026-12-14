@@ -15,7 +15,7 @@ from google.genai import types
 from pydantic import BaseModel, ValidationError
 
 from . import usage
-from .config import Settings, offline_message
+from .config import Settings, missing_key_message, offline_message, rejected_key_message
 
 T = TypeVar("T", bound=BaseModel)
 StatusFn = Callable[[str], Awaitable[None]]
@@ -64,7 +64,7 @@ def friendly_error(exc: BaseException) -> str:
         code = getattr(exc, "code", None)
         message = getattr(exc, "message", None) or str(exc)
         if code in (401, 403):
-            return f"Gemini rejected the API key ({code}). Check GEMINI_API_KEY in backend/.env."
+            return rejected_key_message(code)
         if code == 429:
             return "Gemini rate limit or quota exceeded (429). Wait a moment and try again."
         return f"Gemini error {code}: {message}"
@@ -104,20 +104,24 @@ class GeminiService:
     def __init__(self, settings: Settings):
         self.settings = settings
         self._client: genai.Client | None = None
+        self._client_key: str | None = None  # the key _client was made with; a key saved in the app replaces it
 
     @property
     def configured(self) -> bool:
-        return bool(self.settings.gemini_api_key)
+        return bool(self.settings.gemini_key)
 
     @property
     def client(self) -> genai.Client:
         if self.settings.offline:
             raise GeminiError(offline_message("Gemini"))
-        if not self.settings.gemini_api_key:
-            raise GeminiError("GEMINI_API_KEY is not set. Add it to backend/.env and restart the server.")
-        if self._client is None:
+        key = self.settings.gemini_key
+        if not key:
+            raise GeminiError(missing_key_message(self.settings.app_keys is not None))
+        # A client made here is made again for a new key; one handed in (tests) stays.
+        if self._client is None or (self._client_key is not None and self._client_key != key):
+            self._client_key = key
             self._client = genai.Client(
-                api_key=self.settings.gemini_api_key,
+                api_key=key,
                 http_options=types.HttpOptions(
                     api_version=self.settings.gemini_api_version,
                     timeout=10 * 60 * 1000,

@@ -160,9 +160,24 @@ export interface Health {
   keep_media: boolean;
   data_dir: string;
   people: number;
+  desktop?: boolean; // the macOS app (SHOGAI_DESKTOP): it shows a setup screen while the local model is missing
+  local_model?: DownloadState;
 }
 
 export type Provider = "gemini" | "local";
+
+/** ready, or downloading; paused = partly downloaded; unavailable = the app can't download it here. */
+export type DownloadState = "ready" | "downloading" | "failed" | "paused" | "missing" | "unavailable";
+
+/** The local model's download (./scripts/local-llm.sh download, followed through its files' sizes). */
+export interface DownloadStatus {
+  state: DownloadState;
+  done_bytes: number;
+  total_bytes: number; // the model and its vision projector
+  files: string[];
+  folder: string | null;
+  error: string | null; // why it failed, or why it is unavailable
+}
 
 /** One AI job on the Models page. */
 export interface ModelJob {
@@ -180,7 +195,6 @@ export interface ModelJob {
 export interface ContextOption {
   tokens: number;
   ram_mb: number; // peak RAM measured at this size (0 = not measured)
-  over_budget: boolean; // above the 1 GB budget
 }
 
 export interface LocalModelStatus {
@@ -195,16 +209,23 @@ export interface LocalModelStatus {
   can_manage: boolean; // the app can start and stop it here
   unavailable: string | null; // why not
   started_here: boolean; // this backend started it and it hasn't exited
-  starting: boolean; // started, not answering yet (loading, or downloading on first start)
+  starting: boolean; // started, not answering yet (loading)
   exit_code: number | null;
   log_tail: string | null; // the end of data/logs/local-llm.log when it failed
   options: ContextOption[];
-  budget_mb: number;
+  download: DownloadStatus; // its files: start it once they are here
 }
 
 export interface ModelsInfo {
   jobs: ModelJob[];
-  gemini: { configured: boolean; model: string };
+  gemini: {
+    configured: boolean;
+    model: string;
+    key_source: "app" | "env" | null; // saved on the Models page (the Mac app's keychain), or GEMINI_API_KEY
+    key_hint: string | null; // the key's last four characters
+    key_editable: boolean; // the Mac app: the key is set on the Models page
+    key_error: string | null; // the keychain could not be read
+  };
   offline?: boolean; // SHOGAI_OFFLINE: jobs on the cloud fail until switched to local
   local: LocalModelStatus;
   always_gemini: string[];

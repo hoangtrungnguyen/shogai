@@ -77,11 +77,11 @@ def test_a_local_switch_lets_chat_run_without_a_gemini_key(settings, monkeypatch
 async def test_local_status_reads_the_model_and_vision(settings):
     def handler(request):
         if request.url.path == "/v1/models":
-            return httpx.Response(200, json={"data": [{"id": "visionpsy2-850m"}]})
+            return httpx.Response(200, json={"data": [{"id": "qwen3.5-0.8b"}]})
         return httpx.Response(200, json={"modalities": {"vision": True}})
 
     status = await local_status(settings, transport=httpx.MockTransport(handler))
-    assert status["reachable"] and status["model"] == "visionpsy2-850m" and status["vision"] is True
+    assert status["reachable"] and status["model"] == "qwen3.5-0.8b" and status["vision"] is True
 
     def down(request):
         raise httpx.ConnectError("refused")

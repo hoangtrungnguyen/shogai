@@ -158,14 +158,27 @@ async def snapshot(settings: Settings, runner: Any = None, transport: Any = None
             # photos may go to another cloud vision model (SHOGAI_VISION_API_KEY) instead of Gemini
             "cloud_ready": not settings.offline and (
                 bool(settings.vision_api_key) if job == "image" and settings.vision_api_key
-                else bool(settings.gemini_api_key)),
+                else bool(settings.gemini_key)),
         })
     return {
         "jobs": jobs,
-        "gemini": {"configured": bool(settings.gemini_api_key), "model": settings.model_analyze},
+        "gemini": _gemini(settings),
         "offline": settings.offline,  # SHOGAI_OFFLINE: cloud jobs fail until switched to local
         "local": await _local(settings, runner, transport),
         "always_gemini": ALWAYS_GEMINI,
+    }
+
+
+def _gemini(settings: Settings) -> dict[str, Any]:
+    key = settings.gemini_key
+    keys = settings.app_keys
+    return {
+        "configured": bool(key),
+        "model": settings.model_analyze,
+        "key_source": settings.gemini_key_source,  # "app" (saved on this page), "env" (GEMINI_API_KEY) or None
+        "key_hint": f"…{key[-4:]}" if key and len(key) >= 20 else None,  # enough to tell keys apart, never the key
+        "key_editable": keys is not None,  # the macOS app: the key is set here, kept in the keychain
+        "key_error": keys.error if keys is not None else None,
     }
 
 

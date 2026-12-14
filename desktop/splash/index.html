@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- Shown by the app while its server starts, while it imports a data folder (src/main.rs adds #busy=<message>),
+     and if the server fails (#failed=<message>). -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Shōgai</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0; height: 100vh; display: grid; place-items: center; background: #fbf6f0; color: #2a211c;
+        font: 15px -apple-system, BlinkMacSystemFont, sans-serif; -webkit-user-select: none; user-select: none;
+      }
+      @media (prefers-color-scheme: dark) { body { background: #1b1715; color: #eee3da; } }
+      main { max-width: 30rem; padding: 2rem; text-align: center; }
+      svg { width: 64px; height: 64px; animation: turn 2.4s linear infinite; }
+      @keyframes turn { to { transform: rotate(360deg); } }
+      .failed svg { animation: none; opacity: 0.45; }
+      h1 { margin: 1rem 0 0.5rem; font: 600 20px Georgia, serif; }
+      p { margin: 0; line-height: 1.5; opacity: 0.8; -webkit-user-select: text; user-select: text; }
+      code { font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <main id="main">
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle cx="50" cy="50" r="38" fill="none" stroke="#c4452f" stroke-width="10" stroke-linecap="round"
+          stroke-dasharray="200 40" />
+      </svg>
+      <h1 id="title">Starting Shōgai…</h1>
+      <p id="detail"></p>
+    </main>
+    <script>
+      const hash = new URLSearchParams(location.hash.slice(1));
+      const failed = hash.get("failed");
+      const busy = hash.get("busy");
+      if (busy) {
+        document.getElementById("title").textContent = busy;
+        document.getElementById("detail").textContent = "Shōgai opens again when it is done.";
+      } else if (failed) {
+        document.getElementById("main").className = "failed";
+        document.getElementById("title").textContent = failed;
+        document.getElementById("detail").innerHTML =
+          "Details are in <code>~/Library/Logs/Shogai/shogai.log</code>. Quit Shōgai and open it again to retry.";
+      }
+    </script>
+  </body>
+</html>

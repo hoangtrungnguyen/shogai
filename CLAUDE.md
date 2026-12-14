@@ -9,6 +9,11 @@ Gemini turns each input into a cited source note and merges them into one Markdo
 - `relay/` — separate service where people with a key you gave them ask you questions; the app polls it.
 - `heic2png/` — Rust CLI (libheif) that turns HEIC photos into PNG before they go to the AI model; the scripts build
   it when Rust is installed (needs `brew install libheif`), the Dockerfile always does.
+- `desktop/` — the macOS app's executable (Tauri): starts the bundled backend on 127.0.0.1:47800 (`SHOGAI_DESKTOP=1`),
+  shows its UI in a WebKit window, stops it on quit. Data in `~/Library/Application Support/Shogai/data`; File ▸
+  Import Data Folder… runs `python -m shogai import` (backup first); the Gemini key is set on the Models page and kept
+  in the keychain; the local model is downloaded on first launch (setup screen, retry on the Models page) into
+  `…/Shogai/models` via `scripts/local-llm.sh download`. Built by `scripts/macos-native.sh`; see docs/macos-packaging.md.
 - `data/` — the Markdown database. Port 8000 has no login and holds all personal data; only 8001 (public page) may be exposed.
 
 ## Start
@@ -20,8 +25,12 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
 ./scripts/docker.sh                    # Docker deploy of the main branch (backs up data first)
 ./scripts/local.sh                     # from source beside Docker: free ports, relay/public page left to Docker
                                        # (local.sh and docker.sh start the local model if a job uses it)
-./scripts/local-llm.sh                 # local model (llama.cpp, VisionPsy2-850M + vision) on :8095, under 1 GB RAM;
+./scripts/local-llm.sh                 # local model (llama.cpp, Qwen3.5-0.8B + vision) on :8095; under 1 GB RAM only
+                                       # with SHOGAI_LOCAL_LLM_VISION=off (about 1.1 GB with vision);
                                        # used for the jobs set by SHOGAI_PROVIDER=local / SHOGAI_PROVIDER_<JOB>=local
+./scripts/macos-app.sh check           # macOS app (TSK-009, in progress): build build/macos/Shogai.app with its own
+                                       # Python, heic2png, llama-server and Tauri window (scripts/macos-native.sh),
+                                       # then run a copy with an empty environment and check it
 ```
 
 ## Test
@@ -30,4 +39,5 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
 cd backend && uv run pytest   # offline, Gemini faked
 cd frontend && npm test
 cd heic2png && cargo test
+cd desktop && cargo test      # the macOS app's link policy (builds Tauri: minutes the first time)
 ```

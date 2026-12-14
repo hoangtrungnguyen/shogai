@@ -81,6 +81,25 @@ async def test_failure_or_missing_tool_sends_heic(tmp_path, settings, heic_file,
         assert got == (heic_file, "image/heic")
 
 
+def test_the_apps_own_heic2png_comes_first(tmp_path, settings, monkeypatch):
+    """In the macOS app, its bundled heic2png (linked to the libheif it ships) wins over one on PATH."""
+    from shogai import config
+
+    bundled = tmp_path / "app" / "bin" / "heic2png"
+    bundled.parent.mkdir(parents=True)
+    bundled.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(heic.shutil, "which", lambda name: "/opt/homebrew/bin/" + name)
+
+    monkeypatch.setattr(config, "BUNDLED_BIN", bundled.parent)
+    assert str(heic.converter(settings)) == "/opt/homebrew/bin/heic2png"  # not executable: ignored
+    bundled.chmod(0o755)
+    assert heic.converter(settings) == bundled
+    assert heic.converter(settings.with_overrides(heic2png="off")) is None  # "off" still wins
+
+    monkeypatch.setattr(config, "BUNDLED_BIN", tmp_path / "source-checkout-has-none")
+    assert str(heic.converter(settings)) == "/opt/homebrew/bin/heic2png"
+
+
 async def test_vision_model_gets_the_png(tmp_path, monkeypatch, settings, heic_file):
     exe = fake_converter(tmp_path, WRITES_PNG)
     fake = FakeCompletions([json.dumps(GOOD)])
@@ -138,7 +157,7 @@ def _stored_heic(client, settings):
     return slug, "20261206-120000-abcd-img-1.heic"
 
 
-@pytest.mark.parametrize("tool", ["fake", "off"])  # heic2png, or pillow-heif when it is not built
+@pytest.mark.parametrize("tool", ["fake", "off"])  # heic2png, or pi-heif when it is not built
 def test_media_preview_is_png_and_cached(tmp_path, settings, tool):
     s = settings.with_overrides(heic2png=str(fake_converter(tmp_path, WRITES_PNG)) if tool == "fake" else "off")
     with app_client(s) as client:

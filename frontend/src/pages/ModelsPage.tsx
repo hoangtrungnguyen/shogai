@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { Icon } from "../components/Icon";
+import { DownloadBar } from "../components/ModelSetup";
+import { downloadAction, downloadPercent } from "../download";
 import { usePeople } from "../state";
 import type { ContextOption, LocalModelStatus, ModelJob, ModelsInfo, Provider } from "../types";
 
@@ -10,7 +12,15 @@ const PROVIDER_NAME: Record<Provider, string> = { gemini: "Cloud", local: "Local
 /** What is wrong with running this job where it is set to run, if anything. */
 function jobWarning(job: ModelJob, info: ModelsInfo): string | undefined {
   if (job.provider === "gemini" && info.offline) return "Offline mode blocks the cloud: switch this job to Local.";
-  if (job.provider === "gemini" && !job.cloud_ready) return "No Gemini key: add GEMINI_API_KEY to backend/.env.";
+  if (job.provider === "gemini" && !job.cloud_ready)
+    return info.gemini.key_editable
+      ? "No Gemini key: add yours above, or switch this job to Local."
+      : "No Gemini key: add GEMINI_API_KEY to backend/.env.";
+  const download = info.local.download;
+  if (job.provider === "local" && info.local.can_manage && download.state === "downloading")
+    return `The local model is downloading (${downloadPercent(download)}%)…`;
+  if (job.provider === "local" && info.local.can_manage && download.state !== "ready")
+    return "The local model isn't downloaded yet: download it above.";
   if (job.provider === "local" && info.local.starting) return "The local model is starting…";
   if (job.provider === "local" && !info.local.reachable) return "The local model isn't running.";
   if (job.job === "image" && job.provider === "local" && info.local.vision === false)
@@ -20,9 +30,55 @@ function jobWarning(job: ModelJob, info: ModelsInfo): string | undefined {
 
 const k = (tokens: number) => `${Math.round(tokens / 1024)}k`;
 
-function optionLabel(o: ContextOption, budgetMb: number): string {
-  const ram = o.ram_mb ? ` · ${o.ram_mb.toLocaleString()} MB` : "";
-  return `${k(o.tokens)} tokens${ram}${o.over_budget ? ` (over ${budgetMb / 1000} GB)` : ""}`;
+function optionLabel(o: ContextOption): string {
+  return `${k(o.tokens)} tokens${o.ram_mb ? ` · ${o.ram_mb.toLocaleString()} MB` : ""}`;
+}
+
+/** The model's files: progress, and Download / Resume / Retry or Pause, until they are all here. */
+function DownloadRow({
+  local,
+  busy,
+  onDownload,
+  onPause,
+}: {
+  local: LocalModelStatus;
+  busy: boolean;
+  onDownload: () => void;
+  onPause: () => void;
+}) {
+  const download = local.download;
+  const action = downloadAction(download.state);
+  return (
+    <div className="models-download">
+      <DownloadBar download={download} />
+      <div className="models-context">
+        {action && (
+          <button type="button" className="btn small primary" disabled={busy} onClick={onDownload}>
+            <Icon name="refresh" size={14} /> {action}
+          </button>
+        )}
+        {download.state === "downloading" && (
+          <button type="button" className="btn small ghost" disabled={busy} onClick={onPause}>
+            <Icon name="pause" size={14} /> Pause
+          </button>
+        )}
+        <span className="muted">
+          From Hugging Face, checked against its SHA256 before use
+          {download.folder && (
+            <>
+              {" "}
+              · <code>{download.folder}</code>
+            </>
+          )}
+        </span>
+      </div>
+      {download.state === "failed" && download.error && (
+        <p className="models-warning">
+          <Icon name="alert" size={13} /> {download.error}
+        </p>
+      )}
+    </div>
+  );
 }
 
 function LocalCard({
@@ -30,16 +86,20 @@ function LocalCard({
   busy,
   onStart,
   onStop,
+  onDownload,
+  onPause,
 }: {
   local: LocalModelStatus;
   busy: boolean;
   onStart: (tokens: number) => void;
   onStop: () => void;
+  onDownload: () => void;
+  onPause: () => void;
 }) {
   const [picked, setPicked] = useState(local.saved_context ?? local.context);
-  const option = local.options.find((o) => o.tokens === picked);
   const running = local.reachable || local.starting;
   const failed = local.exit_code !== null && !!local.log_tail;
+  const needsDownload = local.can_manage && !running && local.download.state !== "ready";
   let action = "Start";
   if (running) action = picked === local.context ? "Restart" : `Restart with ${k(picked)}`;
 
@@ -59,10 +119,14 @@ function LocalCard({
           <strong>{local.context.toLocaleString()}</strong>-token context
         </p>
       ) : local.starting ? (
-        <p>Starting… loading the model (the first start also downloads it, about 580 MB).</p>
+        <p>Starting… loading the model.</p>
+      ) : needsDownload ? (
+        <p>Not downloaded yet: Qwen3.5-0.8B with its vision projector, so it reads photos too.</p>
       ) : (
         <p>Not running.</p>
       )}
+
+      {needsDownload && <DownloadRow local={local} busy={busy} onDownload={onDownload} onPause={onPause} />}
 
       {local.can_manage ? (
         <div className="models-context">
@@ -71,12 +135,18 @@ function LocalCard({
             <select value={picked} disabled={busy} onChange={(e) => setPicked(Number(e.target.value))}>
               {local.options.map((o) => (
                 <option key={o.tokens} value={o.tokens}>
-                  {optionLabel(o, local.budget_mb)}
+                  {optionLabel(o)}
                 </option>
               ))}
             </select>
           </label>
-          <button type="button" className="btn small primary" disabled={busy} onClick={() => onStart(picked)}>
+          <button
+            type="button"
+            className="btn small primary"
+            disabled={busy || needsDownload}
+            title={needsDownload ? "Download the model first" : undefined}
+            onClick={() => onStart(picked)}
+          >
             <Icon name="refresh" size={14} /> {action}
           </button>
           {running && (
@@ -89,11 +159,6 @@ function LocalCard({
         <p className="muted">
           {local.unavailable} To change the context, start it yourself:{" "}
           <code>SHOGAI_LOCAL_LLM_CTX={picked} ./scripts/local-llm.sh</code>
-        </p>
-      )}
-      {option?.over_budget && (
-        <p className="models-warning">
-          <Icon name="alert" size={13} /> Above the {local.budget_mb / 1000} GB memory budget.
         </p>
       )}
       {failed && (
@@ -114,38 +179,128 @@ function LocalCard({
   );
 }
 
+/** The Mac app's key field: the key goes to the keychain, and only its last four characters come back. */
+function KeyForm({ busy, onSave, label }: { busy: boolean; onSave: (key: string) => void; label: string }) {
+  const [key, setKey] = useState("");
+  return (
+    <form
+      className="models-context models-key"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (key.trim()) onSave(key);
+      }}
+    >
+      <input
+        type="password"
+        value={key}
+        onChange={(e) => setKey(e.target.value)}
+        placeholder="Paste your Gemini API key"
+        aria-label="Gemini API key"
+        autoComplete="off"
+        spellCheck={false}
+        disabled={busy}
+      />
+      <button type="submit" className="btn small primary" disabled={busy || !key.trim()}>
+        <Icon name="check" size={14} /> {label}
+      </button>
+    </form>
+  );
+}
+
+function GeminiCard({
+  info,
+  busy,
+  onSaveKey,
+  onRemoveKey,
+}: {
+  info: ModelsInfo;
+  busy: boolean;
+  onSaveKey: (key: string) => void;
+  onRemoveKey: () => void;
+}) {
+  const { gemini } = info;
+  const hint = gemini.key_hint ? ` (ending ${gemini.key_hint})` : "";
+  let status = "No API key: set GEMINI_API_KEY in backend/.env and restart.";
+  if (gemini.key_source === "app") status = `API key saved in this Mac's keychain${hint}.`;
+  else if (gemini.key_source === "env") status = `API key from GEMINI_API_KEY${hint}.`;
+  else if (gemini.key_editable) status = "No API key yet.";
+  return (
+    <div className="card models-provider">
+      <div className="models-provider-head">
+        <span className={`dot ${gemini.configured && !info.offline ? "ok" : "bad"}`} />
+        <strong>Gemini</strong>
+        <span className="muted">cloud</span>
+      </div>
+      <p>{info.offline ? `Blocked by offline mode (SHOGAI_OFFLINE=1). ${status}` : status}</p>
+      {gemini.key_error && (
+        <p className="models-warning">
+          <Icon name="alert" size={13} /> {gemini.key_error}
+        </p>
+      )}
+      {gemini.key_editable &&
+        (gemini.key_source === "app" ? (
+          <div className="models-context">
+            <button
+              type="button"
+              className="btn small ghost"
+              disabled={busy}
+              onClick={() => {
+                if (window.confirm("Remove the Gemini API key from this Mac's keychain? Jobs set to Cloud stop working."))
+                  onRemoveKey();
+              }}
+            >
+              <Icon name="trash" size={14} /> Remove key
+            </button>
+          </div>
+        ) : (
+          <>
+            <KeyForm busy={busy} onSave={onSaveKey} label={gemini.key_source === "env" ? "Save instead" : "Save"} />
+            <p className="muted">
+              Get a key at{" "}
+              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
+                Google AI Studio
+              </a>
+              . It is kept in this Mac's keychain, not in your data folder or its backups.
+            </p>
+          </>
+        ))}
+      <p className="muted">
+        Best quality. Your notes, photos and questions are sent to Google for the jobs it runs.
+      </p>
+    </div>
+  );
+}
+
 function StatusCards({
   info,
   busy,
   onStart,
   onStop,
+  onDownload,
+  onPause,
+  onSaveKey,
+  onRemoveKey,
 }: {
   info: ModelsInfo;
   busy: boolean;
   onStart: (tokens: number) => void;
   onStop: () => void;
+  onDownload: () => void;
+  onPause: () => void;
+  onSaveKey: (key: string) => void;
+  onRemoveKey: () => void;
 }) {
-  const { gemini } = info;
   return (
     <div className="models-status">
-      <div className="card models-provider">
-        <div className="models-provider-head">
-          <span className={`dot ${gemini.configured && !info.offline ? "ok" : "bad"}`} />
-          <strong>Gemini</strong>
-          <span className="muted">cloud</span>
-        </div>
-        <p>
-          {info.offline
-            ? "Blocked by offline mode (SHOGAI_OFFLINE=1)."
-            : gemini.configured
-              ? "API key set."
-              : "No API key: set GEMINI_API_KEY in backend/.env and restart."}
-        </p>
-        <p className="muted">
-          Best quality. Your notes, photos and questions are sent to Google for the jobs it runs.
-        </p>
-      </div>
-      <LocalCard local={info.local} busy={busy} onStart={onStart} onStop={onStop} />
+      <GeminiCard info={info} busy={busy} onSaveKey={onSaveKey} onRemoveKey={onRemoveKey} />
+      <LocalCard
+        local={info.local}
+        busy={busy}
+        onStart={onStart}
+        onStop={onStop}
+        onDownload={onDownload}
+        onPause={onPause}
+      />
     </div>
   );
 }
@@ -169,13 +324,18 @@ export function ModelsPage() {
     void load();
   }, [load]);
 
-  // While the local model starts, check every 2 seconds until it answers (or fails).
+  // While the local model starts, check every 2 seconds until it answers (or fails);
+  // while it downloads, every second; when the download ends the sidebar's health is refreshed too.
   const starting = !!info?.local.starting;
+  const downloading = info?.local.download.state === "downloading";
   useEffect(() => {
-    if (!starting) return;
-    const timer = window.setInterval(() => void load(), 2000);
+    if (!starting && !downloading) return;
+    const timer = window.setInterval(() => void load(), downloading ? 1000 : 2000);
     return () => window.clearInterval(timer);
-  }, [starting, load]);
+  }, [starting, downloading, load]);
+  useEffect(() => {
+    if (!downloading) void refreshHealth();
+  }, [downloading, refreshHealth]);
 
   const apply = async (key: string, change: () => Promise<ModelsInfo>) => {
     setBusy(key);
@@ -235,6 +395,10 @@ export function ModelsPage() {
             busy={!!busy}
             onStart={(tokens) => void apply("local", () => api.startLocalModel(tokens))}
             onStop={() => void apply("local", api.stopLocalModel)}
+            onDownload={() => void apply("local", api.downloadLocalModel)}
+            onPause={() => void apply("local", api.pauseLocalModelDownload)}
+            onSaveKey={(key) => void apply("key", () => api.setGeminiKey(key))}
+            onRemoveKey={() => void apply("key", api.removeGeminiKey)}
           />
 
           <div className="models-bulk">

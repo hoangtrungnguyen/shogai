@@ -272,10 +272,11 @@ cd frontend && npm test
 ### Local AI model (offline, opt-in)
 
 The app can run its AI jobs on a small model on this computer instead of Gemini (TSK-002). The runtime is llama.cpp's
-`llama-server` serving VisionPsy2-850M (a Qwen3.5-0.8B fine-tune, Q4_K_M, 464 MB) with its vision projector
-(114 MB), through an OpenAI-compatible API, capped to stay under **1 GB of RAM**. Gemini stays the default: the local
-model finds about a third of the facts Gemini finds in a note ([comparison](docs/local-model-comparison.md)), so use
-it where privacy or being offline matters more than quality.
+`llama-server` serving Qwen3.5-0.8B (Q4_K_M, 533 MB, `unsloth/Qwen3.5-0.8B-GGUF` at a pinned commit, SHA256
+checked) with its vision projector (205 MB), through an OpenAI-compatible API, capped to stay under **1 GB of RAM**.
+Gemini stays the default: in the TSK-002.2 comparison, Qwen3.5-0.8B found about a fifth of the facts Gemini finds in
+a note, VisionPsy2-850M (the model used before TSK-009) about a third ([comparison](docs/local-model-comparison.md)),
+so use it where privacy or being offline matters more than quality.
 
 ```bash
 brew install llama.cpp
@@ -286,7 +287,9 @@ python3 scripts/local-llm-bench.py        # RAM and tokens/sec of the running se
 Then choose which jobs it runs on the **Models** page (sidebar): a Cloud / Local switch per job, plus "all jobs"
 buttons. A switch applies to the next request without a restart and is saved in `data/settings/models.json`. The
 page also shows whether the Gemini key is set and whether the local model is running (and can see images).
-"Back to .env" forgets the switches.
+"Back to .env" forgets the switches. If the model isn't downloaded yet, the page downloads it (738 MB, with a
+progress bar, Pause and Retry; a stopped download resumes) before it can start; the macOS app does this on first
+launch.
 
 The same page starts, stops and restarts the local model and sets its **context window** (4k to 32k tokens, with
 the RAM each size takes). llama-server fixes its context when it starts, so a new size restarts it; the size is
@@ -314,7 +317,7 @@ is set: they go to that vision model.
 | Job (`SHOGAI_PROVIDER_<JOB>`) | What the local model does |
 |---|---|
 | `TEXT` | Analyses typed notes, text files (`.md`, `.txt`, …) and links (read with its `open_url` tool, so only while online) |
-| `IMAGE` | Analyses photos and screenshots with its vision projector (HEIC converted to PNG first). It gets the visible scene right but writes about a third of the cloud model's details and names no other people ([comparison](docs/local-photo-comparison.md)); its photos never become a profile picture, since it calls a bowl of ramen a portrait |
+| `IMAGE` | Analyses photos and screenshots with its vision projector (HEIC converted to PNG first). It gets the visible scene right but writes about a third of the cloud model's details and names no other people ([comparison](docs/local-photo-comparison.md), measured with VisionPsy2-850M); its photos never become a profile picture, since it calls a bowl of ramen a portrait |
 | `SYNTHESIZE` | Merges source notes into `profile.md` |
 | `ADVISOR` | The Advisor chat, with the app's tools plus the internet tools below while online. Small models rarely look things up on their own, so the app first reads the profiles of the people a question names and runs the searches the model plans (translated into the notes' language, e.g. *xe máy* → *motorcycle*). A question about someone's note or quote opens the source it cites (`[s3]`), else their newest source about them |
 | `REVIEW` | The review chat that corrects a profile after a consume. An edit still applies when the model copies a passage without its `**` or `` ` `` marks; the marks around the change are kept |
@@ -322,7 +325,7 @@ is set: they go to that vision model.
 | `REPLY` | Drafts replies to questions from your public page |
 
 Video, audio, papers and PDF/Word documents always go to Gemini: the local model reads only text and images.
-Source notes record which model wrote them (`model: visionpsy2-850m`), the *Token usage* page lists local calls under
+Source notes record which model wrote them (`model: qwen3.5-0.8b`), the *Token usage* page lists local calls under
 the provider `local`, and the sidebar shows which model does what. A provider name other than `gemini` or `local`
 stops the backend at start, so a typo never sends notes to the cloud by accident.
 
@@ -338,19 +341,20 @@ otherwise take 4,100 tokens and push the process past 1 GB) and thinking turned 
 turns it on). `SHOGAI_LOCAL_LLM_VISION=off` skips the vision projector. Port 8090 belongs to the relay container,
 hence 8095 (`SHOGAI_LOCAL_LLM_PORT`). Extra arguments go to `llama-server`.
 
-Measured on an Apple M4 (16 GB), Metal, 8k context, vision loaded: 982 MB at most over the whole bench, including a
-prompt that fills the context (539 MB peak footprint + 442 MB of weights mapped from the GGUF file, which Activity
-Monitor does not show); about 41–63 tokens/s generated. 12 of the 14 bench cases pass: VisionPsy2 misses the simple
-tool-call case and returns an empty answer with thinking on, so tool use in chat is weak and thinking stays off. CPU only (`--n-gpu-layers 0`) is slower and goes over 1 GB;
-loading without mmap (`--load-mode none`) peaks at 1 GB.
+Measured on an Apple M4 (16 GB), Metal, 8k context, vision loaded: 1,082 MB at most over the whole bench, including
+a prompt that fills the context (574 MB peak footprint + 508 MB of weights mapped from the GGUF file, which Activity
+Monitor does not show); about 45–53 tokens/s generated. All 13 bench cases pass, the tool call and thinking
+included. **With the vision projector the model is over the 1 GB budget at every size**; with
+`SHOGAI_LOCAL_LLM_VISION=off` it stays under up to 16k ([details](docs/macos-packaging.md#local-model-for-the-package)).
 
-Peak RAM by context size, VisionPsy2-850M with vision (weights included); chat, JSON notes, images, a full context
-and 30 requests in a row pass at every size. The Models page shows these next to each size:
+Peak RAM by context size, Qwen3.5-0.8B (weights included); chat, JSON notes, a full context and 30 requests in a row
+pass at every size. The Models page shows the "with vision" row next to each size:
 
 | Context | 4k | 8k (default) | 16k | 32k |
 |---|---|---|---|---|
-| Peak RAM | 879 MB | 982 MB | 1039 MB (over) | 1233 MB (over) |
-| Reading a full context | 6 s | 12 s | 29 s | 86 s |
+| Peak RAM, with vision | 1033 MB (over) | 1082 MB (over) | 1189 MB (over) | 1390 MB (over) |
+| Peak RAM, without vision | 845 MB | 850 MB | 953 MB | — |
+| Reading a full context | 5 s | 11 s | 34 s | 80 s |
 
 `python3 scripts/local-llm-bench.py --ctx 4096,8192,16384,32768` repeats this; each size gets a fresh server.
 
@@ -455,6 +459,8 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `SHOGAI_LOCAL_LLM_URL` | `http://127.0.0.1:8095/v1` | The local model's API (`./scripts/local-llm.sh`) |
 | `SHOGAI_LOCAL_LLM_CTX` | `8192` | Its context window; set the same value for the script and the backend |
 | `SHOGAI_LOCAL_LLM_AUTOSTART` | `auto` | Whether `local.sh` / `docker.sh` start the local model: `auto` (when a job uses it), `on`, `off` |
+| `SHOGAI_MODELS_DIR` | `~/.cache/shogai/models` | Where the local model's files are downloaded (the Mac app: `~/Library/Application Support/Shogai/models`) |
+| `SHOGAI_LOCAL_LLM_MIRROR` | `https://huggingface.co` | A Hugging Face mirror to download the local model from; the files are still checked against their pinned SHA256 |
 | `SHOGAI_MODEL_ANALYZE` | `gemini-flash-latest` | Image / text / video / audio / paper analysis + fact-check |
 | `SHOGAI_MODEL_SYNTHESIZE` | `gemini-flash-latest` | Merging sources into `profile.md` |
 | `SHOGAI_MODEL_ADVISOR` | `gemini-flash-latest` | Chat agent (e.g. `gemini-pro-latest` for deeper answers) |
@@ -465,7 +471,8 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `SHOGAI_USAGE_LOG` | `data/logs/token_usage.csv` | One row per model call (tokens, time); shown on the *Token usage* page |
 | `SHOGAI_*_THINKING` | `low` / `medium` / `medium` | Gemini thinking level per stage |
 | `SHOGAI_LANGUAGE` | `English` | Language profiles and source notes are written in |
-| `SHOGAI_DATA_DIR` | `data` | Database folder (relative to repo root) |
+| `SHOGAI_DATA_DIR` | `data` | Database folder (relative to repo root; the Mac app: `~/Library/Application Support/Shogai/data`) |
+| `SHOGAI_BACKUP_PATH` | `backups` | Where `python -m shogai backup` / `import` and `scripts/docker.sh` put archives |
 | `SHOGAI_KEEP_MEDIA` | `true` | Keep original uploads next to the profile |
 | `SHOGAI_GEMINI_API_VERSION` | `v1beta` | Gemini API version (keys in the `AQ.` format need `v1beta`) |
 | `SHOGAI_SHUTDOWN_GRACE` | `240` | Seconds running jobs get to finish when the server stops (deploy, Ctrl-C); keep it under Docker's 5-minute stop timeout |

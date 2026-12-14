@@ -1,21 +1,25 @@
 #!/usr/bin/env bash
-# Local AI runtime: llama.cpp's llama-server on localhost, serving VisionPsy2-850M (a Qwen3.5-0.8B fine-tune,
-# Q4_K_M) with its vision projector, through an OpenAI-compatible API at http://127.0.0.1:$SHOGAI_LOCAL_LLM_PORT/v1.
-# Offline once downloaded. Settings are capped to keep the process under 1 GB of RAM. VisionPsy2 won the
-# TSK-002.2 comparison (docs/local-model-comparison.md); the backend uses it when SHOGAI_PROVIDER=local.
+# Local AI runtime: llama.cpp's llama-server on localhost, serving Qwen3.5-0.8B (Q4_K_M, unsloth's GGUF) with its
+# vision projector, through an OpenAI-compatible API at http://127.0.0.1:$SHOGAI_LOCAL_LLM_PORT/v1.
+# Offline once downloaded. Memory is capped below llama.cpp's defaults: 850 MB at 8k without the vision projector,
+# 1082 MB with it (docs/macos-packaging.md). The model is the owner's pick for the packaged app (TSK-009,
+# 2026-12-13), vision included although that is over 1 GB (2026-12-14); the backend uses it when SHOGAI_PROVIDER=local.
 #
 #   ./scripts/local-llm.sh            download the model if missing, then run the server (foreground)
-#   ./scripts/local-llm.sh download   only download the model
+#   ./scripts/local-llm.sh download   only download the model (the macOS app runs this from its setup screen)
+#   ./scripts/local-llm.sh files      list what download fetches: "<bytes><TAB><path>" per file, nothing else
 #   ./scripts/local-llm.sh serve ARGS  extra llama-server flags, e.g. --n-gpu-layers 0 (CPU only)
 #   ./scripts/local-llm.sh ensure     start it in the background if a job is set to the local model and it isn't
 #                                     running yet (used by local.sh and docker.sh); it keeps running afterwards
 #   python3 scripts/local-llm-bench.py  measure RAM and tokens/sec of the running server
 #
-# Needs llama.cpp: brew install llama.cpp
+# Needs llama.cpp: brew install llama.cpp. The macOS app ships its own llama-server in bin/, used first.
 #
 # Environment (all optional):
 #   SHOGAI_MODELS_DIR         where GGUF files live (default ~/.cache/shogai/models; never in data/)
-#   SHOGAI_LOCAL_LLM_VISION   on | off (default on: also load the 114 MB vision projector so photos work)
+#   SHOGAI_LOCAL_LLM_MIRROR   download from this Hugging Face mirror instead of https://huggingface.co (same paths);
+#                             the files are still checked against the pinned sizes and SHA256
+#   SHOGAI_LOCAL_LLM_VISION   on | off (default on: also load the 205 MB vision projector so photos work)
 #   SHOGAI_LOCAL_LLM_MODEL    path to another GGUF to serve instead (no download, no vision), e.g. benchmarks
 #   SHOGAI_LOCAL_LLM_PORT     port (default 8095); the server listens on 127.0.0.1 only
 #   SHOGAI_LOCAL_LLM_CTX      context window in tokens (default 8192); the KV cache grows with it
@@ -30,17 +34,19 @@ die() { echo "$*" >&2; exit 1; }
 MODE="${1:-serve}"
 [ $# -gt 0 ] && shift
 case "$MODE" in
-  serve | download | ensure) ;;
-  -h | --help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-  *) die "Unknown mode '$MODE' (use: serve, download, ensure)" ;;
+  serve | download | ensure | files) ;;
+  -h | --help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  *) die "Unknown mode '$MODE' (use: serve, download, ensure, files)" ;;
 esac
 
-REPO="qvac/VisionPsy2-850M-GGUF"
-REVISION="3a168bfe746bed171d34199423356138ca6a761c"  # pinned commit, so the files never change under us
-# file  size-in-bytes  sha256
-MODEL_FILE=(VisionPsy2-850M-q4_k_m-imat.gguf 463741152 9f808ec89a2470e3af3d5ac77ad8ae4e580aceeab1a0842f4f71e8494ec3a401)
-MMPROJ_FILE=(mmproj-VisionPsy2-850M-q8.gguf 113564288 fb80f1cd24bc14b359cc19e5507bcd27b002b52bf82efe9e2810fed435cbc5d8)
+REPO="unsloth/Qwen3.5-0.8B-GGUF"
+REVISION="6ab461498e2023f6e3c1baea90a8f0fe38ab64d0"  # pinned commit, so the files never change under us
+# file-in-repo  size-in-bytes  sha256  [saved-as: the projector's name in the repo says nothing about the model]
+MODEL_FILE=(Qwen3.5-0.8B-Q4_K_M.gguf 532517120 bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517)
+MMPROJ_FILE=(mmproj-F16.gguf 204987232 56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453
+  Qwen3.5-0.8B-mmproj-F16.gguf)
 MODELS_DIR="${SHOGAI_MODELS_DIR:-$HOME/.cache/shogai/models}"
+MIRROR="${SHOGAI_LOCAL_LLM_MIRROR:-https://huggingface.co}"
 VISION="${SHOGAI_LOCAL_LLM_VISION:-on}"
 PORT="${SHOGAI_LOCAL_LLM_PORT:-8095}"
 CTX="${SHOGAI_LOCAL_LLM_CTX:-8192}"
@@ -49,6 +55,12 @@ REASONING="${SHOGAI_LOCAL_LLM_REASONING:-off}"
 THINK_BUDGET="${SHOGAI_LOCAL_LLM_THINK_BUDGET:-512}"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# The macOS app's own llama-server (Contents/Resources/app/bin), else the one on PATH (Homebrew).
+if [ -x "$ROOT/bin/llama-server" ]; then
+  LLAMA_SERVER="$ROOT/bin/llama-server"
+else
+  LLAMA_SERVER="$(command -v llama-server || true)"
+fi
 
 # ---------------------------------------------------------------- ensure
 # Does any job run on the local model (the Models page's choice, else backend/.env)? Prints "yes"/"no", the
@@ -92,7 +104,7 @@ ensure() {
   if [ "$autostart" = auto ] && [ "$want" != yes ]; then
     return 0  # no job uses it: don't take 1 GB of RAM
   fi
-  if ! command -v llama-server > /dev/null; then
+  if [ -z "$LLAMA_SERVER" ]; then
     echo "Local model: not started; llama.cpp is not installed (brew install llama.cpp)" >&2
     return 0
   fi
@@ -114,13 +126,18 @@ fi
 file_size() { stat -f %z "$1" 2>/dev/null || stat -c %s "$1"; }
 sha256() { { shasum -a 256 "$1" 2>/dev/null || sha256sum "$1"; } | cut -d' ' -f1; }
 
-# fetch FILE SIZE SHA256: download into MODELS_DIR unless already there; resume a partial download.
+# local_name FILE SIZE SHA256 [SAVED_AS]: the name a file gets in MODELS_DIR.
+local_name() { echo "${4:-$1}"; }
+
+# fetch FILE SIZE SHA256 [SAVED_AS]: download into MODELS_DIR unless already there; resume a partial download.
 fetch() {
-  local file="$1" size="$2" sum="$3" path="$MODELS_DIR/$1"
+  local file="$1" size="$2" sum="$3" path="$MODELS_DIR/$(local_name "$@")"
   [ -f "$path" ] && [ "$(file_size "$path")" = "$size" ] && return 0
   mkdir -p "$MODELS_DIR"
-  echo "Downloading $file ($((size / 1000000)) MB) from huggingface.co/$REPO ..."
-  curl -fL --progress-bar --retry 3 -C - -o "$path.part" "https://huggingface.co/$REPO/resolve/$REVISION/$file"
+  echo "Downloading $file ($((size / 1000000)) MB) from ${MIRROR#https://}/$REPO ..."
+  local progress=(--progress-bar)
+  [ -t 2 ] || progress=(--silent --show-error)  # a log (the app) gets errors only; it follows the .part file's size
+  curl -fL "${progress[@]}" --retry 3 -C - -o "$path.part" "${MIRROR%/}/$REPO/resolve/$REVISION/$file"
   [ "$(file_size "$path.part")" = "$size" ] || die "Download incomplete: $path.part (run again to resume)"
   if [ "$(sha256 "$path.part")" != "$sum" ]; then
     rm -f "$path.part"
@@ -129,7 +146,14 @@ fetch() {
   mv "$path.part" "$path"
 }
 
-ALIAS=visionpsy2-850m
+if [ "$MODE" = files ]; then
+  [ -n "${SHOGAI_LOCAL_LLM_MODEL:-}" ] && exit 0  # serves a file of its own: nothing to download
+  printf '%s\t%s\n' "${MODEL_FILE[1]}" "$MODELS_DIR/$(local_name "${MODEL_FILE[@]}")"
+  [ "$VISION" != on ] || printf '%s\t%s\n' "${MMPROJ_FILE[1]}" "$MODELS_DIR/$(local_name "${MMPROJ_FILE[@]}")"
+  exit 0
+fi
+
+ALIAS=qwen3.5-0.8b
 MMPROJ_ARGS=()
 if [ -n "${SHOGAI_LOCAL_LLM_MODEL:-}" ]; then
   MODEL="$SHOGAI_LOCAL_LLM_MODEL"
@@ -138,15 +162,15 @@ if [ -n "${SHOGAI_LOCAL_LLM_MODEL:-}" ]; then
   [ "$MODE" = download ] && die "SHOGAI_LOCAL_LLM_MODEL is set: nothing to download"
 else
   fetch "${MODEL_FILE[@]}"
-  MODEL="$MODELS_DIR/${MODEL_FILE[0]}"
+  MODEL="$MODELS_DIR/$(local_name "${MODEL_FILE[@]}")"
   if [ "$VISION" = on ]; then
     fetch "${MMPROJ_FILE[@]}"
-    MMPROJ_ARGS=(--mmproj "$MODELS_DIR/${MMPROJ_FILE[0]}" --image-max-tokens "$IMAGE_TOKENS")
+    MMPROJ_ARGS=(--mmproj "$MODELS_DIR/$(local_name "${MMPROJ_FILE[@]}")" --image-max-tokens "$IMAGE_TOKENS")
   fi
 fi
 [ "$MODE" = download ] && { echo "Model ready: $MODEL"; exit 0; }
 
-command -v llama-server >/dev/null || die "llama-server not found — install llama.cpp: brew install llama.cpp"
+[ -n "$LLAMA_SERVER" ] || die "llama-server not found — install llama.cpp: brew install llama.cpp"
 if command -v lsof >/dev/null && lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
   die "Port $PORT is in use (the relay container takes 8090) — set SHOGAI_LOCAL_LLM_PORT to a free port"
 fi
@@ -159,7 +183,7 @@ fi
 #   -ub 256             smaller compute buffers during prompt processing
 #   --no-mmproj-auto    never fetch a projector by itself; vision only as set above
 #   --image-max-tokens  a 2048 px photo takes about 4,100 tokens and pushes the process past 1 GB
-exec llama-server \
+exec "$LLAMA_SERVER" \
   --model "$MODEL" \
   ${MMPROJ_ARGS[@]+"${MMPROJ_ARGS[@]}"} \
   --no-mmproj-auto \

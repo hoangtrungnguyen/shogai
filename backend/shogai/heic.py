@@ -1,8 +1,8 @@
 """HEIC / HEIF photos become PNG before they go to an AI model, using the Rust heic2png tool.
 
 The tool lives in heic2png/ at the repository root (`cargo build --release` there); the Docker image
-ships it in /usr/local/bin. SHOGAI_HEIC2PNG points at another copy, or "off" sends HEIC files as they
-are. When the tool is missing or fails, the original file is sent: qwen and Gemini both read HEIC.
+ships it in /usr/local/bin and the macOS app in its own bin/ folder, which is used first. SHOGAI_HEIC2PNG
+points at another copy, or "off" sends HEIC files as they are. When the tool is missing or fails, the original file is sent: qwen and Gemini both read HEIC.
 The PNG has no metadata, so the photo's GPS position stays on this machine.
 """
 
@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator, Awaitable, Callable
 
+from . import config
 from .config import Settings
 
 log = logging.getLogger(__name__)
@@ -48,6 +49,9 @@ def converter(settings: Settings) -> Path | None:
             return path
         log.warning("SHOGAI_HEIC2PNG=%s is not an executable file; sending HEIC photos unconverted", configured)
         return None
+    bundled = config.bundled_program("heic2png")  # the macOS app's own, linked to the libheif it ships
+    if bundled:
+        return bundled
     found = shutil.which("heic2png")
     if found:
         return Path(found)
@@ -81,7 +85,7 @@ _preview_locks: dict[Path, asyncio.Lock] = {}
 
 
 def _pillow_convert(src: Path, dest: Path, max_size: int) -> None:
-    """Fallback when heic2png is not built: pillow-heif decodes HEIC too, just more slowly."""
+    """Fallback when heic2png is not built: pi-heif decodes HEIC too, just more slowly."""
     from PIL import Image, ImageOps
 
     from . import photo_meta  # noqa: F401 — registers the HEIF opener with Pillow

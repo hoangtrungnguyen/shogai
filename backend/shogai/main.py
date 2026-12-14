@@ -7,8 +7,10 @@ import json
 import logging
 import os
 import shutil
+import signal
 import tempfile
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from datetime import date as Date
@@ -24,14 +26,17 @@ from starlette.concurrency import run_in_threadpool
 
 from . import heic, model_choices, usage
 from .local_runner import LocalRunner, RunnerError
+from .model_download import DownloadError
 from .advisor import Advisor
 from .analyzers import Analyzer, Item
-from .config import BUILD_COMMIT, BUILD_DATE, LOCAL_JOBS, VERSION, Settings, load_settings, offline_message
+from .config import (BUILD_COMMIT, BUILD_DATE, LOCAL_JOBS, VERSION, Settings, load_settings, missing_key_message,
+                     offline_message)
 from .corrections import ConflictError, Corrector
 from .gemini import GeminiService, friendly_error
 from .graph import build_graph, link_people
 from .ingest import IngestError, IngestPipeline, IngestRequest, detect_kind, link_kind
 from .jobs import JobManager
+from .keychain import AppKeys, KeychainError
 from .observations import ObservationItem, corrected_on, parse_observations
 from .library import Library
 from .properties import migrate_properties
@@ -121,6 +126,10 @@ class LocalStartBody(BaseModel):
     context: int
 
 
+class GeminiKeyBody(BaseModel):
+    key: str = Field(max_length=1000)
+
+
 class ReviewRequest(BaseModel):
     messages: list[ChatMessage]
     sources: list[str] = []  # the source ids under review (those a consume just added)
@@ -181,6 +190,8 @@ def create_app(
     if settings.choices is None:  # the Models page's choices; every component shares this settings object
         settings = settings.with_overrides(
             choices=model_choices.ModelChoices(settings.data_dir / model_choices.CHOICES_FILE))
+    if settings.desktop and settings.app_keys is None:  # the macOS app keeps its Gemini key in the keychain
+        settings = settings.with_overrides(app_keys=AppKeys())
     store = Store(settings.data_dir)
     migrated = migrate_properties(store)
     if migrated["upgraded"]:
@@ -214,6 +225,9 @@ def create_app(
         if public_server:
             await public_server.start()
         relay.start()
+        if settings.desktop:  # the macOS app: the local model starts and stops with it
+            outcome = await run_in_threadpool(runner.autostart)
+            logging.getLogger("shogai").warning("Local model: %s", outcome)
         # Read the notes into the search index in the background, so the first quick search is quick too.
         threading.Thread(target=store.index_notes, name="index-notes", daemon=True).start()
         yield
@@ -223,6 +237,9 @@ def create_app(
         # Stopping (a deploy, `docker compose stop`, Ctrl-C): let running jobs write their
         # results instead of cancelling them half-way.
         await jobs.drain(settings.shutdown_grace)
+        await run_in_threadpool(runner.download.stop)  # resumes at the next Download
+        if settings.desktop:
+            await run_in_threadpool(runner.stop_started)
 
     app = FastAPI(title="Shōgai API", version=VERSION, lifespan=lifespan)
     app.state.settings = settings
@@ -269,7 +286,7 @@ def create_app(
         if settings.offline:
             raise HTTPException(503, offline_message("Gemini"))
         if not gem.configured:
-            raise HTTPException(503, "GEMINI_API_KEY is not configured. Add it to backend/.env and restart.")
+            raise HTTPException(503, missing_key_message(settings.app_keys is not None))
 
     # ----------------------------------------------------------------- health
     @app.get("/api/health")
@@ -295,6 +312,8 @@ def create_app(
             "keep_media": settings.keep_media,
             "data_dir": str(settings.data_dir),
             "people": len(store.list_people()),
+            "desktop": settings.desktop,  # the macOS app: it offers its setup screen while the model is missing
+            "local_model": await run_in_threadpool(runner.download.state),  # ready | downloading | missing | …
         }
 
     # ----------------------------------------------------------------- models
@@ -318,12 +337,59 @@ def create_app(
             raise HTTPException(409, str(exc)) from exc
         return await model_choices.snapshot(settings, runner)
 
+    @app.get("/api/models/local/download", summary="How far the local model's download is")
+    async def local_model_download():
+        return await run_in_threadpool(runner.download.status)
+
+    @app.post("/api/models/local/download", summary="Download the local model (resumes a partial download)")
+    async def download_local_model():
+        if runner.port is None:
+            raise HTTPException(409, runner.unavailable())
+        try:
+            await run_in_threadpool(runner.download.start)
+        except (DownloadError, OSError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return await model_choices.snapshot(settings, runner)
+
+    @app.delete("/api/models/local/download", summary="Pause the download; the next one continues where it stopped")
+    async def pause_local_model_download():
+        await run_in_threadpool(runner.download.stop)
+        return await model_choices.snapshot(settings, runner)
+
     @app.post("/api/models/local/stop", summary="Stop the local model (frees its memory)")
     async def stop_local_model():
         try:
             await run_in_threadpool(runner.stop)
         except RunnerError as exc:
             raise HTTPException(409, str(exc)) from exc
+        return await model_choices.snapshot(settings, runner)
+
+    def app_keys() -> AppKeys:
+        if settings.app_keys is None:
+            raise HTTPException(404, "From source, the Gemini key is GEMINI_API_KEY in backend/.env; the Mac app keeps "
+                                     "its key on this page.")
+        return settings.app_keys
+
+    @app.put("/api/models/gemini-key", summary="Mac app: save the Gemini API key in the keychain")
+    async def put_gemini_key(body: GeminiKeyBody):
+        keys = app_keys()
+        try:
+            await run_in_threadpool(keys.set_gemini, body.key)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except KeychainError as exc:
+            raise HTTPException(500, str(exc)) from exc
+        logging.getLogger("shogai").warning("Gemini API key saved in the keychain.")
+        return await model_choices.snapshot(settings, runner)
+
+    @app.delete("/api/models/gemini-key", summary="Mac app: remove the Gemini API key from the keychain")
+    async def delete_gemini_key():
+        keys = app_keys()
+        try:
+            await run_in_threadpool(keys.remove_gemini)
+        except KeychainError as exc:
+            raise HTTPException(500, str(exc)) from exc
+        logging.getLogger("shogai").warning("Gemini API key removed from the keychain.")
         return await model_choices.snapshot(settings, runner)
 
     @app.delete("/api/models", summary="Forget the switches: every job follows .env again")
@@ -793,8 +859,28 @@ def _copy_upload(upload: UploadFile, dest: Path) -> None:
 app = create_app()
 
 
+def _exit_with_parent() -> None:
+    """The macOS app passes its pid in SHOGAI_PARENT_PID. If the app ends without stopping this server (a crash,
+    kill -9), stop as on Ctrl-C instead of running on with nobody to quit it."""
+    parent = int(os.environ.get("SHOGAI_PARENT_PID", "0") or 0)
+    if not parent:
+        return
+
+    def watch() -> None:
+        while os.getppid() == parent:
+            time.sleep(1)
+        logging.getLogger("shogai").warning("The app that started this server is gone: stopping.")
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=watch, name="parent-watch", daemon=True).start()
+
+
 def run() -> None:
     import uvicorn
 
     settings = load_settings()
-    uvicorn.run("shogai.main:app", host=settings.host, port=settings.port)
+    _exit_with_parent()
+    # The app (SHOGAI_DESKTOP) logs no request lines, which name people (/api/people/<name>), and does not wait
+    # for the UI's open event streams on quit: its window is already gone.
+    uvicorn.run("shogai.main:app", host=settings.host, port=settings.port, access_log=not settings.desktop,
+                timeout_graceful_shutdown=5 if settings.desktop else None)
