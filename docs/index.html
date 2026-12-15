@@ -7,7 +7,7 @@
   <meta name="description" content="Shōgai is a personal relationship advisor for macOS by AOI Tech Lab. Turn notes, photos, voice memos and videos into one cited Markdown profile per person, then ask the advisor anything about them." />
   <meta property="og:title" content="Shōgai · 生涯 — personal relationship advisor for macOS" />
   <meta property="og:description" content="Notes, photos, voice memos and videos become one cited Markdown profile per person. A product of AOI Tech Lab." />
-  <meta property="og:image" content="icon.png" />
+  <meta property="og:image" content="https://hoangtrungnguyen.github.io/shogai/icon.png" />
   <link rel="icon" type="image/png" href="icon.png" />
   <style>
     :root {
@@ -66,7 +66,7 @@
       transition: background 0.15s;
     }
     .btn-primary:hover { background: var(--accent-ink); }
-    .btn-primary:focus-visible, .btn-secondary:focus-visible, .copy-btn:focus-visible {
+    .btn-primary:focus-visible, .btn-secondary:focus-visible {
       outline: 2px solid var(--ink); outline-offset: 2px;
     }
     .btn-secondary {
@@ -91,29 +91,10 @@
       color: var(--muted);
       margin-bottom: 48px;
     }
-    .gatekeeper strong { color: var(--ink); }
-    .cmd {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      margin-top: 10px;
-      background: var(--code-bg);
-      border-radius: 6px;
-      padding: 8px 10px 8px 12px;
-    }
-    .cmd code { background: none; padding: 0; font-size: 0.85rem; color: var(--ink); overflow-x: auto; white-space: nowrap; }
-    .copy-btn {
-      flex-shrink: 0;
-      background: var(--surface);
-      border: 1px solid var(--line);
-      color: var(--muted);
-      padding: 4px 10px;
-      border-radius: 6px;
-      cursor: pointer;
-      font-size: 0.8rem;
-    }
-    .copy-btn:hover { color: var(--ink); border-color: var(--muted); }
+    .gatekeeper strong, .gatekeeper em { color: var(--ink); }
+    .gatekeeper ol { margin: 8px 0 0 20px; }
+    .gatekeeper li { margin-bottom: 4px; }
+    .gatekeeper li:last-child { margin-bottom: 0; }
 
     h2 { font-size: 1.25rem; letter-spacing: -0.01em; margin-bottom: 16px; }
     section { margin-bottom: 48px; }
@@ -141,7 +122,7 @@
 
     .specs {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
       gap: 14px;
     }
     .spec-card {
@@ -194,12 +175,14 @@
     <p id="release-meta" class="release-meta">Apple silicon · macOS 14 or later</p>
 
     <div class="gatekeeper">
-      <strong>First launch:</strong> the beta is not notarized by Apple yet, so macOS blocks it the first time.
-      Open <em>System Settings ▸ Privacy &amp; Security</em> and click <em>Open Anyway</em>, or run:
-      <div class="cmd">
-        <code id="xattr-cmd">xattr -cr /Applications/Shogai.app</code>
-        <button class="copy-btn" type="button" data-copy="xattr-cmd">Copy</button>
-      </div>
+      <strong>First launch:</strong> this beta is not signed by Apple yet, so the first time you open it macOS
+      says it could not verify it. You do this once:
+      <ol>
+        <li>Open the DMG and drag <em>Shogai</em> onto <em>Applications</em>, then open it from Applications.</li>
+        <li>On the warning, click <em>Done</em>.</li>
+        <li>Open <em>System Settings ▸ Privacy &amp; Security</em>, scroll to the message about Shogai and click
+          <em>Open Anyway</em>, then <em>Open</em>.</li>
+      </ol>
     </div>
 
     <section>
@@ -220,7 +203,7 @@
         <li>
           <div>
             <strong>Ask the advisor</strong>
-            <p>A chat that reads the profiles and your notes, and remembers your check-ins and promises.</p>
+            <p>A chat that reads the profiles, your notes, and the check-ins and promises you list for each person.</p>
           </div>
         </li>
       </ol>
@@ -229,7 +212,13 @@
     <section class="specs" aria-label="Highlights">
       <div class="spec-card">
         <h3>Stored on your Mac</h3>
-        <p>Profiles live in a folder on your Mac, and the app listens on 127.0.0.1 only. No account, no sign-up.</p>
+        <p>Profiles and sources live in <code>~/Library/Application&nbsp;Support/Shogai</code>, and your Gemini key
+          in the macOS keychain. The app listens on 127.0.0.1 only. No account, no sign-up.</p>
+      </div>
+      <div class="spec-card">
+        <h3>What leaves your Mac</h3>
+        <p>Jobs you run on Gemini send their input to Google. Local jobs stay on your Mac, apart from web pages the
+          local model opens while you are online. Nothing else is uploaded.</p>
       </div>
       <div class="spec-card">
         <h3>Plain Markdown</h3>
@@ -237,7 +226,8 @@
       </div>
       <div class="spec-card">
         <h3>Cloud or local AI, per job</h3>
-        <p>Use Gemini with your own key, or a small local model that keeps everything offline. Choose for each job.</p>
+        <p>Use Gemini with your own key, or a small local model that runs on your Mac for notes, photos and chat.
+          Video, voice memos, PDFs, and YouTube or paper links need Gemini. Choose for each job on the Models page.</p>
       </div>
     </section>
 
@@ -245,8 +235,11 @@
       <h2>Requirements</h2>
       <ul class="requirements">
         <li>A Mac with Apple silicon (M1 or later), macOS 14 Sonoma or later</li>
-        <li>About 740 MB extra on first launch if you use the local model (downloaded by the app)</li>
-        <li>A Gemini API key for cloud jobs (optional with the local model)</li>
+        <li>A Gemini API key from Google AI Studio: every job starts on Gemini, and video, voice memos and PDFs always
+          need it. Notes, photos and chat can run on the local model instead: switch those jobs to Local on the
+          Models page.</li>
+        <li>For the local model, Qwen3.5-0.8B with vision: 738 MB, downloaded from Hugging Face on first launch (you
+          can skip it and download it later on the Models page), and about 1.1 GB of RAM while it runs</li>
       </ul>
     </section>
 
@@ -261,23 +254,17 @@
   </main>
 
   <script>
-    // Copy buttons
-    document.querySelectorAll('[data-copy]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var text = document.getElementById(btn.dataset.copy).innerText;
-        navigator.clipboard.writeText(text).then(function () {
-          btn.innerText = 'Copied';
-          setTimeout(function () { btn.innerText = 'Copy'; }, 1500);
-        });
-      });
-    });
-
     // Point the download button at the latest release's DMG (asset name carries the version,
-    // e.g. Shogai-0.3.0-arm64.dmg). Without a release yet, it stays on the Releases page.
+    // e.g. Shogai-0.3.1-arm64.dmg). Without a release yet (404), it says so; on any other API error
+    // (e.g. GitHub's rate limit) it stays on the Releases page.
     fetch('https://api.github.com/repos/hoangtrungnguyen/shogai/releases/latest', {
       headers: { Accept: 'application/vnd.github+json' }
     })
-      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (r) {
+        if (r.status === 404) return null;
+        if (!r.ok) throw new Error('GitHub API ' + r.status);
+        return r.json();
+      })
       .then(function (rel) {
         var btn = document.getElementById('download-btn');
         var meta = document.getElementById('release-meta');
