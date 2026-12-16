@@ -543,7 +543,7 @@ export function ConsumePage() {
               disabled={!hasPerson || !hasInput || busy || recording}
               onClick={submit}
             >
-              <Icon name="sparkle" size={18} /> {busy ? "Uploading…" : "Consume with Gemini"}
+              <Icon name="sparkle" size={18} /> {busy ? "Uploading…" : "Consume"}
             </button>
           </div>
         </div>

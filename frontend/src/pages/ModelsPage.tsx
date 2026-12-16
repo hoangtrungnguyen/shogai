@@ -172,8 +172,8 @@ function LocalCard({
       )}
       <p className="muted">
         Private and works offline, but finds about a third of what Gemini finds in a note. A bigger context fits more
-        of your circle and longer notes, and takes more memory; restarting takes a few seconds. It keeps running when
-        the app stops: use Stop to free its memory.
+        of your circle and longer notes, and takes more memory; restarting takes a few seconds. The Mac app stops it
+        when you quit (run from source, it keeps running); use Stop to free its memory sooner.
       </p>
     </div>
   );

@@ -160,10 +160,14 @@ pass, on the build and on the copied app. `SHOGAI_SIGN_IDENTITY` chooses the ide
   240 s) and stops the local model it started; the app then quits. A server still running 15 s after that is
   killed, and so is any `llama-server` of this app left behind.
 
-In the backend, `SHOGAI_DESKTOP=1` starts the local model when a job uses it, as `./scripts/local-llm.sh ensure` does
-for `local.sh` (in Python, so a Mac without `python3` can run it; `SHOGAI_LOCAL_LLM_AUTOSTART` applies), stops what
-it started on exit, and turns off uvicorn's request log, whose lines name people (`/api/people/<name>`). The app also
-passes `SHOGAI_PARENT_PID`: if the app dies without stopping the server, the server stops itself.
+In the backend, `SHOGAI_DESKTOP=1` starts the local model when a job uses it, at launch and as soon as a job is
+switched to Local on the Models page, as `./scripts/local-llm.sh ensure` does for `local.sh` (in Python, so a Mac
+without `python3` can run it; `SHOGAI_LOCAL_LLM_AUTOSTART` applies), stops what it started on exit, and turns off
+uvicorn's request log, whose lines name people (`/api/people/<name>`). The app also passes `SHOGAI_PARENT_PID`: if
+the app dies without stopping the server, the server stops itself. Its local model listens on 127.0.0.1:47801, not
+on `local-llm.sh`'s 8095: the backend takes whatever answers on its model's port for its own model, so a
+llama-server run from source or Homebrew on 8095 showed as the app's, hid the Download row and would have been
+stopped by the Models page's Stop (TSK-009.9). `SHOGAI_LOCAL_LLM_URL` set for the app still wins (the checks use it).
 
 What building it found, each fixed and covered by the check or a test:
 
@@ -175,11 +179,11 @@ What building it found, each fixed and covered by the check or a test:
 | A quit requested from a main-queue block waits inside that block | the "quit now" answer, queued behind it, never runs: the app hangs after stopping the server | the quit is requested through the run loop instead |
 | `window.open` returns null when the address goes to the default browser | the Google Calendar button reports a blocked tab | a small page script reports the tab as opened |
 
-Not yet tried by hand (the check cannot click inside the window): the confirm and prompt sheets, the microphone
-(macOS asks for it on the first recording; `NSMicrophoneUsageDescription` is set, and with a Developer ID the app is
-signed with `desktop/entitlements.plist`), links to the default browser, the CSV download and dropping files.
-The window was seen working on a copy of 8 people's folders. These belong to the TSK-009.9 checklist, or a quick
-run of the built app on a regular desktop Space.
+Tried by hand with v0.3.1 in the TSK-009.9 run ([e2e-checklist.md](e2e-checklist.md)), as the check cannot click
+inside the window: the confirm and prompt sheets (sheets on the window), the microphone (the first recording asks
+twice, WebKit's prompt for 127.0.0.1 and macOS's for Shogai, then never again; it saves an `.m4a`), links and Google
+Calendar opening in the default browser, the CSV download into `~/Downloads`, and dropping a HEIC photo from Finder
+or picking it in the Open panel. The window was also seen working on a copy of 8 people's folders.
 
 The app's Rust crates (203, as built for arm64 macOS) are listed with their licences in
 `Resources/licenses/native/desktop/crates.txt`, each crate's own licence files beside it. All are MIT, Apache-2.0,
@@ -235,9 +239,9 @@ The app is now 199 MB (the executable 10.5 MB).
     `security`.
   - Messages that pointed at `backend/.env` point at the Models page in the app.
 
-Not yet tried by hand: the menu, the folder picker and the sheets around the import, and saving a real key from the
-Models page into the keychain (the parts above them are covered by the check and the tests). Belongs with the
-TSK-009.3 items in the TSK-009.9 checklist.
+Tried by hand in the TSK-009.9 run ([e2e-checklist.md](e2e-checklist.md)): the menu, the folder picker (a folder
+without `people/` gets "Not a Shōgai data folder"), the sheet and the backup around the import, and removing and
+saving a real key on the Models page (the keychain item goes and comes back; the log names no key).
 
 ## Model download (TSK-009.5)
 
@@ -281,8 +285,9 @@ Without the Apple Developer account (owner, 2026-12-14: skip that part for now),
 it:
 
 - **DMG.** `./scripts/macos-app.sh dmg` writes `build/macos/Shogai-<version>-arm64.dmg`: `Shogai.app` and a link to
-  `/Applications` to drag it onto, LZFSE-compressed (`hdiutil`, format ULFO, macOS 10.11 and later), signed like the
-  app (ad hoc today), verified, with its SHA256 beside it. 198 MB of app make a 59 MB DMG. It is built with
+  `/Applications` to drag it onto, LZFSE-compressed (`hdiutil`, format ULFO, macOS 10.11 and later), verified, with
+  its SHA256 beside it. It is signed only with a Developer ID: unsigned while the app is ad hoc (see Gatekeeper
+  below), which the check makes sure of. 198 MB of app make a 59 MB DMG. It is built with
   `hdiutil`, not Tauri's bundler: the app is assembled by `scripts/macos-app.sh` (Tauri's bundler would have to hold
   the Python tree), and Tauri's DMG step lays out the window through Finder AppleScript, which is unreliable in a
   script. A styled window (background, icon positions) can come later.
@@ -322,7 +327,11 @@ model download, which needs 997 MB free beside the check's copies, so the gate s
 
 **Gatekeeper.** `spctl` rejects the ad hoc app, as expected. A DMG downloaded by a beta user is quarantined: macOS 15
 refuses to open the app until they allow it in System Settings ▸ Privacy & Security ▸ Open Anyway. Developer ID
-signing and notarization remove that step.
+signing and notarization remove that step. The DMG itself must then be unsigned: v0.3.1's DMG was signed ad hoc, and
+macOS 15 assessed it when a downloaded copy was opened, refused it ("Apple could not verify…", Done / Move to Trash)
+and offered no Open Anyway for it; one click on Move to Trash deleted the download (TSK-009.9). An unsigned DMG
+opens without a prompt and leaves the check to the app, which Open Anyway allows. Each fresh copy of the app (a
+reinstall) needs Open Anyway again.
 
 ## Privacy and offline (TSK-009.8)
 

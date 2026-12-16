@@ -32,6 +32,9 @@ use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry};
 
 const APP_PORT: u16 = 47800;
+// The app's own local model (llama-server), not 8095: a llama-server the user runs there (Homebrew, local-llm.sh)
+// would be taken for the app's, shown as running and stopped by its Stop button (TSK-009.9).
+const LOCAL_LLM_URL: &str = "http://127.0.0.1:47801/v1";
 const START_TIMEOUT: Duration = Duration::from_secs(90);
 const DEFAULT_GRACE: f64 = 240.0; // as in backend/shogai/config.py
 const SPLASH: &str = "tauri://localhost/index.html";
@@ -165,6 +168,9 @@ fn start_backend(paths: &Paths, port: u16, log_file: &File) -> Result<Child, Str
         .process_group(0);
     if env::var_os("SHOGAI_PUBLIC_PORT").is_none() {
         command.env("SHOGAI_PUBLIC_PORT", "0"); // the public page stays off unless asked for
+    }
+    if env::var_os("SHOGAI_LOCAL_LLM_URL").is_none() {
+        command.env("SHOGAI_LOCAL_LLM_URL", LOCAL_LLM_URL); // the checks pass a port of their own
     }
     command.spawn().map_err(|e| format!("cannot start {}: {e}", paths.python.display()))
 }

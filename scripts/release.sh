@@ -11,8 +11,8 @@
 # node_modules (npm ci in frontend/), the local model downloaded (./scripts/local-llm.sh download: the check serves it
 # to the app) and about 1.5 GB of free disk for the check's own download.
 #
-# Not yet: Developer ID signing and notarization, which need the Apple Developer account. Until then the DMG is signed
-# ad hoc and a downloaded copy opens only after System Settings > Privacy & Security > Open Anyway.
+# Not yet: Developer ID signing and notarization, which need the Apple Developer account. Until then the app is signed
+# ad hoc, the DMG not at all, and a downloaded copy opens only after System Settings > Privacy & Security > Open Anyway.
 set -euo pipefail
 
 die() { echo "$*" >&2; exit 1; }
