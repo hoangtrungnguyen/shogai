@@ -177,6 +177,18 @@ tester answered macOS's prompts, typed the password and pasted the key.
 Found in the v0.3.1 run. Fixed in the branch that adds this file, unless it says otherwise; the published v0.3.1
 keeps 1–6 until the next release.
 
+The fixes for 1–3 were checked in a rebuilt app (6060cb1, 2026-12-16):
+
+- `./scripts/macos-app.sh dmg` passed, the full check included: the DMG is unsigned, and the app copied out of it
+  passes every check.
+- A copy of that DMG flagged as a Safari download opened with no prompt: it mounted within a second, as a
+  quarantined volume. The app in it is still rejected by Gatekeeper and needs Open Anyway, as B1–B2.
+- The built app ran with an empty home folder while another server answered on 127.0.0.1:8095. It reported its
+  model address as 127.0.0.1:47801 and its downloaded model as not running, so it ignored the server on 8095.
+  Switching Notes to Local through the Models page's API started the bundled `llama-server` on 127.0.0.1:47801
+  only, as a child of the app's server; it answered after 23 s (first load, with vision). On quit (SIGTERM, as
+  Cmd+Q) the app, its server and the model stopped, and the server on 8095 kept running.
+
 1. **The ad hoc–signed DMG is refused when a downloaded copy is opened (A3).** macOS 15 assesses a quarantined DMG
    that carries a signature; an ad hoc one gets "Apple could not verify…", Done / Move to Trash, and no Open Anyway,
    so a beta user can't get past it and one click deletes the download. *Fixed:* `scripts/macos-app.sh dmg` signs the
@@ -185,8 +197,7 @@ keeps 1–6 until the next release.
 2. **The app took any `llama-server` on 127.0.0.1:8095 for its own (C4).** A model the tester ran from source or
    Homebrew showed as the app's, hid the Download/Resume row, and the Models page's Stop would have killed it.
    *Fixed:* the app gives its backend its own model address, 127.0.0.1:47801 (`desktop/src/main.rs`;
-   `SHOGAI_LOCAL_LLM_URL` set for the app still wins, as the checks need). Built and unit-tested, not yet seen in a
-   built app.
+   `SHOGAI_LOCAL_LLM_URL` set for the app still wins, as the checks need).
 3. **Switching a job to Local did not start the local model (G3).** The app started it only at launch, so the job
    failed until Start was pressed. *Fixed:* the Models page's switch starts it in the app, as launch does, and
    leaves a model that is still loading alone (`backend/shogai/main.py`, `local_runner.py`, with a test).
