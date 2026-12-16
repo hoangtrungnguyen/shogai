@@ -328,6 +328,9 @@ def create_app(
             await run_in_threadpool(settings.choices.update, body.providers)
         except model_choices.ChoiceError as exc:
             raise HTTPException(422, str(exc)) from exc
+        if settings.desktop:  # the macOS app: a job switched to Local starts the model now, as it would at launch
+            outcome = await run_in_threadpool(runner.autostart)
+            logging.getLogger("shogai").warning("Local model: %s", outcome)
         return await model_choices.snapshot(settings, runner)
 
     @app.post("/api/models/local/start", summary="(Re)start the local model with this context size (tokens)")

@@ -180,6 +180,9 @@ class LocalRunner:
             return f"not started: {reason}"
         if _pids_listening(self.port):
             return f"already running on port {self.port}"
+        proc = self.proc
+        if proc is not None and proc.poll() is None:  # started here, still loading: another job switched to Local
+            return f"already starting on port {self.port}"
         if not self.download.ready():
             return "not started: not downloaded yet (the setup screen and the Models page download it)"
         sizes = [o["tokens"] for o in CONTEXT_OPTIONS]

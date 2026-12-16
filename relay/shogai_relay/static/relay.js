@@ -76,6 +76,7 @@ function ago(iso) {
 }
 
 const toName = () => (state.to && state.to.name) || "this person";
+const ToName = () => (state.to && state.to.name) || "This person"; // at the start of a sentence
 
 /* ------------------------------------------------------------ saved questions */
 
@@ -208,7 +209,7 @@ function renderTicket({ s, req, error }) {
   } else {
     status.textContent = "Declined";
     meta.textContent = `Sent ${ago(req.created)} · declined ${ago(req.answered)}`;
-    setText(reply, req.reply || `${toName()} declined this question.`);
+    setText(reply, req.reply || `${ToName()} declined this question.`);
   }
   return li;
 }
@@ -276,7 +277,7 @@ async function init() {
       remember(sent.id, sent.token);
       store(NAME_STORE, name || null);
       $("ask-question").value = "";
-      setText($("ask-ok"), `Sent. ${toName()}’s answer will show up below.`);
+      setText($("ask-ok"), `Sent. ${ToName()}’s answer will show up below.`);
       await refresh();
     } catch (e) {
       if (e.status === 401) lostKey("This key no longer works: it was revoked.");

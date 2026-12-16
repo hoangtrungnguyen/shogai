@@ -585,17 +585,19 @@ with Image.open(sys.argv[1]) as png, Image.open(sys.argv[2]) as photo:
 }
 
 # dmg: the file users download. Shogai.app and a link to /Applications to drag it onto, compressed with LZFSE
-# (macOS 10.11 and later), signed like the app, verified, and its SHA256 written beside it.
+# (macOS 10.11 and later), verified, and its SHA256 written beside it. Signed only with a Developer ID: macOS 15
+# assesses a signed DMG that is quarantined when it is opened, and refuses an ad hoc signature there with a
+# "could not verify" dialog whose default-looking button is Move to Trash (TSK-009.9), while an unsigned DMG
+# opens and leaves the check to the app inside it, which Open Anyway allows.
 dmg() {
-  local stage="$OUT/dmg-stage" flags=(--force --sign "$IDENTITY")
-  [ "$IDENTITY" = - ] || flags+=(--timestamp)
+  local stage="$OUT/dmg-stage"
   rm -rf "$stage" "$DMG" "$DMG.sha256"
   mkdir -p "$stage"
   ditto "$APP" "$stage/Shogai.app"
   ln -s /Applications "$stage/Applications"
   hdiutil create -quiet -volname "Shogai $VERSION" -srcfolder "$stage" -fs HFS+ -format ULFO "$DMG"
   rm -rf "$stage"
-  codesign "${flags[@]}" "$DMG"
+  [ "$IDENTITY" = - ] || codesign --force --sign "$IDENTITY" --timestamp "$DMG"
   hdiutil verify -quiet "$DMG" || die "$DMG does not verify."
   (cd "$OUT" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
   echo "Built $DMG ($(du -h "$DMG" | cut -f1)), SHA256 $(cut -c1-16 "$DMG.sha256")…"
@@ -606,6 +608,15 @@ dmg() {
 check_dmg() {
   local mnt copy="$OUT/from-dmg" verdict
   dmg_copy="$copy"  # removed with the check's other files, also when it fails
+  if [ "$IDENTITY" = - ]; then
+    case "$(codesign -d "$DMG" 2>&1 || true)" in  # exits 1 for an unsigned file: read what it says
+      *"not signed at all"*) ;;
+      *) die "$DMG is signed: an ad hoc DMG is refused (Move to Trash) when a downloaded copy is opened." ;;
+    esac
+    echo "The DMG is unsigned, as it must be while the app is signed ad hoc."
+  else
+    codesign --verify --strict "$DMG" || die "$DMG's signature does not verify."
+  fi
   mnt="$(mktemp -d "${TMPDIR:-/tmp}/shogai-dmg.XXXXXX")"
   hdiutil attach -quiet -nobrowse -noautoopen -readonly -mountpoint "$mnt" "$DMG" || die "$DMG does not open."
   [ "$(ls "$mnt" | tr '\n' ' ')" = "Applications Shogai.app " ] && [ "$(readlink "$mnt/Applications")" = /Applications ] \

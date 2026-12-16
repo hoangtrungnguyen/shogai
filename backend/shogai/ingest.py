@@ -175,7 +175,7 @@ class IngestPipeline:
             "items": [{"id": i.id, "kind": i.kind, "label": i.label} for i in req.items],
         })
         ctx = self.subject_context(slug)
-        await job.emit({"type": "stage", "stage": "analyzing", "message": f"Analyzing {len(req.items)} source(s) with Gemini…"})
+        await job.emit({"type": "stage", "stage": "analyzing", "message": f"Analyzing {len(req.items)} source(s)…"})
 
         sem = asyncio.Semaphore(MAX_PARALLEL)
         results: dict[str, AnalysisResult] = {}
