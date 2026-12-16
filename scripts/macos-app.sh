@@ -609,8 +609,10 @@ check_dmg() {
   local mnt copy="$OUT/from-dmg" verdict
   dmg_copy="$copy"  # removed with the check's other files, also when it fails
   if [ "$IDENTITY" = - ]; then
-    codesign -d "$DMG" 2>&1 | grep -q 'not signed at all' \
-      || die "$DMG is signed: an ad hoc DMG is refused (Move to Trash) when a downloaded copy is opened."
+    case "$(codesign -d "$DMG" 2>&1 || true)" in  # exits 1 for an unsigned file: read what it says
+      *"not signed at all"*) ;;
+      *) die "$DMG is signed: an ad hoc DMG is refused (Move to Trash) when a downloaded copy is opened." ;;
+    esac
     echo "The DMG is unsigned, as it must be while the app is signed ad hoc."
   else
     codesign --verify --strict "$DMG" || die "$DMG's signature does not verify."
