@@ -80,6 +80,18 @@ h1 {
 .btn-secondary:hover { border-color: var(--muted); }
 .release-meta { font-size: 0.85rem; color: var(--muted); margin-bottom: 20px; min-height: 1.4em; }
 
+.trust {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 0.9rem;
+  color: var(--ink);
+  margin-bottom: 28px;
+}
+.trust li::before { content: "✓"; color: var(--accent); font-weight: 700; margin-right: 6px; }
+.section-intro { color: var(--muted); margin: -8px 0 16px; max-width: 58ch; }
+
 .gatekeeper {
   background: var(--surface);
   border: 1px solid var(--line);

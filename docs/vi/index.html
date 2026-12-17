@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Shōgai — Ghi nhớ điều quan trọng về những người trong cuộc đời bạn</title>
-  <meta name="description" content="Shōgai là trợ lý quan hệ cá nhân cho macOS của AOI Tech Lab. Biến ghi chú, ảnh, ghi âm và video thành một hồ sơ Markdown có trích nguồn cho mỗi người, rồi hỏi trợ lý bất cứ điều gì về họ." />
+  <meta name="description" content="Shōgai là trợ lý quan hệ cá nhân riêng tư cho macOS của AOI Tech Lab. Ghi chú, ảnh, ghi âm và video trở thành một hồ sơ Markdown có trích nguồn cho mỗi người, chỉ lưu trên máy Mac của bạn." />
   <meta property="og:title" content="Shōgai · 生涯 — trợ lý quan hệ cá nhân cho macOS" />
-  <meta property="og:description" content="Ghi chú, ảnh, ghi âm và video trở thành một hồ sơ Markdown có trích nguồn cho mỗi người. Một sản phẩm của AOI Tech Lab." />
+  <meta property="og:description" content="Ghi chú, ảnh, ghi âm và video trở thành một hồ sơ Markdown có trích nguồn cho mỗi người, chỉ lưu trên máy Mac của bạn. Không tài khoản, không theo dõi. Một sản phẩm của AOI Tech Lab." />
   <meta property="og:locale" content="vi_VN" />
   <meta property="og:image" content="https://hoangtrungnguyen.github.io/shogai/icon.png" />
   <link rel="icon" type="image/png" href="../icon.png" />
@@ -24,7 +24,7 @@
     <h1>Ghi nhớ điều quan trọng về những người trong cuộc đời bạn.</h1>
     <p class="subtitle">
       Shōgai biến ghi chú, ảnh, ghi âm, video và tài liệu của bạn thành một hồ sơ sống, có trích dẫn
-      nguồn, cho từng người. Rồi hỏi trợ lý bất cứ điều gì về họ: nên liên lạc lại với ai, bạn đã hứa
+      nguồn, cho từng người, chỉ lưu trên máy Mac của bạn. Rồi hỏi trợ lý bất cứ điều gì về họ: nên liên lạc lại với ai, bạn đã hứa
       gì, họ quan tâm đến điều gì.
     </p>
 
@@ -36,6 +36,13 @@
     </div>
     <p id="release-meta" class="release-meta">Apple silicon · macOS 14 trở lên</p>
 
+    <ul class="trust" aria-label="Riêng tư ngay từ thiết kế">
+      <li>Chỉ lưu trên máy Mac</li>
+      <li>Không cần tài khoản</li>
+      <li>Không phân tích, không theo dõi</li>
+      <li>Có tuỳ chọn AI cục bộ</li>
+    </ul>
+
     <div class="gatekeeper">
       <strong>Lần mở đầu tiên:</strong> bản beta này chưa được Apple ký, nên lần đầu mở, macOS sẽ báo không
       thể xác minh ứng dụng. Bạn chỉ cần làm một lần:
@@ -46,6 +53,33 @@
           cuộn tới thông báo về Shogai, bấm <em>Open Anyway</em> (Vẫn mở), rồi <em>Open</em> (Mở).</li>
       </ol>
     </div>
+
+    <section aria-labelledby="privacy">
+      <h2 id="privacy">Riêng tư ngay từ thiết kế</h2>
+      <p class="section-intro">Các mối quan hệ là chuyện riêng. Shōgai được làm ra để những chi tiết đó ở lại với bạn.</p>
+      <div class="specs">
+      <div class="spec-card">
+        <h3>Chỉ lưu trên máy Mac của bạn</h3>
+        <p>Hồ sơ, nguồn và ảnh nằm trong <code>~/Library/Application&nbsp;Support/Shogai</code>, còn khoá Gemini nằm trong
+          Keychain của macOS. Không tài khoản, không đăng ký, không có bản sao dữ liệu nào trên máy chủ của chúng tôi.</p>
+      </div>
+      <div class="spec-card">
+        <h3>Không gì rời máy nếu bạn không cho phép</h3>
+        <p>Chỉ những tác vụ bạn chạy bằng Gemini mới gửi dữ liệu đầu vào cho Google, qua khoá của chính bạn. Tác vụ cục bộ
+          ở lại trên máy Mac, trừ các trang web mà mô hình cục bộ mở khi bạn có mạng. Không phân tích, không theo dõi, không tải lên gì khác.</p>
+      </div>
+      <div class="spec-card">
+        <h3>Giữ mọi thứ trên máy</h3>
+        <p>Chuyển ghi chú, ảnh và chat sang mô hình cục bộ nhỏ ở trang Models, chúng sẽ được xử lý hoàn toàn trên máy Mac.
+          Video, ghi âm, PDF, link YouTube hay link bài báo khoa học cần Gemini.</p>
+      </div>
+      <div class="spec-card">
+        <h3>Kiểm tra trước mỗi bản phát hành</h3>
+        <p>Mỗi bản dựng phải qua bài kiểm tra quyền riêng tư: một phiên chạy ngoại tuyến đầy đủ, không được kết nối ra ngoài
+          và không để lại chi tiết cá nhân nào trong log, bộ nhớ đệm hay báo cáo lỗi. Máy chủ của ứng dụng chỉ lắng nghe trên 127.0.0.1.</p>
+      </div>
+      </div>
+    </section>
 
     <section>
       <h2>Cách hoạt động</h2>
@@ -71,31 +105,10 @@
       </ol>
     </section>
 
-    <section class="specs" aria-label="Điểm nổi bật">
-      <div class="spec-card">
-        <h3>Lưu ngay trên máy Mac</h3>
-        <p>Hồ sơ và nguồn nằm trong <code>~/Library/Application&nbsp;Support/Shogai</code>, còn khoá Gemini của bạn
-          nằm trong Keychain của macOS. Ứng dụng chỉ lắng nghe trên 127.0.0.1. Không cần tài khoản, không cần đăng ký.</p>
-      </div>
-      <div class="spec-card">
-        <h3>Những gì rời khỏi máy Mac</h3>
-        <p>Các tác vụ chạy bằng Gemini gửi dữ liệu đầu vào cho Google. Tác vụ cục bộ ở lại trên máy Mac, trừ các trang
-          web mà mô hình cục bộ mở khi bạn có mạng. Ngoài ra không có gì được tải lên.</p>
-      </div>
-      <div class="spec-card">
-        <h3>Markdown thuần</h3>
-        <p>Mỗi người một file <code>profile.md</code> kèm các nguồn. Mở bằng Obsidian hay bất kỳ trình soạn thảo nào. Không bị phụ thuộc vào ứng dụng.</p>
-      </div>
-      <div class="spec-card">
-        <h3>AI đám mây hoặc cục bộ, tuỳ từng tác vụ</h3>
-        <p>Dùng Gemini với khoá của riêng bạn, hoặc một mô hình nhỏ chạy ngay trên máy Mac cho ghi chú, ảnh và chat.
-          Video, ghi âm, PDF, link YouTube hay link bài báo khoa học cần Gemini. Chọn cho từng tác vụ ở trang Models.</p>
-      </div>
-    </section>
-
     <section>
       <h2>Ngoài ra trong ứng dụng</h2>
       <ul class="requirements">
+        <li><strong>Tệp của bạn, định dạng của bạn:</strong> mỗi người một file <code>profile.md</code> kèm các nguồn. Mở bằng Obsidian hay bất kỳ trình soạn thảo nào, sao lưu hay xoá tuỳ bạn. Không bị phụ thuộc vào ứng dụng.</li>
         <li><strong>Việc cần theo dõi:</strong> những lần hỏi thăm và lời hứa với từng người, lưu thành danh sách việc mà Obsidian mở được.</li>
         <li><strong>Liên kết giữa mọi người:</strong> tìm từ tên và <code>[[wiki links]]</code> trong ghi chú, hiển thị thành sơ đồ các mối quan hệ của bạn.</li>
         <li><strong>Địa điểm trong ảnh:</strong> nơi và thời điểm chụp ảnh, đọc từ metadata, hiện trên dòng thời gian của người đó.</li>
