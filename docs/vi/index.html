@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shōgai — Ghi nhớ điều quan trọng về những người trong cuộc đời bạn</title>
+  <meta name="description" content="Shōgai là trợ lý quan hệ cá nhân riêng tư cho macOS của AOI Tech Lab. Ghi chú, ảnh, ghi âm và video trở thành một hồ sơ Markdown có trích nguồn cho mỗi người, chỉ lưu trên máy Mac của bạn." />
+  <meta property="og:title" content="Shōgai · 生涯 — trợ lý quan hệ cá nhân cho macOS" />
+  <meta property="og:description" content="Ghi chú, ảnh, ghi âm và video trở thành một hồ sơ Markdown có trích nguồn cho mỗi người, chỉ lưu trên máy Mac của bạn. Không tài khoản, không theo dõi. Một sản phẩm của AOI Tech Lab." />
+  <meta property="og:locale" content="vi_VN" />
+  <meta property="og:image" content="https://hoangtrungnguyen.github.io/shogai/icon.png" />
+  <link rel="icon" type="image/png" href="../icon.png" />
+  <link rel="stylesheet" href="../site.css" />
+</head>
+<body>
+  <main class="container">
+    <header class="brand">
+      <img src="../icon.png" alt="" width="40" height="40" />
+      <div class="brand-name">Shōgai<span>生涯</span></div>
+      <div class="brand-by">bởi AOI Tech Lab</div>
+      <a class="lang" href="../" hreflang="en" lang="en">English</a>
+    </header>
+
+    <h1>Ghi nhớ điều quan trọng về những người trong cuộc đời bạn.</h1>
+    <p class="subtitle">
+      Shōgai biến ghi chú, ảnh, ghi âm, video và tài liệu của bạn thành một hồ sơ sống, có trích dẫn
+      nguồn, cho từng người, chỉ lưu trên máy Mac của bạn. Rồi hỏi trợ lý bất cứ điều gì về họ: nên liên lạc lại với ai, bạn đã hứa
+      gì, họ quan tâm đến điều gì.
+    </p>
+
+    <div class="actions">
+      <a id="download-btn" class="btn-primary" href="https://github.com/hoangtrungnguyen/shogai/releases/latest">
+        Tải về cho macOS
+      </a>
+      <a class="btn-secondary" href="https://github.com/hoangtrungnguyen/shogai">Xem mã nguồn trên GitHub</a>
+    </div>
+    <p id="release-meta" class="release-meta">Apple silicon · macOS 14 trở lên</p>
+
+    <ul class="trust" aria-label="Riêng tư ngay từ thiết kế">
+      <li>Chỉ lưu trên máy Mac</li>
+      <li>Không cần tài khoản</li>
+      <li>Không phân tích, không theo dõi</li>
+      <li>Có tuỳ chọn AI cục bộ</li>
+    </ul>
+
+    <div class="gatekeeper">
+      <strong>Lần mở đầu tiên:</strong> bản beta này chưa được Apple ký, nên lần đầu mở, macOS sẽ báo không
+      thể xác minh ứng dụng. Bạn chỉ cần làm một lần:
+      <ol>
+        <li>Mở file DMG, kéo <em>Shogai</em> vào <em>Applications</em> (Ứng dụng), rồi mở ứng dụng từ thư mục đó.</li>
+        <li>Ở hộp cảnh báo, bấm <em>Done</em> (Xong).</li>
+        <li>Mở <em>System Settings ▸ Privacy &amp; Security</em> (Cài đặt hệ thống ▸ Quyền riêng tư &amp; Bảo mật),
+          cuộn tới thông báo về Shogai, bấm <em>Open Anyway</em> (Vẫn mở), rồi <em>Open</em> (Mở).</li>
+      </ol>
+    </div>
+
+    <section aria-labelledby="privacy">
+      <h2 id="privacy">Riêng tư ngay từ thiết kế</h2>
+      <p class="section-intro">Các mối quan hệ là chuyện riêng. Shōgai được làm ra để những chi tiết đó ở lại với bạn.</p>
+      <div class="specs">
+      <div class="spec-card">
+        <h3>Chỉ lưu trên máy Mac của bạn</h3>
+        <p>Hồ sơ, nguồn và ảnh nằm trong <code>~/Library/Application&nbsp;Support/Shogai</code>, còn khoá Gemini nằm trong
+          Keychain của macOS. Không tài khoản, không đăng ký, không có bản sao dữ liệu nào trên máy chủ của chúng tôi.</p>
+      </div>
+      <div class="spec-card">
+        <h3>Không gì rời máy nếu bạn không cho phép</h3>
+        <p>Chỉ những tác vụ bạn chạy bằng Gemini mới gửi dữ liệu đầu vào cho Google, qua khoá của chính bạn. Tác vụ cục bộ
+          ở lại trên máy Mac, trừ các trang web mà mô hình cục bộ mở khi bạn có mạng. Không phân tích, không theo dõi, không tải lên gì khác.</p>
+      </div>
+      <div class="spec-card">
+        <h3>Giữ mọi thứ trên máy</h3>
+        <p>Chuyển ghi chú, ảnh và chat sang mô hình cục bộ nhỏ ở trang Models, chúng sẽ được xử lý hoàn toàn trên máy Mac.
+          Video, ghi âm, PDF, link YouTube hay link bài báo khoa học cần Gemini.</p>
+      </div>
+      <div class="spec-card">
+        <h3>Kiểm tra trước mỗi bản phát hành</h3>
+        <p>Mỗi bản dựng phải qua bài kiểm tra quyền riêng tư: một phiên chạy ngoại tuyến đầy đủ, không được kết nối ra ngoài
+          và không để lại chi tiết cá nhân nào trong log, bộ nhớ đệm hay báo cáo lỗi. Máy chủ của ứng dụng chỉ lắng nghe trên 127.0.0.1.</p>
+      </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Cách hoạt động</h2>
+      <ol class="steps">
+        <li>
+          <div>
+            <strong>Đưa vào những gì bạn biết</strong>
+            <p>Suy nghĩ bạn gõ ra, ảnh và ảnh chụp màn hình, ghi âm, bản ghi cuộc gọi, video, PDF và đường link, về bất kỳ ai trong các mối quan hệ của bạn.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <strong>Mỗi người một hồ sơ có trích nguồn</strong>
+            <p>Mỗi thông tin đưa vào trở thành một ghi chú nguồn; Shōgai gộp chúng thành một hồ sơ, trong đó mọi chi tiết đều dẫn về nơi nó xuất phát.</p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <strong>Hỏi trợ lý</strong>
+            <p>Một khung chat đọc các hồ sơ, ghi chú của bạn, cùng những lần hỏi thăm và lời hứa bạn ghi lại cho từng người.</p>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section>
+      <h2>Ngoài ra trong ứng dụng</h2>
+      <ul class="requirements">
+        <li><strong>Tệp của bạn, định dạng của bạn:</strong> mỗi người một file <code>profile.md</code> kèm các nguồn. Mở bằng Obsidian hay bất kỳ trình soạn thảo nào, sao lưu hay xoá tuỳ bạn. Không bị phụ thuộc vào ứng dụng.</li>
+        <li><strong>Việc cần theo dõi:</strong> những lần hỏi thăm và lời hứa với từng người, lưu thành danh sách việc mà Obsidian mở được.</li>
+        <li><strong>Liên kết giữa mọi người:</strong> tìm từ tên và <code>[[wiki links]]</code> trong ghi chú, hiển thị thành sơ đồ các mối quan hệ của bạn.</li>
+        <li><strong>Địa điểm trong ảnh:</strong> nơi và thời điểm chụp ảnh, đọc từ metadata, hiện trên dòng thời gian của người đó.</li>
+        <li><strong>Import Data Folder…</strong> trong menu File nhập một thư mục Shōgai có sẵn, sau khi sao lưu dữ liệu hiện tại của bạn.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Yêu cầu</h2>
+      <ul class="requirements">
+        <li>Máy Mac dùng chip Apple silicon (M1 trở lên), macOS 14 Sonoma trở lên</li>
+        <li>Khoá API Gemini từ Google AI Studio: mọi tác vụ mặc định chạy bằng Gemini, và video, ghi âm, PDF luôn cần
+          nó. Ghi chú, ảnh và chat có thể chạy bằng mô hình cục bộ: chuyển các tác vụ đó sang Local ở trang
+          Models.</li>
+        <li>Với mô hình cục bộ: Qwen3.5-0.8B có khả năng đọc ảnh, nặng 738 MB, tải từ Hugging Face ở lần mở đầu tiên
+          (bạn có thể bỏ qua và tải sau ở trang Models), dùng khoảng 1,1 GB RAM khi chạy</li>
+      </ul>
+    </section>
+
+    <footer>
+      <span>Shōgai là sản phẩm của <strong>AOI Tech Lab</strong>.</span>
+      <span>
+        <a href="https://github.com/hoangtrungnguyen/shogai">GitHub</a> ·
+        <a href="https://github.com/hoangtrungnguyen/shogai/releases">Tất cả phiên bản</a> ·
+        <a href="https://github.com/hoangtrungnguyen/shogai/issues">Báo lỗi</a>
+      </span>
+    </footer>
+  </main>
+
+  <script>
+    // Point the download button at the latest release's DMG (asset name carries the version,
+    // e.g. Shogai-0.3.1-arm64.dmg). Without a release yet (404), it says so; on any other API error
+    // (e.g. GitHub's rate limit) it stays on the Releases page.
+    fetch('https://api.github.com/repos/hoangtrungnguyen/shogai/releases/latest', {
+      headers: { Accept: 'application/vnd.github+json' }
+    })
+      .then(function (r) {
+        if (r.status === 404) return null;
+        if (!r.ok) throw new Error('GitHub API ' + r.status);
+        return r.json();
+      })
+      .then(function (rel) {
+        var btn = document.getElementById('download-btn');
+        var meta = document.getElementById('release-meta');
+        if (!rel) {
+          btn.textContent = 'Sắp có bản tải về';
+          meta.textContent = 'Bản beta đầu tiên sắp ra mắt · Apple silicon · macOS 14 trở lên';
+          return;
+        }
+        var dmg = (rel.assets || []).find(function (a) { return /\.dmg$/i.test(a.name); });
+        if (!dmg) return;
+        btn.href = dmg.browser_download_url;
+        btn.textContent = 'Tải về cho macOS (.dmg)';
+        var mb = Math.round(dmg.size / 1048576);
+        var sha = (rel.assets || []).find(function (a) { return a.name === dmg.name + '.sha256'; });
+        meta.innerHTML = '';
+        meta.append(rel.tag_name + ' · ' + mb + ' MB · Apple silicon · macOS 14 trở lên');
+        if (sha) {
+          var a = document.createElement('a');
+          a.href = sha.browser_download_url;
+          a.textContent = 'SHA256';
+          meta.append(' · ', a);
+        }
+      })
+      .catch(function () { /* keep the Releases page link */ });
+  </script>
+</body>
+</html>
