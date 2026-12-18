@@ -1,5 +1,6 @@
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useInbox, useJobs, usePeople, type TrackedJob } from "../state";
+import { publicProfile } from "../features";
 import type { Health } from "../types";
 import { Icon } from "./Icon";
 import { QuickSearch } from "./QuickSearch";
@@ -93,10 +94,12 @@ export function Sidebar() {
         <NavLink to="/resources">
           <Icon name="academic" /> Resources
         </NavLink>
-        <NavLink to="/me" title="The notes about you that anyone can read">
-          <Icon name="user" /> About me
-        </NavLink>
-        <NavLink to="/requests" title="What people asked you on your public page">
+        {publicProfile(health) && (
+          <NavLink to="/me" title="The notes about you that anyone can read">
+            <Icon name="user" /> About me
+          </NavLink>
+        )}
+        <NavLink to="/requests" title="What people asked you on your relay, with one of your keys">
           <Icon name="inbox" /> Requests
           {pending > 0 && (
             <span className="nav-badge" aria-label={`${pending} waiting for your reply`}>

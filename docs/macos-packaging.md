@@ -65,6 +65,7 @@ window hidden with `SHOGAI_APP_HIDDEN=1`, so a check does not take the screen). 
 1. the app's server answers `/api/health` (version 0.3.0 read from the bundle; 1–4 s after launch) and serves the
    UI, and the app's window loads that UI;
 2. the server listens on `127.0.0.1:<port>` and nothing else (public page off); the app itself listens on nothing;
+   the public profile is off (`/api/health` says so; `/api/me`, `/api/public`, `/llms.txt` and `/ask.html` answer 404);
 3. `lsof` shows no file opened by the app or its server from Homebrew, `/usr/local`, a Python.org install,
    `~/.local` (uv), `~/.cache` or the repository;
 4. with a job set to the local model (and the model downloaded), the app's server starts the bundled
@@ -145,7 +146,8 @@ pass, on the build and on the copied app. `SHOGAI_SIGN_IDENTITY` chooses the ide
 `Contents/MacOS/Shogai`. It does three things:
 
 - **Starts the backend** with the bundled Python on 127.0.0.1 (always; `SHOGAI_HOST` is not taken from outside),
-  the public page off unless `SHOGAI_PUBLIC_PORT` is set, and `SHOGAI_DESKTOP=1`. Port **47800**, fixed: WebKit keeps
+  About me and the public page off (`SHOGAI_PUBLIC_PROFILE=off`, `SHOGAI_PUBLIC_PORT=0`, unless its environment sets
+  them), and `SHOGAI_DESKTOP=1`. Port **47800**, fixed: WebKit keeps
   the UI's saved Advisor and Review chats per origin, so a new port each launch would hide them. If another program
   holds 47800, a free port is used for that run and the log says so. Data: `SHOGAI_DATA_DIR`, else
   `~/Library/Application Support/Shogai/data` (TSK-009.4, below). Log: `~/Library/Logs/Shogai/shogai.log`, the
@@ -394,7 +396,7 @@ Left as they are:
 |---|---|
 | Confirm the data location (`~/Library/Application Support/Shogai/data`) and whether beta users bring their own Gemini key or run local-only | owner |
 | Pruning old backups (each import adds one; `scripts/docker.sh` keeps 20) | open |
-| A way to turn the public page on in the app (off unless `SHOGAI_PUBLIC_PORT` is set) | open |
+| A switch to turn the public profile (About me, the public page) on in the app: off for now (`SHOGAI_PUBLIC_PROFILE=off`) | open |
 | Developer ID signing (`SHOGAI_SIGN_IDENTITY`; the hardened runtime and the microphone entitlement come with it) and notarization (`notarytool`, then stapling the DMG): need the Apple Developer account. Whether Python needs entitlements under the hardened runtime is checked then. Bundle id `app.shogai.Shogai` is a placeholder, and changing it later loses what WebKit keeps for the window (saved chats) | TSK-009.6, account |
 | zlib-ng's licence text, named by python-build-standalone but missing from its archive | open |
 | A switch for offline mode in the app (today `open --env SHOGAI_OFFLINE=1 /Applications/Shogai.app`); its "Offline mode is on" message still points to `backend/.env` | open |

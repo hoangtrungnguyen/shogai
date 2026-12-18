@@ -17,7 +17,7 @@ from datetime import date as Date
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -56,6 +56,7 @@ from .synthesis import Synthesizer
 
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"}
 MAX_TEXT_FILE_BYTES = 8 * 1024 * 1024
+PUBLIC_PROFILE_OFF = "The public profile is off (SHOGAI_PUBLIC_PROFILE=off)."
 
 
 def sse(data: dict[str, Any], event_id: int | None = None) -> str:
@@ -215,8 +216,9 @@ def create_app(
         return relay.state.share_url if relay.state.connected else None
 
     # The public listener: your public notes, read-only, on a port of its own. Requests come through the relay.
+    # With the public profile off (SHOGAI_PUBLIC_PROFILE=off, as the Mac app sets it) it never starts.
     public_server = None
-    if settings.public_port:
+    if settings.public_profile and settings.public_port:
         public_app = create_public_app(settings, folder=folder, relay_url=relay_url)
         public_server = PublicServer(public_app, settings.public_host, settings.public_port, settings.public_url)
 
@@ -299,6 +301,7 @@ def create_app(
             "built_at": BUILD_DATE,
             "gemini_configured": gem.configured,
             "offline": settings.offline,
+            "public_profile": settings.public_profile,  # About me and the public page (SHOGAI_PUBLIC_PROFILE)
             "models": {
                 "analyze": settings.model_analyze,  # video, audio and papers: always Gemini
                 "notes": settings.local_model if settings.uses_local("text") else settings.model_analyze,
@@ -720,14 +723,21 @@ def create_app(
         return change.to_event()["change"]
 
     # ---------------------------------------------------- about me (public)
-    # The public routes also live here, so the public page can be tried on localhost (/ask.html).
-    app.include_router(public_router(folder, relay_url))
+    def public_profile_on() -> None:
+        """404 while the public profile is off: About me, the public notes' routes and /llms.txt are not there."""
+        if not settings.public_profile:
+            raise HTTPException(404, PUBLIC_PROFILE_OFF)
 
-    @app.get("/llms.txt", include_in_schema=False)
+    public_only = [Depends(public_profile_on)]
+
+    # The public routes also live here, so the public page can be tried on localhost (/ask.html).
+    app.include_router(public_router(folder, relay_url), dependencies=public_only)
+
+    @app.get("/llms.txt", include_in_schema=False, dependencies=public_only)
     def llms_txt():
         return PlainTextResponse(folder.llms_txt(relay_url()))
 
-    @app.get("/api/me")
+    @app.get("/api/me", dependencies=public_only)
     def get_me():
         public = public_server.status() if public_server else {
             "enabled": False, "running": False, "local_url": None, "url": settings.public_url, "error": None,
@@ -739,15 +749,15 @@ def create_app(
             "public": public,
         }
 
-    @app.get("/api/me/files/{path:path}")
+    @app.get("/api/me/files/{path:path}", dependencies=public_only)
     def get_public_file(path: str):
         return folder.read(path, include_drafts=True).to_dict(raw=True)
 
-    @app.put("/api/me/files/{path:path}")
+    @app.put("/api/me/files/{path:path}", dependencies=public_only)
     def put_public_file(path: str, body: PublicFileWrite):
         return folder.write(path, body.markdown).to_dict(raw=True)
 
-    @app.delete("/api/me/files/{path:path}")
+    @app.delete("/api/me/files/{path:path}", dependencies=public_only)
     def delete_public_file(path: str):
         trash = folder.delete(path)
         return {"deleted": path, "moved_to": str(trash)}
@@ -774,6 +784,8 @@ def create_app(
 
     @app.post("/api/requests/{request_id}/reply")
     async def reply_request(request_id: str, body: ReplyBody):
+        if body.publish and not settings.public_profile:  # refused before anything is saved or sent
+            raise HTTPException(409, f"{PUBLIC_PROFILE_OFF} There are no public notes to add this reply to.")
         record = await run_in_threadpool(queue.reply, request_id, body.message)
         published = None
         if body.publish:
@@ -843,7 +855,7 @@ def create_app(
 
         @app.get("/{full_path:path}", include_in_schema=False)
         async def spa(full_path: str):
-            if full_path.startswith("api/"):
+            if full_path.startswith("api/") or (full_path == "ask.html" and not settings.public_profile):
                 raise HTTPException(404, "Not found")
             candidate = (dist / full_path).resolve()
             if full_path and candidate.is_file() and dist.resolve() in candidate.parents:

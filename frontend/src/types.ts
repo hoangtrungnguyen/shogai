@@ -154,6 +154,7 @@ export interface Health {
   built_at: string | null;
   gemini_configured: boolean;
   offline?: boolean; // SHOGAI_OFFLINE: every cloud call is blocked
+  public_profile?: boolean; // SHOGAI_PUBLIC_PROFILE: About me and the public page (off in the Mac app)
   models: { analyze: string; notes?: string; image?: string; synthesize: string; advisor: string };
   providers?: Record<string, Provider>;
   language: string;

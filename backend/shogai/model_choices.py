@@ -25,7 +25,7 @@ JOB_INFO: dict[str, tuple[str, str]] = {
     "advisor": ("Advisor chat", "Answers your questions about the people in your circle"),
     "review": ("Review chat", "Corrects a profile after a consume"),
     "library": ("Resources scan", "Finds papers and books mentioned in your notes"),
-    "reply": ("Reply drafts", "Drafts answers to questions from your public page"),
+    "reply": ("Reply drafts", "Drafts answers to the questions people send you through your relay"),
 }
 ALWAYS_GEMINI = ["Videos", "Audio and voice memos", "Papers (with fact-check)", "PDF and Word documents"]
 

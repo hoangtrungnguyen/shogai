@@ -81,10 +81,14 @@ tester answered macOS's prompts, typed the password and pasted the key.
 
 ### E. Onboarding: About me (prompt and confirm sheets)
 
+From 0.3.2 the Mac app has the public profile off (`SHOGAI_PUBLIC_PROFILE=off`): E1–E2 were run on 0.3.1 and can't be
+run on later builds. Confirm sheets are still seen in F6; the text-field sheet has no other place in the app.
+
 | # | Step | Expected | Result | Seen |
 |---|---|---|---|---|
 | E1 | Me page ▸ **New file**, type `about.md`, OK | A sheet with a text field (WebKit's `prompt()`); the file is created and opens | ✅ | Sheet with a text field; `about.md` made and opened with "# About" |
 | E2 | Type a line, leave without saving (New file again) | Sheet "Discard your unsaved changes?"; Cancel keeps the text, OK drops it | ✅ | Sheet shown; Cancel kept the text. OK then leads to the name prompt; cancelling that leaves the unsaved text as it was (nothing done), which is fine |
+| E3 | From 0.3.2: look at the sidebar and at Requests | No *About me* in the sidebar; Requests has no *Your public notes* button, no *Also add … faq.md* box, and its draft button says *Draft a reply* | | |
 
 ### F. Add a person, a note, a photo, a voice memo
 
@@ -211,6 +215,7 @@ The fixes for 1–3 were checked in a rebuilt app (6060cb1, 2026-12-16):
    copied facts from her profile into the new source. *Not fixed:* the model's limit; the Models page already says
    it finds about a third of what Gemini finds.
 8. **The About me page shows `SHOGAI_PUBLIC_PORT=0`** ("The public page is off…"), an environment variable a Mac
-   app user can't set. *Not fixed:* wording for the Mac app belongs with the public page's own work.
+   app user can't set. *Fixed in 0.3.2:* the Mac app has the public profile off (`SHOGAI_PUBLIC_PROFILE=off`), so
+   About me isn't in the sidebar and `/me` shows "Nothing here".
 9. **Each fresh copy needs Open Anyway again (L3)**, and every launch of a quarantined copy that wasn't moved by
    Finder runs from an App Translocation path. *Expected* until the app is signed with a Developer ID and notarized.

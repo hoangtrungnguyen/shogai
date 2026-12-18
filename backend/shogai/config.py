@@ -128,6 +128,9 @@ class Settings:
     local_llm_url: str = "http://127.0.0.1:8095/v1"  # the local model (./scripts/local-llm.sh)
     local_web: str = "auto"  # internet tools for the local model: "auto" = while online, "off" = never
     offline: bool = False  # SHOGAI_OFFLINE: every cloud call (Gemini, vision API, internet tools) fails instead
+    # SHOGAI_PUBLIC_PROFILE: About me and the public page. Off = no public listener (whatever SHOGAI_PUBLIC_PORT
+    # says), their routes, /llms.txt and /ask.html answer 404, and the UI hides them. The relay and Requests stay.
+    public_profile: bool = True
     # SHOGAI_DESKTOP: run by the macOS app (desktop/), which owns this process: start the local model when a job uses
     # it, stop it on exit, and log no request URLs (they carry people's names).
     desktop: bool = False
@@ -240,6 +243,7 @@ def load_settings() -> Settings:
         local_llm_url=_env("SHOGAI_LOCAL_LLM_URL", "http://127.0.0.1:8095/v1"),
         local_web=_env("SHOGAI_LOCAL_WEB", "auto").lower(),
         offline=_env_bool("SHOGAI_OFFLINE", False),
+        public_profile=_env_bool("SHOGAI_PUBLIC_PROFILE", True),
         desktop=_env_bool("SHOGAI_DESKTOP", False),
         local_autostart=_env("SHOGAI_LOCAL_LLM_AUTOSTART", "auto").lower(),
         backup_dir=_resolve_dir(backups) if (backups := _env("SHOGAI_BACKUP_PATH", "")) else None,

@@ -81,6 +81,9 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
   its own, **8001**, and is read-only: it serves `data/public/` and nothing else. Port 8000 has no login and holds your
   whole circle, so 8001 is the only port you may expose, e.g. `cloudflared tunnel --url http://127.0.0.1:8001`; then set
   `SHOGAI_PUBLIC_URL` to the address you get.
+- `SHOGAI_PUBLIC_PROFILE=off` turns all of this off: *About me* leaves the sidebar, port 8001 never opens (whatever
+  `SHOGAI_PUBLIC_PORT` says), and `/api/me`, `/api/public`, `/llms.txt` and `/ask.html` answer 404. *Requests* and the
+  relay keep working; their replies can't be added to `faq.md` then. The Mac app sets it off for now.
 
 **Requests** (`/requests`): questions from people you gave a key
 - Questions reach you through a **Shōgai Relay** ([relay/](relay/README.md)): a small server you run, or one run by
@@ -322,7 +325,7 @@ is set: they go to that vision model.
 | `ADVISOR` | The Advisor chat, with the app's tools plus the internet tools below while online. Small models rarely look things up on their own, so the app first reads the profiles of the people a question names and runs the searches the model plans (translated into the notes' language, e.g. *xe máy* → *motorcycle*). A question about someone's note or quote opens the source it cites (`[s3]`), else their newest source about them |
 | `REVIEW` | The review chat that corrects a profile after a consume. An edit still applies when the model copies a passage without its `**` or `` ` `` marks; the marks around the change are kept |
 | `LIBRARY` | Finds papers and books mentioned in your notes |
-| `REPLY` | Drafts replies to questions from your public page |
+| `REPLY` | Drafts replies to the questions people send you through your relay |
 
 Video, audio, papers and PDF/Word documents always go to Gemini: the local model reads only text and images.
 Source notes record which model wrote them (`model: qwen3.5-0.8b`), the *Token usage* page lists local calls under
@@ -484,6 +487,7 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `SHOGAI_KEEP_MEDIA` | `true` | Keep original uploads next to the profile |
 | `SHOGAI_GEMINI_API_VERSION` | `v1beta` | Gemini API version (keys in the `AQ.` format need `v1beta`) |
 | `SHOGAI_SHUTDOWN_GRACE` | `240` | Seconds running jobs get to finish when the server stops (deploy, Ctrl-C); keep it under Docker's 5-minute stop timeout |
+| `SHOGAI_PUBLIC_PROFILE` | `on` | *About me* and the public page; `off` hides them and keeps port 8001 closed (the Mac app sets `off`). Requests and the relay stay |
 | `SHOGAI_PUBLIC_DIR` | `data/public` | Your public notes (relative to the repo root) |
 | `SHOGAI_PUBLIC_HOST` | `127.0.0.1` | Where the public page listens (Docker sets `0.0.0.0` inside the container) |
 | `SHOGAI_PUBLIC_PORT` | `8001` | Port of the public page; `0` turns it off |

@@ -379,6 +379,13 @@ check() {
   [ "$listens" = "127.0.0.1:$port " ] || die "The server listens on: $listens (want only 127.0.0.1:$port)"
   [ -z "$(lsof -nP -a -p "$app_pid" -iTCP -sTCP:LISTEN)" ] || die "The app itself listens on a port."
   echo "Listens on 127.0.0.1:$port only (public page off)."
+  local health route
+  health="$(curl -fsS "$base/api/health")"
+  [[ "$health" == *'"public_profile":false'* ]] || die "The app has the public profile on."
+  for route in api/me api/public llms.txt ask.html; do
+    [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/$route")" = 404 ] || die "The app serves /$route (public profile)."
+  done
+  echo "The public profile is off: no About me, public notes, llms.txt or public page."
 
   local outside pid
   for pid in "$app_pid" "$server"; do

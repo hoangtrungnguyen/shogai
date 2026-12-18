@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
 import { ModelSetup } from "./components/ModelSetup";
+import { publicProfile } from "./features";
 import { Sidebar } from "./components/Sidebar";
 import { AdvisorPage } from "./pages/AdvisorPage";
 import { CirclePage } from "./pages/CirclePage";
@@ -14,7 +15,7 @@ import { PersonPage } from "./pages/PersonPage";
 import { RequestsPage } from "./pages/RequestsPage";
 import { ReviewPage } from "./pages/ReviewPage";
 import { UsagePage } from "./pages/UsagePage";
-import { AppProvider } from "./state";
+import { AppProvider, usePeople } from "./state";
 import "./styles.css";
 
 function NotFound() {
@@ -27,6 +28,13 @@ function NotFound() {
       </p>
     </div>
   );
+}
+
+/** About me, unless the server has the public profile off (SHOGAI_PUBLIC_PROFILE=off); nothing until it has said. */
+function MeRoute() {
+  const on = publicProfile(usePeople().health);
+  if (on === undefined) return null;
+  return on ? <MePage /> : <NotFound />;
 }
 
 function App() {
@@ -43,7 +51,7 @@ function App() {
             <Route path="/consume" element={<ConsumePage />} />
             <Route path="/advisor" element={<AdvisorPage />} />
             <Route path="/resources" element={<LibraryPage />} />
-            <Route path="/me" element={<MePage />} />
+            <Route path="/me" element={<MeRoute />} />
             <Route path="/requests" element={<RequestsPage />} />
             <Route path="/usage" element={<UsagePage />} />
             <Route path="/models" element={<ModelsPage />} />
