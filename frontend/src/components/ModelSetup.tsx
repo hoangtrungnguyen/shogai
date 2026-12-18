@@ -39,7 +39,7 @@ export function DownloadBar({ download }: { download: DownloadStatus }) {
 /** The Mac app's first-launch step: download the local model (the app's install has no step of its own). It starts
  *  by itself; the user can go on in the background or skip. A failed download offers Retry, here and on the Models
  *  page, and the app works without it (TSK-009.5). */
-export function ModelSetup() {
+export function ModelSetup({ onVisibleChange }: { onVisibleChange?: (visible: boolean) => void } = {}) {
   const { health, refreshHealth } = usePeople();
   const [choice, setChoice] = useState(() => readSetupChoice(storage()));
   const [download, setDownload] = useState<DownloadStatus>();
@@ -95,6 +95,11 @@ export function ModelSetup() {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [downloading, refreshHealth]);
+
+  // Tell the app whether the screen is up, once it has decided (the consent dialog waits for it).
+  useEffect(() => {
+    if (plan) onVisibleChange?.(visible);
+  }, [plan, visible, onVisibleChange]);
 
   if (!visible) return null;
 

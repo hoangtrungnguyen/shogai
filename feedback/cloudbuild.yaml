@@ -1,0 +1,8 @@
+# Cloud Build: the feedback image into Artifact Registry (deploy-gcp.sh passes _IMAGE). The build runs as its own
+# service account (feedback-build@), so its logs go to Cloud Logging only.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "--tag", "${_IMAGE}", "."]
+images: ["${_IMAGE}"]
+options:
+  logging: CLOUD_LOGGING_ONLY

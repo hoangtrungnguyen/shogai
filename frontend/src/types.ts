@@ -163,6 +163,25 @@ export interface Health {
   people: number;
   desktop?: boolean; // the macOS app (SHOGAI_DESKTOP): it shows a setup screen while the local model is missing
   local_model?: DownloadState;
+  feedback?: boolean; // the quick form and opt-in usage counts (SHOGAI_FEEDBACK_URL; off in offline mode)
+}
+
+/** A ready-made comment on the quick form. */
+export interface FeedbackChip {
+  id: string;
+  label: string;
+}
+
+/** GET /api/feedback: the user's choice (null = not asked yet) and whether to show the quick form now. */
+export interface FeedbackInfo {
+  enabled: boolean;
+  consent: boolean | null;
+  install_id: string | null;
+  prompt_due: boolean;
+  chips: FeedbackChip[];
+  waiting: number; // ratings and weeks not sent yet
+  last_sent: string | null;
+  service: string | null; // the feedback service's address
 }
 
 export type Provider = "gemini" | "local";

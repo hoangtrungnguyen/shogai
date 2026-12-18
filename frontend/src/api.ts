@@ -2,6 +2,7 @@ import type {
   ChatEvent,
   Correction,
   DownloadStatus,
+  FeedbackInfo,
   ReviewEvent,
   GraphData,
   Health,
@@ -166,6 +167,16 @@ export const api = {
   /** Revert one edit the review agent made (refused with 409 while a later edit of the same file stands). */
   undoCorrection: (id: string) =>
     request<Correction>(`/api/corrections/${encodeURIComponent(id)}/undo`, { method: "POST" }),
+  /** Feedback (404 when the server has it off): the user's choice, and whether to show the quick form. */
+  feedback: () => request<FeedbackInfo>("/api/feedback"),
+  setFeedbackConsent: (allow: boolean) => request<FeedbackInfo>("/api/feedback/consent", json("PUT", { allow })),
+  feedbackShown: () => request<{ ok: boolean }>("/api/feedback/shown", { method: "POST" }),
+  /** A quick-form answer; sent false = kept on this computer until the service can be reached. */
+  sendFeedback: (rating: number, chips: string[], text: string) =>
+    request<{ sent: boolean }>("/api/feedback", json("POST", { rating, chips, text })),
+  /** Count a page view by its route template (see routeTemplate); the server counts only with consent. */
+  countPage: (template: string) => request<{ counted: boolean }>("/api/feedback/page", json("POST", { template })),
+  deleteFeedbackSent: () => request<{ deleted: number }>("/api/feedback/sent", { method: "DELETE" }),
 };
 
 /** What the public page uses: the same routes the public listener serves (read-only). */

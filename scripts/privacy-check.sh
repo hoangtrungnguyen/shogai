@@ -13,7 +13,9 @@
 #   2. the server and llama-server listen on 127.0.0.1 only (the public page is off);
 #   3. the voice memo and the link were refused before anything was sent (the local model takes neither), and the
 #      note, photo and chat ran on the local model;
-#   4. no planted detail is in any file the app wrote outside its data folder (its log, temporary files, WebKit's
+#   4. feedback (ratings, usage counts: TSK-009.10) is off, as offline mode turns it off; scripts/macos-app.sh check
+#      shows a fresh install sends nothing to the feedback service when it is on;
+#   5. no planted detail is in any file the app wrote outside its data folder (its log, temporary files, WebKit's
 #      cache and storage for the app), in the logs inside the data folder, in macOS's log for the app's processes, or
 #      in a crash report.
 # Needs the local model downloaded (./scripts/local-llm.sh download, both files: the photo needs vision); without it
@@ -107,6 +109,9 @@ touch "$tmp/start"
 app_pid=$!
 wait_until 60 "the app's server answers" answers "$base/api/health"
 curl -fsS "$base/api/health" | grep -q '"offline":true' || die "the app is not in offline mode."
+# Feedback (TSK-009.10) goes to a service on the internet, so offline mode turns it off: no quick form, no counts.
+curl -fsS "$base/api/health" | grep -q '"feedback":false' || die "feedback is on in offline mode."
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/feedback")" = 404 ] || die "feedback answers in offline mode."
 wait_until 180 "the local model answers" answers "http://127.0.0.1:$lport/health"
 server="$(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN | head -1)" llama="$(lsof -nP -t -iTCP:"$lport" -sTCP:LISTEN | head -1)"
 [ "$(listening_on "$server")" = "127.0.0.1:$port " ] || die "the server listens on: $(listening_on "$server")"

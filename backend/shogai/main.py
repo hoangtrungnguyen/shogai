@@ -32,6 +32,8 @@ from .analyzers import Analyzer, Item
 from .config import (BUILD_COMMIT, BUILD_DATE, LOCAL_JOBS, VERSION, Settings, load_settings, missing_key_message,
                      offline_message)
 from .corrections import ConflictError, Corrector
+from .feedback import VOCAB as FEEDBACK_VOCAB
+from .feedback import ConsentRequired, Feedback, FeedbackUnavailable
 from .gemini import GeminiService, friendly_error
 from .graph import build_graph, link_people
 from .ingest import IngestError, IngestPipeline, IngestRequest, detect_kind, link_kind
@@ -166,6 +168,23 @@ class RelayConnect(BaseModel):
     code: str = Field(default="", max_length=200)  # the relay's sign-up code, if it has one
 
 
+class FeedbackConsent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    allow: bool
+
+
+class FeedbackRating(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rating: int = Field(ge=1, le=5)
+    chips: list[str] = Field(default=[], max_length=20)
+    text: str = Field(default="", max_length=1000)
+
+
+class FeedbackPage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    template: str = Field(max_length=40)  # a route template such as "person", never a path
+
+
 class RelayKeyCreate(BaseModel):
     label: str = Field(default="", max_length=80)  # whom the key is for; stays in this app
 
@@ -186,6 +205,7 @@ def create_app(
     analyzers: dict[str, Analyzer] | None = None,
     synthesizer: Synthesizer | None = None,
     relay_transport: Any = None,  # tests: an httpx transport that reaches a relay app in-process
+    feedback: Feedback | None = None,  # tests: one with a fake transport and clock
 ) -> FastAPI:
     settings = settings or load_settings()
     if settings.choices is None:  # the Models page's choices; every component shares this settings object
@@ -202,7 +222,10 @@ def create_app(
         )
     gem = gemini or GeminiService(settings)
     runner = LocalRunner(settings)
-    jobs = JobManager()
+    # Ratings and weekly usage counts for the developer, only once the user allows it (feedback.py, TSK-009.10).
+    feedback = feedback or Feedback(settings)
+    usage.on_record(settings.usage_log_path, feedback.count_model_call)
+    jobs = JobManager(on_finish=feedback.count_job)
     pipeline = IngestPipeline(store, gem, settings, analyzers=analyzers, synthesizer=synthesizer)
     advisor = Advisor(store, gem, settings)
     corrector = Corrector(store, gem, settings)
@@ -227,12 +250,14 @@ def create_app(
         if public_server:
             await public_server.start()
         relay.start()
+        feedback.start()  # sends only what the user allowed; without consent it does nothing
         if settings.desktop:  # the macOS app: the local model starts and stops with it
             outcome = await run_in_threadpool(runner.autostart)
             logging.getLogger("shogai").warning("Local model: %s", outcome)
         # Read the notes into the search index in the background, so the first quick search is quick too.
         threading.Thread(target=store.index_notes, name="index-notes", daemon=True).start()
         yield
+        feedback.stop()
         await relay.stop()
         if public_server:
             await public_server.stop()
@@ -249,6 +274,7 @@ def create_app(
     app.state.jobs = jobs
     app.state.public_server = public_server
     app.state.relay = relay
+    app.state.feedback = feedback
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -302,6 +328,7 @@ def create_app(
             "gemini_configured": gem.configured,
             "offline": settings.offline,
             "public_profile": settings.public_profile,  # About me and the public page (SHOGAI_PUBLIC_PROFILE)
+            "feedback": feedback.enabled,  # the quick form and usage counts (SHOGAI_FEEDBACK_URL; off offline)
             "models": {
                 "analyze": settings.model_analyze,  # video, audio and papers: always Gemini
                 "notes": settings.local_model if settings.uses_local("text") else settings.model_analyze,
@@ -319,6 +346,52 @@ def create_app(
             "desktop": settings.desktop,  # the macOS app: it offers its setup screen while the model is missing
             "local_model": await run_in_threadpool(runner.download.state),  # ready | downloading | missing | …
         }
+
+    # --------------------------------------------------------------- feedback
+    # The quick form and opt-in usage counts (feedback.py). Without a feedback service (SHOGAI_FEEDBACK_URL=off, or
+    # offline mode) every route answers 404 and the UI shows none of it.
+    def feedback_on() -> Feedback:
+        if not feedback.enabled:
+            raise HTTPException(404, "Feedback is off (SHOGAI_FEEDBACK_URL, or offline mode).")
+        return feedback
+
+    @app.get("/api/feedback", summary="Whether feedback is on, the user's choice, and whether to show the quick form")
+    async def get_feedback(fb: Feedback = Depends(feedback_on)):
+        return await run_in_threadpool(fb.snapshot)
+
+    @app.put("/api/feedback/consent", summary="Allow or stop feedback; stopping clears what was not sent yet")
+    async def put_feedback_consent(body: FeedbackConsent, fb: Feedback = Depends(feedback_on)):
+        await run_in_threadpool(fb.set_consent, body.allow)
+        return await run_in_threadpool(fb.snapshot)
+
+    @app.post("/api/feedback/shown", summary="The quick form was shown (sent or closed)")
+    async def feedback_shown(fb: Feedback = Depends(feedback_on)):
+        await run_in_threadpool(fb.mark_shown)
+        return {"ok": True}
+
+    @app.post("/api/feedback", summary="Send a quick-form answer (kept and sent later if the service can't be reached)")
+    async def post_feedback(body: FeedbackRating, fb: Feedback = Depends(feedback_on)):
+        try:
+            rating_id = await run_in_threadpool(fb.add_rating, body.rating, body.chips, body.text)
+        except ConsentRequired:
+            raise HTTPException(409, "Feedback is not allowed: turn it on in Settings first.")
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        await fb.send_pending(attempts=1)
+        return {"sent": not fb.waiting(rating_id)}
+
+    @app.post("/api/feedback/page", summary="Count a page view by its route template (only with consent)")
+    async def feedback_page(body: FeedbackPage, fb: Feedback = Depends(feedback_on)):
+        if body.template not in FEEDBACK_VOCAB["pages"]:
+            raise HTTPException(422, f"Unknown page template {body.template!r}.")
+        return {"counted": await run_in_threadpool(fb.count_page, body.template)}
+
+    @app.delete("/api/feedback/sent", summary="Ask the feedback service to delete everything this app sent")
+    async def delete_feedback_sent(fb: Feedback = Depends(feedback_on)):
+        try:
+            return {"deleted": await fb.delete_sent()}
+        except FeedbackUnavailable as exc:
+            raise HTTPException(502, str(exc))
 
     # ----------------------------------------------------------------- models
     @app.get("/api/models", summary="Which model runs each AI job, and whether Gemini and the local model are ready")

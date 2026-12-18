@@ -113,6 +113,9 @@ export function Sidebar() {
         <NavLink to="/models" title="Switch each AI job between Gemini and the local model">
           <Icon name="sparkle" /> Models
         </NavLink>
+        <NavLink to="/settings" title="Feedback and other choices about this app">
+          <Icon name="settings" /> Settings
+        </NavLink>
       </nav>
 
       <NavLink to="/circle" className="circle-btn" title="See how the people in your circle are linked">

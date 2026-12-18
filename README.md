@@ -102,6 +102,19 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 - When a sender's typed name matches someone in your circle, the question shows that person, marked *not verified*:
   the key tells you more about who sent it.
 
+**Settings** (`/settings`): feedback, opt-in
+- On first use the app asks whether it may send feedback to its developer, with **Allow** and **Don't allow** as equal
+  choices; nothing is counted or sent until you allow it. The switch on *Settings* changes your choice later.
+- With it on, a quick form (1-5 stars, a few ready-made comments, optional words) pops up in the bottom-right corner
+  now and then: at most twice a week, never twice in a day. *Give feedback now* opens it any time.
+- Once a week the app also sends counts: pages opened by kind (`person`, `advisor`…, never which person), AI jobs by
+  kind and outcome, and model calls by task and provider. Never your notes, the people in them, names, photos, files,
+  questions, answers or keys.
+- They go, with a random install id shown on *Settings*, to the developer's feedback service ([feedback/](feedback/README.md):
+  Cloud Run and Firestore on Google Cloud). The backend sends them, not the browser; what can't be sent waits in
+  `data/settings/feedback.json` for the next try. *Delete what I've sent* asks the service to delete everything from
+  your install id. `SHOGAI_FEEDBACK_URL=off` removes the feature, and offline mode turns it off.
+
 **Profiles** (`/people/<slug>`): rendered profile with clickable citations → source drill-down,
 media gallery, raw Markdown editor, *Rebuild profile* (re-merge all sources), delete (moves to `data/.trash`).
 
@@ -493,6 +506,7 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `SHOGAI_PUBLIC_PORT` | `8001` | Port of the public page; `0` turns it off |
 | `SHOGAI_PUBLIC_URL` | — | The address visitors use (your tunnel or proxy), shown on the *About me* page |
 | `SHOGAI_RELAY_POLL` | `60` | Seconds between syncs with your Shōgai Relay; `0` syncs only when you press *Sync now* |
+| `SHOGAI_FEEDBACK_URL` | the developer's service | The feedback service ([feedback/](feedback/README.md)) the quick form and weekly usage counts go to once you allow it; `off` removes the feature. Offline mode turns it off |
 
 ## API
 
@@ -530,6 +544,12 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `POST /api/requests/{id}/decline` | `{message?}` |
 | `POST /api/requests/{id}/draft` | `{instructions?}` → a Gemini draft from your public notes (nothing is sent) |
 | `DELETE /api/requests/{id}` | move to trash (and delete it on the relay) |
+| `GET /api/feedback` | feedback on or off, your choice (`consent`: `null` until asked), the install id, whether the quick form is due, its chips (404 when feedback is off) |
+| `PUT /api/feedback/consent` | `{allow}`; turning it off clears the counts and anything not sent yet |
+| `POST /api/feedback` | `{rating, chips, text}` → `{sent}` (`false`: kept and sent later); 409 without consent |
+| `POST /api/feedback/shown` | the quick form was shown (sent or closed) |
+| `POST /api/feedback/page` | `{template}`: count a page by its route template (`person`, never a path); only with consent |
+| `DELETE /api/feedback/sent` | ask the feedback service to delete everything this install sent → `{deleted}` |
 | `GET /api/relay` | the relay you're connected to, your keys, the last sync and its error |
 | `POST /api/relay/connect` | `{server, code}`: open an account on a relay |
 | `POST /api/relay/disconnect` | delete that account (its keys and questions) and forget the relay |
@@ -560,6 +580,10 @@ sent to the Gemini API for analysis, except for the jobs you run on the local mo
 (links it reads and web searches it makes do leave it) (uploaded video/audio/PDF files are deleted from Gemini right after
 analysis; they would otherwise expire after 48 h). The analyzers are instructed not to infer sensitive
 traits (health, religion, sexuality, politics…) from appearance and not to identify people by their face.
+
+Feedback is off until you allow it. Then the app sends your quick-form answers and weekly counts of pages (by kind),
+AI jobs and model calls, with a random install id, to the developer's feedback service on Google Cloud; never your
+notes or the people in them. *Settings* turns it off and deletes what was sent.
 
 Photo metadata is read on this machine. The place name comes from an offline list (GeoNames), so a photo's GPS
 position is never looked up online. The image model gets the time, device and place name; the source note keeps

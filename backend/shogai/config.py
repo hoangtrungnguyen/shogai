@@ -91,6 +91,19 @@ def _read_version() -> str:
         return "unknown"
 
 
+# The developer's feedback service (feedback/, on Google Cloud Run): where ratings and weekly usage counts go once the
+# user allows it (shogai/feedback.py). SHOGAI_FEEDBACK_URL overrides it; "off" removes the feature. Its public
+# (ingest) service in project shogai-feedback, asia-southeast1 (feedback/deploy-gcp.sh).
+DEFAULT_FEEDBACK_URL = "https://shogai-feedback-858028414121.asia-southeast1.run.app"
+
+
+def _feedback_url() -> str | None:
+    value = _env("SHOGAI_FEEDBACK_URL", DEFAULT_FEEDBACK_URL)
+    if value.lower() in {"off", "0", "false", "no", "none"}:
+        return None
+    return value.rstrip("/") or None
+
+
 # Release version: the VERSION file at the repo root (copied into the Docker image).
 # Docker builds also record the git commit and build time (see scripts/docker.sh).
 VERSION = _read_version()
@@ -151,6 +164,8 @@ class Settings:
     # GEMINI_API_KEY. Shared like `choices`, so a new key applies at once. None outside the app.
     app_keys: Any = field(default=None, compare=False, repr=False)
     backup_dir: Path | None = None  # SHOGAI_BACKUP_PATH; None means backups/ beside the data folder's project
+    # SHOGAI_FEEDBACK_URL: the feedback service; None (or offline mode) turns the quick form and usage counts off.
+    feedback_url: str | None = None
 
     def with_overrides(self, **kwargs) -> "Settings":
         return replace(self, **kwargs)
@@ -247,6 +262,7 @@ def load_settings() -> Settings:
         desktop=_env_bool("SHOGAI_DESKTOP", False),
         local_autostart=_env("SHOGAI_LOCAL_LLM_AUTOSTART", "auto").lower(),
         backup_dir=_resolve_dir(backups) if (backups := _env("SHOGAI_BACKUP_PATH", "")) else None,
+        feedback_url=_feedback_url(),
         brave_search_key=os.environ.get("BRAVE_SEARCH_API_KEY", "").strip() or None,
         tavily_key=os.environ.get("TAVILY_API_KEY", "").strip() or None,
         searxng_url=os.environ.get("SHOGAI_SEARXNG_URL", "").strip() or None,

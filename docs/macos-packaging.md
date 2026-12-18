@@ -363,6 +363,14 @@ link, a photo with GPS, a broken HEIC photo, a voice memo and an advisor questio
 
   None were found. A build from before the fixes below fails this check: it logs the broken photo's name.
 
+Feedback (TSK-009.10) is the one thing the app sends by itself, and only once the user allows it: quick-form answers
+and weekly counts of pages by route template, AI jobs and model calls, to the developer's feedback service on Google
+Cloud (`feedback/`). The backend sends them; the UI's Content-Security-Policy is unchanged. A fresh install has not
+been asked (consent `null`): `macos-app.sh check` runs it against a stand-in feedback service on this Mac that writes
+down every request, checks that `GET /api/feedback` says `"consent":null`, that a rating is refused (409) and a page
+is not counted, and that the stand-in received nothing, the sender's run at launch included. Offline mode turns
+feedback off, which this check confirms (`/api/feedback` answers 404).
+
 Found and fixed:
 
 | Found | Fix |

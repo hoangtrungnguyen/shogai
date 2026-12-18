@@ -6,6 +6,9 @@ Columns are normalised across providers:
 - reasoning_tokens the part of output_tokens spent thinking (blank if the provider doesn't say)
 - total_tokens     as the provider reports it
 Logging never breaks a call: a write failure only produces a warning.
+
+A listener registered for a log (on_record) hears each call's task and provider: the opt-in weekly usage counts
+(shogai/feedback.py) count model calls through it.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ import logging
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +37,15 @@ FIELDS = [
 ]
 
 _lock = threading.Lock()
+_listeners: dict[str, Callable[[str, str], Any]] = {}
+
+
+def on_record(path: Path, listener: Callable[[str, str], Any] | None) -> None:
+    """Call listener(task, provider) for every call recorded in the log at `path`; None stops it."""
+    if listener is None:
+        _listeners.pop(str(path), None)
+    else:
+        _listeners[str(path)] = listener
 
 
 def _int(value: Any) -> int | None:
@@ -115,6 +127,12 @@ def record(
                 writer.writerow(row)
     except OSError as exc:
         log.warning("Could not write token usage to %s: %s", path, exc)
+    listener = _listeners.get(str(path))
+    if listener is not None:
+        try:
+            listener(row["task"], provider)
+        except Exception:  # noqa: BLE001 — counting never breaks a call
+            log.warning("Could not count a model call.")
 
 
 # ------------------------------------------------------------------ reading

@@ -1,7 +1,10 @@
-import { StrictMode } from "react";
+import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
+import { ConsentDialog } from "./components/ConsentDialog";
 import { ModelSetup } from "./components/ModelSetup";
+import { QuickFeedback } from "./components/QuickFeedback";
+import { FeedbackProvider } from "./feedbackState";
 import { publicProfile } from "./features";
 import { Sidebar } from "./components/Sidebar";
 import { AdvisorPage } from "./pages/AdvisorPage";
@@ -14,6 +17,7 @@ import { PeoplePage } from "./pages/PeoplePage";
 import { PersonPage } from "./pages/PersonPage";
 import { RequestsPage } from "./pages/RequestsPage";
 import { ReviewPage } from "./pages/ReviewPage";
+import { SettingsPage } from "./pages/SettingsPage";
 import { UsagePage } from "./pages/UsagePage";
 import { AppProvider, usePeople } from "./state";
 import "./styles.css";
@@ -38,28 +42,35 @@ function MeRoute() {
 }
 
 function App() {
+  // The Mac app's model setup screen: undefined until it has decided, so the consent dialog never covers it.
+  const [setupOpen, setSetupOpen] = useState<boolean>();
   return (
     <AppProvider>
-      <div className="app">
-        <Sidebar />
-        <main className="main">
-          <Routes>
-            <Route path="/" element={<PeoplePage />} />
-            <Route path="/people/:slug" element={<PersonPage />} />
-            <Route path="/people/:slug/review" element={<ReviewPage />} />
-            <Route path="/circle" element={<CirclePage />} />
-            <Route path="/consume" element={<ConsumePage />} />
-            <Route path="/advisor" element={<AdvisorPage />} />
-            <Route path="/resources" element={<LibraryPage />} />
-            <Route path="/me" element={<MeRoute />} />
-            <Route path="/requests" element={<RequestsPage />} />
-            <Route path="/usage" element={<UsagePage />} />
-            <Route path="/models" element={<ModelsPage />} />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
-        </main>
-      </div>
-      <ModelSetup />
+      <FeedbackProvider>
+        <div className="app">
+          <Sidebar />
+          <main className="main">
+            <Routes>
+              <Route path="/" element={<PeoplePage />} />
+              <Route path="/people/:slug" element={<PersonPage />} />
+              <Route path="/people/:slug/review" element={<ReviewPage />} />
+              <Route path="/circle" element={<CirclePage />} />
+              <Route path="/consume" element={<ConsumePage />} />
+              <Route path="/advisor" element={<AdvisorPage />} />
+              <Route path="/resources" element={<LibraryPage />} />
+              <Route path="/me" element={<MeRoute />} />
+              <Route path="/requests" element={<RequestsPage />} />
+              <Route path="/usage" element={<UsagePage />} />
+              <Route path="/models" element={<ModelsPage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </main>
+        </div>
+        <ModelSetup onVisibleChange={setSetupOpen} />
+        <ConsentDialog blocked={setupOpen !== false} />
+        <QuickFeedback />
+      </FeedbackProvider>
     </AppProvider>
   );
 }

@@ -350,6 +350,7 @@ check() {
   local server  # tmp and app_pid stay global: the EXIT trap runs after this function returns
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/shogai-app-check.XXXXXX")"
   trap '[ -z "${app_pid:-}" ] || kill -9 "$app_pid" 2> /dev/null; [ -z "${mirror_pid:-}" ] || kill "$mirror_pid" 2> /dev/null
+    [ -z "${feedback_pid:-}" ] || kill "$feedback_pid" 2> /dev/null
     sleep 2; chmod -R u+w "$tmp"; rm -rf "$tmp" ${dmg_copy:+"$dmg_copy"}' EXIT
   mkdir -p "$tmp/home" "$tmp/data"
   ditto "$APP" "$tmp/Shogai.app"  # elsewhere than where it was built: nothing may depend on build/macos
@@ -365,8 +366,15 @@ check() {
     with_model=(SHOGAI_PROVIDER_TEXT=local SHOGAI_LOCAL_LLM_URL="http://127.0.0.1:$lport/v1" SHOGAI_MODELS_DIR="$models"
       SHOGAI_LOCAL_LLM_VISION=off)
   fi
+  # Feedback (TSK-009.10): the app gets a stand-in feedback service on this Mac that writes down every request it
+  # receives. A fresh install has not been asked yet, so it must receive none.
+  local fport
+  fport="$(free_port)"
+  mkdir -p "$tmp/feedback-stub"
+  python3 -m http.server "$fport" --bind 127.0.0.1 --directory "$tmp/feedback-stub" 2> "$tmp/feedback-requests.log" &
+  feedback_pid=$!
   local start=$SECONDS
-  start_app ${with_model[@]+"${with_model[@]}"}
+  start_app SHOGAI_FEEDBACK_URL="http://127.0.0.1:$fport" ${with_model[@]+"${with_model[@]}"}
   echo "Server answered within $((SECONDS - start + 1)) s of launch: $(curl -fsS "$base/api/health" | cut -c1-100)…"
   server="$(listening "$port")"
   [ "$(ps -o ppid= -p "$server" | tr -d ' ')" = "$app_pid" ] || die "The server on $port was not started by the app."
@@ -386,6 +394,13 @@ check() {
     [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/$route")" = 404 ] || die "The app serves /$route (public profile)."
   done
   echo "The public profile is off: no About me, public notes, llms.txt or public page."
+  [[ "$health" == *'"feedback":true'* ]] || die "Feedback is off in the app."
+  curl -fsS "$base/api/feedback" | grep -q '"consent":null' || die "A fresh install has decided about feedback."
+  [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$base/api/feedback" -H 'Content-Type: application/json' \
+    -d '{"rating": 5}')" = 409 ] || die "A fresh install took a rating without the user's consent."
+  curl -fsS -X POST "$base/api/feedback/page" -H 'Content-Type: application/json' -d '{"template": "person"}' \
+    | grep -q '"counted":false' || die "A fresh install counted a page without the user's consent."
+  echo "Feedback: a fresh install asks first, and counts and takes nothing until then."
 
   local outside pid
   for pid in "$app_pid" "$server"; do
@@ -421,6 +436,10 @@ check() {
   [ -z "$(listening "$port")" ] || die "Port $port is still in use after quitting."
   app_log | grep -q "Server stopped after" || { app_log | tail -20 >&2; die "The app did not stop its server cleanly."; }
   echo "Quit within $((SECONDS - start + 1)) s: server$([ -z "$llama" ] || echo " and local model") stopped, nothing left running."
+  kill "$feedback_pid" 2> /dev/null && wait "$feedback_pid" 2> /dev/null || true
+  feedback_pid=""
+  [ ! -s "$tmp/feedback-requests.log" ] || die "The app sent to the feedback service without consent:"$'\n'"$(cat "$tmp/feedback-requests.log")"
+  echo "Feedback: the stand-in feedback service received nothing (startup run included)."
 
   # The default data folder (TSK-009.4): outside the app, readable only by you, locked while the server runs.
   local own="$tmp/home/Library/Application Support/Shogai" data

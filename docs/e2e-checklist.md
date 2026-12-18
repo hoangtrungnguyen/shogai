@@ -176,6 +176,23 @@ run on later builds. Confirm sheets are still seen in F6; the text-field sheet h
 |---|---|---|---|---|
 | P1 | `collect.sh final` | No made-up name or note text in `~/Library/Logs/Shogai`, `~/Library/Caches/app.shogai.Shogai` or `~/Library/WebKit/app.shogai.Shogai`; the server listened on 127.0.0.1 only | ✅ | None. (A first grep matched `0912 345 678` in WebKit's cache, which holds only the UI's own files: it is the Phone field's placeholder.) The server listened on 127.0.0.1:47800 only, `llama-server` on 127.0.0.1:8095 |
 
+### Q. Feedback (TSK-009.10, from the release after 0.3.2)
+
+Needs the feedback service deployed (its address is the app's default `SHOGAI_FEEDBACK_URL`) and `./feedback/admin.sh`
+for Q5. Checked on a source build against the service on the Firestore emulator (2026-12-18); not yet in the app. Q7's
+timing was checked there too with the form's random chance fixed to yes: it came at 120 s and not before, and after it
+was sent the next launch asked at 2 minutes and got no form (shown twice this week, once today).
+
+| # | Step | Expected | Result | Seen |
+|---|---|---|---|---|
+| Q1 | A fresh install, once the setup screen is closed | "Help improve Shōgai?" saying what is sent and what never is, with **Allow** and **Don't allow** the same size; it never covers the setup screen. Esc closes it, and it asks again at the next launch | | |
+| Q2 | **Don't allow**, then use the app a few minutes | Settings: the switch is off, no install id; the admin page shows nothing new | | |
+| Q3 | Settings ▸ the switch on | "Thank you: feedback is on."; an install id appears | | |
+| Q4 | **Give feedback now**: 4 stars, a chip, a few words, **Send** | The card in the bottom-right corner says "Thank you, it's sent." (offline: "Saved, will send when you're online.", sent at the next try) | | |
+| Q5 | `./feedback/admin.sh` | The rating under Latest ratings, with the app's version and "macOS … · app"; it counts in By app version and Chips picked | | |
+| Q6 | Settings ▸ **Delete what I've sent**, OK in the sheet | "Deleted N items from the feedback service."; the admin page no longer has them | | |
+| Q7 | Keep using the app over a few days | The quick form comes by itself about 2 minutes after some launches: at most twice a week, never twice in a day | | |
+
 ## Known issues
 
 Found in the v0.3.1 run. Fixed in the branch that adds this file, unless it says otherwise; the published v0.3.1

@@ -7,6 +7,10 @@ Gemini turns each input into a cited source note and merges them into one Markdo
 - `backend/` — FastAPI app (`shogai`), Python ≥ 3.11, managed with uv. Gemini via `GEMINI_API_KEY` in `backend/.env`.
 - `frontend/` — Vite + TypeScript UI.
 - `relay/` — separate service where people with a key you gave them ask you questions; the app polls it.
+- `feedback/` — the developer's feedback service (FastAPI, Firestore, one image for two Cloud Run services: public
+  ingest, private admin page). Apps send quick-form ratings and weekly usage counts to it only once their user allows it
+  (`backend/shogai/feedback.py`, `SHOGAI_FEEDBACK_URL`, `off` removes it); `feedback_vocab.json` must equal its
+  `vocab.json`. Project `shogai-feedback` in asia-southeast1 (`feedback/.gcp-project`); never gcloud's current project.
 - `heic2png/` — Rust CLI (libheif) that turns HEIC photos into PNG before they go to the AI model; the scripts build
   it when Rust is installed (needs `brew install libheif`), the Dockerfile always does.
 - `desktop/` — the macOS app's executable (Tauri): starts the bundled backend on 127.0.0.1:47800 (`SHOGAI_DESKTOP=1`; its local model on :47801),
@@ -36,6 +40,9 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
                                        # 127.0.0.1 only, no planted personal detail in logs/caches (part of check)
 ./scripts/release.sh                   # release gate: every test suite below, then the DMG built and checked with
                                        # every check; copies it to build/release (ad hoc signed: no Apple account yet)
+./feedback/deploy-gcp.sh --dry-run    # the feedback service on Google Cloud (prints every command); without
+                                       # --dry-run it creates/updates it (project, billing link, budget need the owner's OK)
+./feedback/admin.sh                    # its private admin page through `gcloud run services proxy` (localhost:8092)
 ./scripts/publish-release.sh --dry-run # that DMG as GitHub release v<VERSION> (tag at its commit, which must be on
                                        # main; install notes); without --dry-run it publishes, --draft for a draft
 ```
@@ -45,6 +52,7 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
 ```bash
 cd backend && uv run pytest   # offline, Gemini faked
 cd frontend && npm test
+cd feedback && uv run pytest  # the feedback service, against the Firestore emulator (gcloud starts it)
 cd heic2png && cargo test
 cd desktop && cargo test      # the macOS app's link policy (builds Tauri: minutes the first time)
 ```

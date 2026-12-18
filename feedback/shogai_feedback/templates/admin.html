@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shōgai feedback</title>
+<style>
+  :root { color-scheme: light dark; --ink: #1f1c18; --soft: #6b6257; --paper: #f5f0e6; --card: #fffdf8; --line: #ddd3c2;
+          --accent: #9b3d2e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #efe8db; --soft: #a99f90; --paper: #15130f; --card: #1f1c17; --line: #3a342b; --accent: #e08a74; }
+  }
+  body { margin: 0; padding: 2rem; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+         background: var(--paper); color: var(--ink); }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.05rem; margin: 0 0 .75rem; }
+  .muted { color: var(--soft); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; margin: 1.5rem 0; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.25rem; }
+  .big { font-size: 2rem; font-weight: 600; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--soft); font-size: .85rem; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .stars { color: var(--accent); letter-spacing: .05em; white-space: nowrap; }
+  .chip { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 0 .5rem; margin: 0 .25rem .25rem 0;
+          font-size: .8rem; }
+  .text { white-space: pre-wrap; max-width: 40rem; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<h1>Shōgai feedback</h1>
+<p class="muted">Ratings and weekly usage counts from apps whose users allowed it.
+  Export: <a href="export.csv?collection=ratings">ratings.csv</a> · <a href="export.csv?collection=usage">usage.csv</a></p>
+
+<div class="grid">
+  <section>
+    <h2>Ratings</h2>
+    <div class="big">{{ overall.count }}</div>
+    <div class="muted">average {{ "%.2f"|format(overall.average) if overall.average is not none else "–" }} · {{ overall.usage_rows }} weekly usage rows</div>
+  </section>
+  <section>
+    <h2>By app version</h2>
+    {% if versions %}
+    <table>
+      <tr><th>Version</th><th class="num">Ratings</th><th class="num">Average</th></tr>
+      {% for v in versions %}
+      <tr><td>{{ v.version }}</td><td class="num">{{ v.count }}</td>
+          <td class="num">{{ "%.2f"|format(v.average) if v.average is not none else "–" }}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p class="muted">No ratings yet.</p>{% endif %}
+  </section>
+  <section>
+    <h2>Chips picked</h2>
+    <table>
+      {% for chip in chips %}
+      <tr><td>{{ chip.label }}</td><td class="num">{{ chip.count }}</td></tr>
+      {% endfor %}
+    </table>
+  </section>
+</div>
+
+<section>
+  <h2>Weekly usage</h2>
+  {% if weekly %}
+  <table>
+    <tr><th>Week of</th><th class="num">Installs</th><th class="num">Page views</th><th class="num">AI jobs</th>
+        <th class="num">Job errors</th><th class="num">Model calls</th></tr>
+    {% for w in weekly %}
+    <tr><td>{{ w.week }}</td><td class="num">{{ w.installs }}</td><td class="num">{{ w.pages }}</td>
+        <td class="num">{{ w.jobs }}</td><td class="num">{{ w.errors }}</td><td class="num">{{ w.model_calls }}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="muted">No usage counts in the last 12 weeks.</p>{% endif %}
+</section>
+
+<section style="margin-top: 1rem">
+  <h2>Latest ratings</h2>
+  {% if ratings %}
+  <table>
+    <tr><th>Received</th><th>Rating</th><th>Chips</th><th>Text</th><th>Version</th><th>Platform</th></tr>
+    {% for r in ratings %}
+    <tr>
+      <td class="muted">{{ r.when }}</td>
+      <td class="stars" title="{{ r.rating }} of 5">{{ "★" * r.rating }}{{ "☆" * (5 - r.rating) }}</td>
+      <td>{% for label in r.chip_labels %}<span class="chip">{{ label }}</span>{% endfor %}</td>
+      <td class="text">{{ r.text }}</td>
+      <td>{{ r.app_version }}</td>
+      <td class="muted">{{ r.platform }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="muted">No ratings yet.</p>{% endif %}
+</section>
+</body>
+</html>
