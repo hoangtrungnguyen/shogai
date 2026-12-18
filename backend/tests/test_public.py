@@ -249,3 +249,45 @@ def test_main_app_starts_and_stops_the_public_listener(settings, gem):
         assert httpx.get(f"http://127.0.0.1:{port}/api/people").status_code == 404
     with pytest.raises(httpx.ConnectError):
         httpx.get(f"http://127.0.0.1:{port}/api/public", timeout=1)
+
+
+# ------------------------------------------------------------------ the flag (SHOGAI_PUBLIC_PROFILE)
+
+def test_public_profile_is_on_by_default(client):
+    assert client.get("/api/health").json()["public_profile"] is True
+    assert client.get("/api/me").status_code == 200
+    assert client.get("/llms.txt").status_code == 200
+
+
+def test_public_profile_off_hides_about_me_and_the_public_page(settings, gem, queue, tmp_path):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text('<div id="root"></div>', encoding="utf-8")
+    (dist / "ask.html").write_text('<div id="ask"></div>', encoding="utf-8")
+    write(settings, "about.md", "---\nname: Trung\n---\n\n# About me\n")
+    port = free_port()
+    off = settings.with_overrides(public_profile=False, public_port=port, frontend_dist=dist)
+    [record] = queue.add_from_relay([relay_item()])
+    with TestClient(create_app(settings=off, gemini=gem)) as c:
+        assert c.get("/api/health").json()["public_profile"] is False
+        assert c.app.state.public_server is None  # whatever SHOGAI_PUBLIC_PORT says
+        with pytest.raises(httpx.ConnectError):
+            httpx.get(f"http://127.0.0.1:{port}/api/public", timeout=1)
+
+        for path in ["/api/me", "/api/me/files/about.md", "/api/public", "/api/public/files/about.md",
+                     "/api/public/all", "/api/public/search?q=tea", "/llms.txt", "/ask.html"]:
+            assert c.get(path).status_code == 404, path
+        assert "SHOGAI_PUBLIC_PROFILE=off" in c.get("/api/me").json()["detail"]
+        assert c.put("/api/me/files/about.md", json={"markdown": "x"}).status_code == 404
+        assert c.delete("/api/me/files/about.md").status_code == 404
+        assert (settings.public_root / "about.md").read_text(encoding="utf-8").startswith("---\nname: Trung")
+
+        assert '<div id="root">' in c.get("/").text  # the app itself is served
+        assert c.get("/me").status_code == 200  # the UI shows its "Nothing here" page for it
+        # Requests stay, but a reply can't be added to public notes that are off; nothing is saved then.
+        published = c.post(f"/api/requests/{record.id}/reply", json={"message": "Sencha.", "publish": True})
+        assert published.status_code == 409 and "SHOGAI_PUBLIC_PROFILE=off" in published.json()["detail"]
+        assert queue.get(record.id).status == "pending"
+        replied = c.post(f"/api/requests/{record.id}/reply", json={"message": "Sencha."}).json()
+        assert replied["status"] == "replied" and replied["published"] is None
+        assert not (settings.public_root / "faq.md").exists()

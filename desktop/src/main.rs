@@ -35,6 +35,14 @@ const APP_PORT: u16 = 47800;
 // The app's own local model (llama-server), not 8095: a llama-server the user runs there (Homebrew, local-llm.sh)
 // would be taken for the app's, shown as running and stopped by its Stop button (TSK-009.9).
 const LOCAL_LLM_URL: &str = "http://127.0.0.1:47801/v1";
+
+/// Settings the app gives its backend unless they are already set in its environment (the checks set some).
+const BACKEND_DEFAULTS: [(&str, &str); 3] = [
+    ("SHOGAI_PUBLIC_PROFILE", "off"), // no About me and no public page in the Mac app for now
+    ("SHOGAI_PUBLIC_PORT", "0"), // the public listener stays off unless asked for
+    ("SHOGAI_LOCAL_LLM_URL", LOCAL_LLM_URL), // the checks pass a port of their own
+];
+
 const START_TIMEOUT: Duration = Duration::from_secs(90);
 const DEFAULT_GRACE: f64 = 240.0; // as in backend/shogai/config.py
 const SPLASH: &str = "tauri://localhost/index.html";
@@ -166,11 +174,10 @@ fn start_backend(paths: &Paths, port: u16, log_file: &File) -> Result<Child, Str
         .stdout(output()?)
         .stderr(output()?)
         .process_group(0);
-    if env::var_os("SHOGAI_PUBLIC_PORT").is_none() {
-        command.env("SHOGAI_PUBLIC_PORT", "0"); // the public page stays off unless asked for
-    }
-    if env::var_os("SHOGAI_LOCAL_LLM_URL").is_none() {
-        command.env("SHOGAI_LOCAL_LLM_URL", LOCAL_LLM_URL); // the checks pass a port of their own
+    for (name, value) in BACKEND_DEFAULTS {
+        if env::var_os(name).is_none() {
+            command.env(name, value);
+        }
     }
     command.spawn().map_err(|e| format!("cannot start {}: {e}", paths.python.display()))
 }
@@ -689,6 +696,14 @@ mod tests {
         assert_eq!(page_origin(&page), "http://127.0.0.1:47800/");
         let note = download_note(Path::new("/Users/me/Downloads/Quillon Brevaszky (2).md"));
         assert_eq!(note, "Download into /Users/me/Downloads.");
+    }
+
+    #[test]
+    fn the_backend_starts_without_the_public_profile() {
+        let default = |name: &str| BACKEND_DEFAULTS.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
+        assert_eq!(default("SHOGAI_PUBLIC_PROFILE"), Some("off"));
+        assert_eq!(default("SHOGAI_PUBLIC_PORT"), Some("0"));
+        assert_eq!(default("SHOGAI_LOCAL_LLM_URL"), Some("http://127.0.0.1:47801/v1"));
     }
 
     #[test]
