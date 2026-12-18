@@ -108,6 +108,19 @@ h1 {
 .gatekeeper li { margin-bottom: 4px; }
 .gatekeeper li:last-child { margin-bottom: 0; }
 
+.whats-new { margin-bottom: 28px; }
+.whats-new h2 { margin-bottom: 12px; }
+.whats-new article {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px 18px;
+  margin-bottom: 10px;
+}
+.whats-new h3 { font-size: 0.95rem; margin-bottom: 6px; }
+.whats-new ul { margin-left: 18px; font-size: 0.9rem; color: var(--muted); }
+.whats-new li { margin-bottom: 3px; }
+
 h2 { font-size: 1.25rem; letter-spacing: -0.01em; margin-bottom: 16px; }
 section { margin-bottom: 48px; }
 
