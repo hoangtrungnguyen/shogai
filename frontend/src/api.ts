@@ -37,6 +37,7 @@ import type {
   SourceRecord,
 } from "./types";
 import type { Observation } from "./observations";
+import { reach } from "./reach";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -45,7 +46,7 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, init);
+  const res = await reach(path, init);
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -254,7 +255,7 @@ export function streamReview(
 }
 
 async function* streamEvents<T>(url: string, body: unknown, signal?: AbortSignal): AsyncGenerator<T> {
-  const res = await fetch(url, { ...json("POST", body), signal });
+  const res = await reach(url, { ...json("POST", body), signal });
   if (!res.ok || !res.body) {
     let detail = res.statusText;
     try {

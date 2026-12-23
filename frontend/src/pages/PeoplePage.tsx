@@ -184,7 +184,7 @@ export function PeoplePage() {
       )}
 
       {adding && <NewPersonForm onClose={() => setAdding(false)} />}
-      {error && <div className="banner error">Could not reach the backend: {error}</div>}
+      {error && <div className="banner error">Could not load your people: {error}</div>}
 
       {!loading && !people.length && !adding && (
         <div className="empty-state">
