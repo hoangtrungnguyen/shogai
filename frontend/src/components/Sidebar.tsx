@@ -14,7 +14,7 @@ function buildStamp(health: Health): string {
 
 function JobRow({ job, onDismiss }: { job: TrackedJob; onDismiss: () => void }) {
   const navigate = useNavigate();
-  const target = job.kind === "library" ? "/resources" : `/consume?job=${job.id}`;
+  const target = job.kind === "library" ? "/resources?tab=mentioned" : `/consume?job=${job.id}`;
   const total = job.items.length || 1;
   const finished = job.items.filter((i) => i.status === "done" || i.status === "error").length;
   const pct = job.status === "running" ? Math.max(6, Math.round((finished / total) * 85)) : 100;

@@ -1255,22 +1255,26 @@ a.side-status:hover {
   scrollbar-width: none;
 }
 
-.tabs button {
+.tabs button,
+.tabs a {
   border: 0;
   background: none;
   padding: 10px 14px;
   cursor: pointer;
   color: var(--muted);
   font-weight: 500;
+  text-decoration: none;
   border-bottom: 2px solid transparent;
   white-space: nowrap;
 }
 
-.tabs button:hover {
+.tabs button:hover,
+.tabs a:hover {
   color: var(--ink);
 }
 
-.tabs button.active {
+.tabs button.active,
+.tabs a.active {
   color: var(--ink);
   border-bottom-color: var(--shu);
 }
@@ -5640,4 +5644,173 @@ mark.hl {
 .setup-box .small-print {
   font-size: 12.5px;
   color: var(--muted);
+}
+
+/* --------------------------------------------------------------- resources */
+
+.resource-form {
+  padding: 20px 22px;
+  margin-bottom: 22px;
+}
+
+.resource-form textarea {
+  display: block;
+  min-height: 260px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.resource-hint {
+  margin: -4px 0 12px;
+}
+
+.link-area {
+  position: relative;
+}
+
+.picker-list.link-list {
+  right: auto;
+  max-width: 100%;
+}
+
+.my-resource-name {
+  font-size: 19px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.my-resource-name a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.my-resource-name a:hover {
+  color: var(--shu-deep);
+}
+
+.my-resource-excerpt {
+  margin: 4px 0 0;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.my-resource-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 8px 0 0;
+}
+
+.my-resource-meta a,
+.my-resource-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.resource-page h1 {
+  overflow-wrap: anywhere;
+}
+
+.resource-note {
+  padding: 26px 32px 20px;
+}
+
+.resource-file-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.resource-file-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 4px 3px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+
+.resource-file {
+  margin-top: 18px;
+  padding: 18px 22px;
+}
+
+.resource-file header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.resource-file h2 {
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+
+.resource-file header p,
+.resource-file > p {
+  margin: 2px 0 0;
+}
+
+.resource-file > p {
+  margin-top: 12px;
+}
+
+.resource-file-text {
+  max-height: 75vh; /* a book must not push "Linked from" out of reach */
+  overflow: auto;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.backlinks {
+  margin-top: 24px;
+}
+
+.backlinks h2 {
+  font-size: 18px;
+  margin-bottom: 8px;
+}
+
+.backlinks ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.backlinks a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--card);
+  color: var(--ink-soft);
+  font-size: 13.5px;
+  text-decoration: none;
+}
+
+.backlinks a:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+/* [[Links]] in a note: people in vermilion like any link, resources in indigo, dashed when nothing has that name. */
+.wikilink.to-resource {
+  color: var(--ai);
+}
+
+.wikilink.missing {
+  color: var(--muted);
+  text-decoration: underline dashed;
 }

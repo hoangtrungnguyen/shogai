@@ -51,6 +51,7 @@ from .public import (
     public_router,
 )
 from .relay import Relay, RelayError
+from .resources import Resources
 from .store import InvalidValue, NotFound, Person, Store, StoreError, atomic_write, now_iso, safe_filename, slugify
 from .synthesis import Synthesizer
 
@@ -143,6 +144,13 @@ class ObservationsWrite(BaseModel):
     observations: list[ObservationItem] = Field(max_length=300)
 
 
+class ResourceWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(max_length=1000)
+    url: str = Field(default="", max_length=4000)
+    markdown: str = Field(default="", max_length=1_000_000)  # the note; [[Name]] links to a resource or a person
+
+
 class PublicFileWrite(BaseModel):
     markdown: str = Field(max_length=1_000_000)
 
@@ -206,6 +214,7 @@ def create_app(
     advisor = Advisor(store, gem, settings)
     corrector = Corrector(store, gem, settings)
     library = Library(store, gem, settings)
+    resources = Resources(store)
     tmp_root = settings.data_dir / ".tmp"
     folder = PublicFolder(settings.public_root, store.trash_dir)
     queue = RequestQueue(settings.data_dir / REQUESTS_DIR, store.trash_dir)
@@ -634,6 +643,49 @@ def create_app(
         """Add the links found in everyone's notes and profiles to their References sections."""
         result = await run_in_threadpool(link_people, store)
         return {**result, "graph": await run_in_threadpool(build_graph, store)}
+
+    # -------------------------------------------------------------- resources
+    @app.get("/api/resources")
+    def list_resources():
+        """Your own resources (data/resources/*.md), the last edited first."""
+        return [r.to_summary() for r in resources.list()]
+
+    @app.post("/api/resources", status_code=201)
+    def create_resource(body: ResourceWrite):
+        return resources.view(resources.create(body.name, body.url, body.markdown))
+
+    @app.get("/api/resources/{slug}")
+    def get_resource(slug: str):
+        """A resource with its note, where the note's [[links]] lead, and which resources link to it."""
+        return resources.view(slug)
+
+    @app.put("/api/resources/{slug}")
+    def update_resource(slug: str, body: ResourceWrite):
+        """Save a resource. A new name is also put in the [[links]] of the notes that link to it."""
+        return resources.view(resources.update(slug, body.name, body.url, body.markdown))
+
+    @app.get("/api/resources/{slug}/file")
+    def get_resource_file(slug: str):
+        """The resource's PDF or Markdown file, to show in the browser (Markdown as plain text)."""
+        file = resources.file(slug)
+        kind = "application/pdf" if file.kind == "pdf" else "text/plain; charset=utf-8"
+        return FileResponse(file.path, media_type=kind, filename=file.name, content_disposition_type="inline",
+                            headers={"X-Content-Type-Options": "nosniff"})
+
+    @app.put("/api/resources/{slug}/file")
+    def put_resource_file(slug: str, file: UploadFile):
+        """Keep a PDF or .md file with a resource; the one it had goes to the trash."""
+        resources.attach(slug, file.filename or "", file.file)
+        return resources.view(slug)
+
+    @app.delete("/api/resources/{slug}/file")
+    def delete_resource_file(slug: str):
+        resources.detach(slug)
+        return resources.view(slug)
+
+    @app.delete("/api/resources/{slug}")
+    def delete_resource(slug: str):
+        return {"deleted": slug, "moved_to": str(resources.delete(slug))}
 
     # ---------------------------------------------------------------- library
     @app.get("/api/library")

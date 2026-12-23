@@ -44,11 +44,29 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 
 **Advisor** (`/advisor`)
 - Streaming chat. Focus on one or more people (their full profiles go into context), or ask
-  open questions — the agent calls tools to list people, read profiles, search all notes, and open
-  the source behind a citation.
+  open questions — the agent calls tools to list people, read profiles, search all notes, open
+  the source behind a citation, and read your resources (your notes and their PDF or `.md` files).
 - Conversations are kept in your browser (localStorage) under *History*.
 
-**Academic resources** (`/resources`)
+**Resources** (`/resources`)
+- Your own collection: books, articles, tools, places, each with a name, an optional link and a Markdown note you write
+  or fill from a `.md` file (its other frontmatter, such as tags, is kept). No AI model rewrites them.
+- A resource can hold the thing itself: a PDF (up to 100 MB, opens in a browser tab) or a `.md` file (up to 5 MB, shown
+  on the resource's page). Replacing or removing it moves the old one to the trash.
+- The advisor reads them, so you can ask "what did Khoa recommend?" or "which of my books would suit Linh?". It sees the
+  list of your resources and, with a person's profile, the notes that link to that person; it opens and searches the
+  notes as it needs. They then go to the model that runs the advisor chat: Gemini, or the local model.
+- It reads and searches the files too, and says which page something is on. The text of a PDF is taken out on this
+  computer; only the pages the advisor opens and the passages its search finds go to the model. A scanned PDF without a
+  text layer, or one with a password, can be opened by you but not read by the advisor.
+- Link to a person or another resource from a note with `[[Name]]`, `[[Name|shown text]]` or `[[Name#Heading]]`. Typing
+  `[[` lists the matches (accents optional). Nicknames work too; `[[people/<slug>]]` and `[[resources/<file name>]]` tell
+  apart two that share a name, and the list writes those for you.
+- A link to a name nothing has yet is dashed; click it to add that resource. A resource shows which others link to it,
+  and renaming it updates their links. Renaming a person doesn't: fix those links by hand.
+- Each one is a file in `data/resources/`. A `.md` file you put there yourself shows up as a resource too.
+
+**Academic resources** (`/resources?tab=mentioned`, the *Mentioned in notes* tab)
 - Lists the papers, books, textbooks, courses and reports **mentioned in your notes** — nothing else.
   *Scan notes* has Gemini read your original text notes (imported `.md`/`.txt` files and typed
   thoughts) in batches. Every entry must quote its note word for word; the backend checks each quote
@@ -150,6 +168,10 @@ data/people/linh-tran/
   media/                # original uploads and typed thoughts (SHOGAI_KEEP_MEDIA=true)
   history/              # last 20 versions of profile.md (written before every change)
   follow-ups.md         # check-ins and promises, a Markdown task list (Gemini never reads or rewrites it)
+data/resources/
+  deep-work.md          # one of your resources: name and url in the frontmatter, then your note
+  .history/             # the last 20 versions of each
+  files/deep-work.pdf   # its PDF or .md file, as you added it (.text/ holds the text read from PDFs)
 data/library/
   resources.md          # academic resources mentioned in the notes (regenerated on every scan)
   .index.json           # per-note scan cache (content hash → mentions)
@@ -157,7 +179,7 @@ data/public/            # Markdown about you, for anyone to read (SHOGAI_PUBLIC_
   about.md              # frontmatter `name` + `headline` introduce you on the public page
 data/requests/          # one .md per question fetched from your relay (private)
 data/relay.json         # your relay's address, this app's account token there, and your keys (readable by you only)
-data/.trash/            # deleted people / sources
+data/.trash/            # deleted people / sources / resources
 ```
 
 Every `profile.md` frontmatter carries these properties (Obsidian shows them as typed fields):
@@ -515,6 +537,9 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `POST /api/ingest` | multipart: `person`, `thoughts`, `files[]`, `manifest` (JSON `[{kind, note}]`), `links` (JSON `[{url, kind, note}]`) → job |
 | `GET /api/graph` | links between people from their References sections (+ entries that match no one) |
 | `POST /api/graph/link` | add the links found in notes and profiles to References sections; returns the new graph |
+| `GET/POST /api/resources` | your resources, last edited first / add one (`{name, url?, markdown?}`) |
+| `GET/PUT/DELETE /api/resources/{slug}` | read (with its `links`, `backlinks` and `file`) / replace / move to trash |
+| `GET/PUT/DELETE /api/resources/{slug}/file` | its PDF or `.md` file: read / add or replace (multipart `file`) / move to trash |
 | `GET /api/library` | academic resources + scan status |
 | `POST /api/library/scan[?force=true]` | scan new/edited notes (or all) for resources → job |
 | `GET /api/jobs/{id}/events` | job progress as Server-Sent Events (replayable, `Last-Event-ID`) |

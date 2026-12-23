@@ -395,6 +395,70 @@ export interface LibraryData {
   resources: LibraryResource[];
 }
 
+/* --------------------------------------------------------------- resources */
+
+/** What a [[link]] in a resource's note points at. */
+export interface LinkTarget {
+  kind: "person" | "resource";
+  slug: string;
+  name: string;
+}
+
+export interface NoteLink {
+  /** As written: the part of [[target|shown text]] before the bar. */
+  target: string;
+  to: LinkTarget | null;
+  /** Nothing to go to because several people or resources share the name. */
+  ambiguous: boolean;
+}
+
+/** One of your own resources (data/resources/<slug>.md). */
+export interface ResourceSummary {
+  slug: string;
+  name: string;
+  url: string | null;
+  created: string;
+  updated: string;
+  /** The start of the note, as plain text. */
+  excerpt: string;
+  file: ResourceFile | null;
+}
+
+/** The PDF or Markdown file kept with a resource. */
+export interface ResourceFile {
+  /** What it was called when it was added. */
+  name: string;
+  kind: "pdf" | "md";
+}
+
+export interface ResourceFileDetail extends ResourceFile {
+  size: number;
+  /** Some text could be read from it; not so for a scan. */
+  readable: boolean;
+  /** Pages of a PDF, when its text could be read. */
+  pages: number | null;
+  /** A Markdown file's text; only its start when `cut`. */
+  markdown: string | null;
+  /** Where the [[links]] of a Markdown file lead. */
+  links: NoteLink[];
+  cut: boolean;
+}
+
+export interface ResourceDetail extends ResourceSummary {
+  file: ResourceFileDetail | null;
+  /** Your note, without the file's frontmatter. */
+  markdown: string;
+  links: NoteLink[];
+  /** The resources whose notes link to this one. */
+  backlinks: LinkTarget[];
+}
+
+export interface ResourceInput {
+  name: string;
+  url: string;
+  markdown: string;
+}
+
 /* ------------------------------------------------------------ about me (public) */
 
 export interface PublicOwner {
