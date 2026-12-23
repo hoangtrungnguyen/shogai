@@ -181,6 +181,7 @@ export function ObservationEditor({
 
   useEffect(() => {
     setData(undefined);
+    setRows([]);
     setRun(null);
     void load();
   }, [load]);
