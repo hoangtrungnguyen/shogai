@@ -103,3 +103,14 @@ export function linkKinds(url: string): { kind: SourceKind; options: SourceKind[
 export function uid(): string {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 }
+
+/** Copy to the clipboard; false when the browser refuses, after showing the text to copy by hand. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    window.prompt("Copy:", text);
+    return false;
+  }
+}
