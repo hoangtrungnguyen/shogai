@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { Avatar } from "../components/Avatar";
 import { Icon } from "../components/Icon";
+import { ResourceTabs } from "../components/ResourceTabs";
 import { useJobs, usePeople } from "../state";
 import type { LibraryData, LibraryResource, ResourceType } from "../types";
 import { timeAgo } from "../util";
@@ -226,6 +227,7 @@ export function LibraryPage() {
           </button>
         </div>
       </header>
+      <ResourceTabs active="mentioned" />
 
       {status && (
         <p className="library-status muted small">

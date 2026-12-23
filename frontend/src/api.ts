@@ -29,12 +29,16 @@ import type {
   RequestCounts,
   RequestList,
   RequestStatus,
+  ResourceDetail,
+  ResourceInput,
+  ResourceSummary,
   SourceDetail,
   SourceKind,
   SourceObservations,
   SourceRecord,
 } from "./types";
 import type { Observation } from "./observations";
+import { reach } from "./reach";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -43,7 +47,7 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, init);
+  const res = await reach(path, init);
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -66,6 +70,7 @@ const json = (method: string, body: unknown): RequestInit => ({
 const p = (slug: string) => `/api/people/${encodeURIComponent(slug)}`;
 /** A file in the public folder: each path segment encoded, the slashes kept. */
 const pf = (path: string) => path.split("/").map(encodeURIComponent).join("/");
+const res = (slug: string) => `/api/resources/${encodeURIComponent(slug)}`;
 const r = (id: string) => `/api/requests/${encodeURIComponent(id)}`;
 
 export const api = {
@@ -136,6 +141,21 @@ export const api = {
   graph: () => request<GraphData>("/api/graph"),
   linkPeople: () => request<LinkResult>("/api/graph/link", { method: "POST" }),
   job: (id: string) => request<JobSnapshot>(`/api/jobs/${id}`),
+  /** Your own resources, the last edited first. */
+  resources: () => request<ResourceSummary[]>("/api/resources"),
+  resource: (slug: string) => request<ResourceDetail>(res(slug)),
+  createResource: (body: ResourceInput) => request<ResourceDetail>("/api/resources", json("POST", body)),
+  /** Save a resource; a new name also goes into the [[links]] of the notes that link to it. */
+  saveResource: (slug: string, body: ResourceInput) => request<ResourceDetail>(res(slug), json("PUT", body)),
+  /** Keep a PDF or .md file with a resource, in place of the one it has. */
+  putResourceFile: (slug: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    return request<ResourceDetail>(`${res(slug)}/file`, { method: "PUT", body: form });
+  },
+  deleteResourceFile: (slug: string) => request<ResourceDetail>(`${res(slug)}/file`, { method: "DELETE" }),
+  deleteResource: (slug: string) => request<{ deleted: string }>(res(slug), { method: "DELETE" }),
+  /** Academic works mentioned in people's notes. */
   library: () => request<LibraryData>("/api/library"),
   scanLibrary: (force = false) =>
     request<JobSnapshot>(`/api/library/scan${force ? "?force=true" : ""}`, { method: "POST" }),
@@ -216,6 +236,9 @@ export function mediaUrl(slug: string, path: string): string {
   return `${p(slug)}/media/${encodeURIComponent(name)}`;
 }
 
+/** The PDF or .md file of a resource, as the browser shows it. */
+export const resourceFileUrl = (slug: string): string => `${res(slug)}/file`;
+
 /** HEIC / HEIF photos (iPhone), which most browsers cannot show. */
 export const isHeic = (path: string): boolean => /\.hei[cf]$/i.test(path);
 
@@ -243,7 +266,7 @@ export function streamReview(
 }
 
 async function* streamEvents<T>(url: string, body: unknown, signal?: AbortSignal): AsyncGenerator<T> {
-  const res = await fetch(url, { ...json("POST", body), signal });
+  const res = await reach(url, { ...json("POST", body), signal });
   if (!res.ok || !res.body) {
     let detail = res.statusText;
     try {

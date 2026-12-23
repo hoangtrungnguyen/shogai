@@ -3,7 +3,8 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markd
 import { Link } from "react-router-dom";
 import remarkGfm from "remark-gfm";
 import { imageUrl, mediaUrl } from "../api";
-import type { SourceRecord } from "../types";
+import type { NoteLink, SourceRecord } from "../types";
+import { remarkWikiLinks } from "../wikiLinks";
 
 interface Props {
   text: string;
@@ -11,11 +12,16 @@ interface Props {
   slug?: string;
   sources?: Map<string, SourceRecord>;
   onCite?: (sourceId: string) => void;
+  /** Where the text's [[links]] lead (a resource's note). Such a text cites no sources, so [s1] stays as written. */
+  links?: NoteLink[];
   className?: string;
 }
 
 // A link to another person's profile (References section): ../<slug>/profile.md or /people/<slug>.
 const PROFILE_LINK_RE = /^(?:\.\.\/([^/?#]+)\/profile(?:\.md)?|\/people\/([^/?#]+)\/?)$/;
+
+// A link to one of your resources, as the advisor writes it.
+const RESOURCE_LINK_RE = /^\/resources\/[^/?#]+$/;
 
 // [s3] or [s1, s4] -> one link per id, rendered as citation chips.
 const CITE_RE = /\[\s*(s\d+(?:\s*[,;]\s*s\d+)*)\s*\]/gi;
@@ -32,12 +38,19 @@ function prepare(text: string): string {
   );
 }
 
-export function Markdown({ text, slug, sources, onCite, className }: Props) {
-  const prepared = useMemo(() => prepare(text), [text]);
+export function Markdown({ text, slug, sources, onCite, links, className }: Props) {
+  const prepared = useMemo(() => (links ? text : prepare(text)), [text, links]);
 
   const components = useMemo<Components>(
     () => ({
-      a({ href, children }) {
+      a({ href, children, className: cls, title }) {
+        if (href && (cls?.includes("wikilink") || RESOURCE_LINK_RE.test(href))) {
+          return (
+            <Link to={href} className={cls} title={title}>
+              {children}
+            </Link>
+          );
+        }
         if (href?.startsWith("#cite-")) {
           const id = href.slice(6);
           const src = sources?.get(id);
@@ -89,7 +102,7 @@ export function Markdown({ text, slug, sources, onCite, className }: Props) {
   return (
     <div className={`md ${className ?? ""}`}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={links ? [remarkGfm, [remarkWikiLinks, { links }]] : [remarkGfm]}
         components={components}
         urlTransform={(url, key) => {
           // Images get a PNG preview for HEIC; links still open the original file.

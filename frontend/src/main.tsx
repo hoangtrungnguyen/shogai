@@ -10,12 +10,13 @@ import { Sidebar } from "./components/Sidebar";
 import { AdvisorPage } from "./pages/AdvisorPage";
 import { CirclePage } from "./pages/CirclePage";
 import { ConsumePage } from "./pages/ConsumePage";
-import { LibraryPage } from "./pages/LibraryPage";
 import { MePage } from "./pages/MePage";
 import { ModelsPage } from "./pages/ModelsPage";
 import { PeoplePage } from "./pages/PeoplePage";
 import { PersonPage } from "./pages/PersonPage";
 import { RequestsPage } from "./pages/RequestsPage";
+import { ResourcePage } from "./pages/ResourcePage";
+import { ResourcesPage } from "./pages/ResourcesPage";
 import { ReviewPage } from "./pages/ReviewPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { UsagePage } from "./pages/UsagePage";
@@ -57,7 +58,8 @@ function App() {
               <Route path="/circle" element={<CirclePage />} />
               <Route path="/consume" element={<ConsumePage />} />
               <Route path="/advisor" element={<AdvisorPage />} />
-              <Route path="/resources" element={<LibraryPage />} />
+              <Route path="/resources" element={<ResourcesPage />} />
+              <Route path="/resources/:slug" element={<ResourcePage />} />
               <Route path="/me" element={<MeRoute />} />
               <Route path="/requests" element={<RequestsPage />} />
               <Route path="/usage" element={<UsagePage />} />

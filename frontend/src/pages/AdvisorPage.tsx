@@ -175,7 +175,7 @@ export function AdvisorPage() {
       <header className="advisor-head">
         <div>
           <h1>Advisor</h1>
-          <p className="sub">Ask anything about the people in your circle. Answers are grounded in their profiles.</p>
+          <p className="sub">Ask anything about the people in your circle. Answers are grounded in their profiles and in your resources.</p>
         </div>
         <div className="head-actions">
           <div className="popover-wrap">
