@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { api } from "../api";
-import type { ResourceDetail, ResourceSummary } from "../types";
+import type { ResourceDetail } from "../types";
 import { importedName } from "../wikiLinks";
 import { Icon } from "./Icon";
 import { LinkTextarea } from "./LinkTextarea";
@@ -25,7 +25,6 @@ export function ResourceForm({ resource, name: startName = "", onSaved, onCancel
   const [name, setName] = useState(start.name);
   const [url, setUrl] = useState(start.url);
   const [note, setNote] = useState(start.note);
-  const [others, setOthers] = useState<ResourceSummary[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [picked, setPicked] = useState<File>(); // the new PDF or .md file
@@ -36,18 +35,6 @@ export function ResourceForm({ resource, name: startName = "", onSaved, onCancel
   const dirty = name !== start.name || url !== start.url || note !== start.note || !!picked || dropped;
   const own = resource?.slug;
   const kept = dropped ? null : resource?.file;
-
-  // What a [[link]] can point at. Without the list, people are still offered.
-  useEffect(() => {
-    let live = true;
-    api
-      .resources()
-      .then((all) => live && setOthers(all.filter((r) => r.slug !== own)))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [own]);
 
   // Leaving the page with unsaved words asks first.
   useEffect(() => {
@@ -199,7 +186,6 @@ export function ResourceForm({ resource, name: startName = "", onSaved, onCancel
           id="resource-note"
           value={note}
           onChange={setNote}
-          resources={others}
           autoFocus={!!resource || !!startName}
           rows={16}
           spellCheck={false}

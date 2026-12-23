@@ -193,9 +193,9 @@ def test_shelf_finds_shows_and_searches(shelf):
         assert found.find(ref).slug == "deep-work", ref
     assert found.find("/resources/c-in-depth").name == "C# in Depth"
     assert found.find("e") is found.find("") is found.find("Khoa") is None  # several, nothing, a person
-    assert found.note(found.find("deep-work")).endswith(
+    assert found.expand(found.find("deep-work").body).endswith(
         "by [Khoa](/people/doan-minh-khoa) in Đà Lạt\n\nPairs with [reading slowly](/resources/slow-reading) and Nobody.")
-    assert "to [Đoàn Minh Khoa](/people/doan-minh-khoa). `[[Khoa]]`" in found.note(found.find("C# in Depth"))
+    assert "to [Đoàn Minh Khoa](/people/doan-minh-khoa). `[[Khoa]]`" in found.expand(found.find("C# in Depth").body)
     assert dict((r.slug, line) for r, line in found.mentions("doan-minh-khoa")) == {
         "deep-work": "Recommended by Khoa in Đà Lạt", "c-in-depth": "Rosalind lent it to people/doan-minh-khoa. Khoa"}
     hits = found.search("da lat quiet", 5)

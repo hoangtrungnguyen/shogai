@@ -1,4 +1,4 @@
-// [[Links]] in a resource's note (src/wikiLinks.ts), rendered with the app's Markdown library. Run with `npm test`.
+// [[Links]] in a note or a profile (src/wikiLinks.ts), rendered with the app's Markdown library. Run with `npm test`.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createElement } from "react";
@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { NoteLink } from "../src/types.ts";
-import { importedName, linkText, openLink, remarkWikiLinks } from "../src/wikiLinks.ts";
+import { importedName, linkText, openLink, remarkWikiLinks, unlinked } from "../src/wikiLinks.ts";
 
 // Invented people only.
 const links: NoteLink[] = [
@@ -51,11 +51,24 @@ describe("typing a link", () => {
     for (const text of ["see [[Mai]] ", "[[Mai|her", "[[Mai\nChi", "[Mai"]) assert.equal(openLink(text, text.length), null);
   });
 
+  it("offers nothing in a file's frontmatter, where [[ is a list", () => {
+    const head = "---\nname: Mai Chi\nsummary: [[Mai";
+    assert.equal(openLink(`${head}\n---\n\n[[Hà`, head.length), null);
+    assert.deepEqual(openLink(`${head}\n---\n\n[[Hà`, head.length + 10), { start: head.length + 6, query: "Hà" });
+    assert.deepEqual(openLink("---\n[[Mai", 9), { start: 4, query: "Mai" }); // a rule, not frontmatter
+  });
+
   it("writes the name, or the id when the name isn't enough", () => {
     const person = { kind: "person", slug: "mai-chi", name: "Mai Chi" } as const;
     assert.equal(linkText(person, ["Mai Chi", "Hà"]), "[[Mai Chi]]");
     assert.equal(linkText(person, ["Mai Chi", "mai  chi"]), "[[people/mai-chi|Mai Chi]]");
     assert.equal(linkText({ kind: "resource", slug: "a", name: "A [b]" }, ["A [b]"]), "[[resources/a|A b]]");
+  });
+});
+
+describe("unlinked", () => {
+  it("leaves the text a link shows", () => {
+    assert.equal(unlinked("[[Mai Chi]] has [[resources/a|A]] [s1], [[ Hà | ]]"), "Mai Chi has A [s1], Hà");
   });
 });
 

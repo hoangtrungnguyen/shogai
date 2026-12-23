@@ -27,7 +27,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 from urllib.parse import unquote
 
 import yaml
@@ -262,7 +262,8 @@ def reference_targets(section: str | None) -> list[str]:
 
     Links to a profile (``../slug/profile.md``, ``/people/slug``, ``[[slug/profile]]``) give the
     slug; wiki links (``[[Name]]``) and plain bullets (``- Name — note``) give the name, which the
-    graph resolves against people's names and aliases. Links to web pages are ignored.
+    graph resolves against people's names and aliases. Links to web pages and to a resource
+    (``[[resources/id]]``) are ignored.
     """
     out: list[str] = []
     for line in (section or "").splitlines():
@@ -279,7 +280,7 @@ def reference_targets(section: str | None) -> list[str]:
         for m in _REF_WIKI_RE.finditer(line):
             linked = True
             parts = [x.strip() for x in m.group(1).strip().removesuffix(".md").split("/") if x.strip()]
-            if parts:
+            if parts and parts[-2:-1] != ["resources"]:
                 out.append(parts[-2] if len(parts) > 1 and parts[-1].lower() == "profile" else parts[-1])
         if not linked:
             bullet = _REF_BULLET_RE.match(line)
@@ -611,7 +612,7 @@ class Store:
         meta, body = split_frontmatter(path.read_text(encoding="utf-8"))
         return body.strip(), str(meta.get("updated") or "")
 
-    def set_intention(self, slug: str, text: str) -> Person:
+    def set_intention(self, slug: str, text: str, *, touch: bool = True) -> Person:
         """Save the user's intention (empty removes it); the previous version goes to history/."""
         text = (text or "").replace("\r\n", "\n").strip()
         if len(text) > MAX_INTENTION_CHARS:
@@ -619,6 +620,7 @@ class Store:
         with self.lock(slug):
             self._require(slug)
             path = self.intention_path(slug)
+            _, updated = self.read_intention(slug)
             if path.is_file():
                 old = path.read_text(encoding="utf-8")
                 if split_frontmatter(old)[1].strip() == text:
@@ -630,7 +632,7 @@ class Store:
                 for stale in versions[:-HISTORY_KEEP]:
                     stale.unlink(missing_ok=True)
             if text:
-                atomic_write(path, join_frontmatter({"updated": now_iso()}, text))
+                atomic_write(path, join_frontmatter({"updated": now_iso() if touch else updated}, text))
             else:
                 path.unlink(missing_ok=True)
         return self.get(slug)
@@ -742,19 +744,38 @@ class Store:
         """
         with self.lock(slug):
             person = self.get(slug)
-            rest, section = split_references(person.body)
             listed = set(person.references)
             new: list[tuple[str, str]] = []
             for target, name in links:
                 if target != slug and target not in listed and self.exists(target):
                     listed.add(target)
                     new.append((target, name))
-            if not new:
-                return []
-            lines = [section] if section else []
-            lines += [reference_link(target, name) for target, name in new]
-            self.save_profile(slug, body=place_references(rest, "\n".join(lines)), touch=False)
+            if new:
+                self.append_references(slug, [reference_link(target, name) for target, name in new])
         return [target for target, _ in new]
+
+    def append_references(self, slug: str, lines: list[str]) -> None:
+        """Add lines to the person's References section. This doesn't count as an edit of the profile."""
+        with self.lock(slug):
+            rest, section = split_references(self.get(slug).body)
+            section = "\n".join([section, *lines] if section else lines)
+            self.save_profile(slug, body=place_references(rest, section), touch=False)
+
+    def rewrite_texts(self, change: Callable[[str], str]) -> None:
+        """Run a change over what is written about people: profiles, intentions and source notes (a resource was
+        renamed: the links to it). The earlier versions go to history/; dates stay, since nothing new was said."""
+        for slug in [p.slug for p in self.list_people()]:
+            with self.lock(slug):
+                person = self.get(slug)
+                if (body := change(person.body)) != person.body:
+                    self.save_profile(slug, body=body, touch=False)
+                if (intention := change(person.intention)) != person.intention:
+                    self.set_intention(slug, intention, touch=False)
+                for record in self.list_sources(slug):
+                    meta, text = split_frontmatter(self.get_source(slug, record.id)[1])
+                    new = {**meta, "note": change(record.note)} if isinstance(record.note, str) else meta
+                    if new != meta or change(text) != text:
+                        self.write_source(slug, record.id, join_frontmatter(new, change(text)))
 
     def delete(self, slug: str) -> Path:
         with self.lock(slug):

@@ -1,4 +1,14 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type TextareaHTMLAttributes } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type TextareaHTMLAttributes,
+} from "react";
+import { api } from "../api";
 import { buildIndex, searchPeople, type PersonHit } from "../search";
 import { usePeople } from "../state";
 import type { LinkTarget, PersonSummary, ResourceSummary } from "../types";
@@ -10,6 +20,8 @@ import { asHit, PersonResult } from "./PersonResult";
 
 const LIMIT = 8;
 const LIST_WIDTH = 320;
+const LIST_HEIGHT = 340; // .picker-list's max-height
+const TOP_BAR = 70;
 
 const composing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
 
@@ -25,8 +37,8 @@ const searchable = (r: ResourceSummary) =>
     properties: { priority: DEFAULT_PRIORITY },
   }) as unknown as PersonSummary;
 
-/** Where a character of a textarea is drawn, from the textarea's top left corner. */
-function caretPoint(area: HTMLTextAreaElement, at: number): { top: number; left: number } {
+/** Where a character of a textarea is drawn (its line's top and bottom), from the textarea's top left corner. */
+function caretPoint(area: HTMLTextAreaElement, at: number): { top: number; bottom: number; left: number } {
   const style = getComputedStyle(area);
   const copy = document.createElement("div");
   for (const p of ["font", "letterSpacing", "lineHeight", "padding", "tabSize", "wordSpacing"] as const)
@@ -44,27 +56,51 @@ function caretPoint(area: HTMLTextAreaElement, at: number): { top: number; left:
   mark.textContent = "\u200b";
   copy.append(mark);
   document.body.append(copy);
-  const point = { top: mark.offsetTop + mark.offsetHeight - area.scrollTop, left: mark.offsetLeft };
+  const top = mark.offsetTop - area.scrollTop;
+  const point = { top, bottom: top + mark.offsetHeight, left: mark.offsetLeft };
   copy.remove();
   return point;
+}
+
+/** Where the list for a [[ goes: under its line, or above it when only there is room. Null: it is out of sight. */
+function placeList(area: HTMLTextAreaElement, start: number): CSSProperties | null {
+  const { top, bottom, left } = caretPoint(area, start);
+  if (bottom <= 0 || top >= area.clientHeight) return null;
+  const y = area.getBoundingClientRect().top;
+  const up = window.innerHeight - y - bottom < LIST_HEIGHT && y + top > LIST_HEIGHT + TOP_BAR;
+  return {
+    width: LIST_WIDTH,
+    left: Math.max(0, Math.min(left, area.clientWidth - LIST_WIDTH)),
+    ...(up ? { top: "auto", bottom: area.offsetHeight - top + 4 } : { top: bottom + 4 }),
+  };
 }
 
 interface Props extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange"> {
   value: string;
   onChange: (text: string) => void;
-  /** The resources a link can point at; people come from your circle. */
-  resources: ResourceSummary[];
 }
 
 /** A textarea that offers people and resources by name once you type [[. */
-export function LinkTextarea({ value, onChange, resources, onKeyDown, ...rest }: Props) {
+export function LinkTextarea({ value, onChange, onKeyDown, ...rest }: Props) {
   const { people } = usePeople();
+  const [resources, setResources] = useState<ResourceSummary[]>([]);
   const listId = useId();
   const area = useRef<HTMLTextAreaElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const dismissed = useRef<number | null>(null); // the [[ whose list Escape closed
-  const [open, setOpen] = useState<{ start: number; query: string; top: number; left: number } | null>(null);
+  const [open, setOpen] = useState<{ start: number; query: string; style: CSSProperties } | null>(null);
   const [active, setActive] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    api.resources().then(
+      (all) => live && setResources(all),
+      () => {}, // people are still offered
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const { index, targets, names } = useMemo(() => {
     const targets = new Map<PersonSummary, LinkTarget>();
@@ -98,9 +134,15 @@ export function LinkTextarea({ value, onChange, resources, onKeyDown, ...rest }:
     if (!found) dismissed.current = null;
     if (!found || found.start === dismissed.current) return setOpen(null);
     if (found.start === open?.start && found.query === open.query) return;
-    const point = caretPoint(el, found.start);
-    setOpen({ ...found, top: point.top, left: Math.max(0, Math.min(point.left, el.clientWidth - LIST_WIDTH)) });
+    const style = placeList(el, found.start);
+    setOpen(style && { ...found, style });
     setActive(0);
+  }
+
+  /** The text scrolled, as it does when you type at its edge: the list goes along. */
+  function follow() {
+    const style = open && area.current && placeList(area.current, open.start);
+    setOpen(style && open && { ...open, style });
   }
 
   function pick(hit: PersonHit | undefined) {
@@ -125,6 +167,7 @@ export function LinkTextarea({ value, onChange, resources, onKeyDown, ...rest }:
       const choose = (e.key === "Enter" || e.key === "Tab") && !e.metaKey && !e.ctrlKey && !e.shiftKey;
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation(); // it closes the list, not the form or dialog around it
         dismissed.current = open.start;
         return setOpen(null);
       }
@@ -147,7 +190,7 @@ export function LinkTextarea({ value, onChange, resources, onKeyDown, ...rest }:
           track();
         }}
         onSelect={track}
-        onScroll={() => setOpen(null)}
+        onScroll={follow}
         onBlur={() => setOpen(null)}
         onKeyDown={keyDown}
         aria-autocomplete="list"
@@ -161,7 +204,7 @@ export function LinkTextarea({ value, onChange, resources, onKeyDown, ...rest }:
           ref={list}
           role="listbox"
           aria-label="Link to a person or a resource"
-          style={{ top: open.top + 4, left: open.left, width: LIST_WIDTH }}
+          style={open.style}
           onMouseDown={(e) => e.preventDefault()} // the focus stays in the note
         >
           {hits.map((hit, i) => {

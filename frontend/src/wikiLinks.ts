@@ -1,7 +1,7 @@
 /**
- * [[Links]] in a resource's note, as in Obsidian: [[Name]], [[Name|shown text]] or [[Name#Heading]] point at a
- * person or another resource. The backend works out where each one leads (backend/shogai/resources.py); this module
- * turns them into links in the rendered note, and helps to type them.
+ * [[Links]] in a resource's note, or in what you write about a person, as in Obsidian: [[Name]], [[Name|shown text]]
+ * or [[Name#Heading]] point at a person or a resource. The backend works out where each one leads
+ * (backend/shogai/resources.py); this module turns them into links in the rendered text, and helps to type them.
  *
  * Keep this module free of runtime imports: its tests run it in Node (`npm test`).
  */
@@ -12,6 +12,10 @@ const LINK_RE = /\[\[([^\[\]|\n]+)(?:\|([^\[\]\n]*))?\]\]/g;
 /** Where a link target is in the app. */
 export const targetPath = (to: Pick<LinkTarget, "kind" | "slug">): string =>
   `/${to.kind === "person" ? "people" : "resources"}/${encodeURIComponent(to.slug)}`;
+
+/** A text without the brackets of its [[links]], where it is shown as plain text. */
+export const unlinked = (text: string): string =>
+  text.replace(LINK_RE, (_link, target: string, shown?: string) => shown?.trim() || target.trim());
 
 /* --------------------------------------------------------------- rendering */
 
@@ -73,10 +77,14 @@ export function remarkWikiLinks({ links }: { links: NoteLink[] }) {
 
 /* ------------------------------------------------------------------ typing */
 
+// A file's frontmatter, up to where it ends: [[ is a list there (YAML), not a link.
+const FRONT_RE = /^\uFEFF?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)??---[ \t]*(?=\r?\n|$)/;
+
 /** The link being typed at the caret: where its [[ starts and what follows it, or null. */
 export function openLink(text: string, caret: number): { start: number; query: string } | null {
   const m = /\[\[([^\[\]|\n]{0,80})$/.exec(text.slice(0, caret));
-  return m ? { start: m.index, query: m[1] } : null;
+  if (!m || m.index < (FRONT_RE.exec(text)?.[0].length ?? 0)) return null;
+  return { start: m.index, query: m[1] };
 }
 
 const same = (name: string) => name.normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean).join(" ");

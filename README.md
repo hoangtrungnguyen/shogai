@@ -62,8 +62,11 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 - Link to a person or another resource from a note with `[[Name]]`, `[[Name|shown text]]` or `[[Name#Heading]]`. Typing
   `[[` lists the matches (accents optional). Nicknames work too; `[[people/<slug>]]` and `[[resources/<file name>]]` tell
   apart two that share a name, and the list writes those for you.
-- A link to a name nothing has yet is dashed; click it to add that resource. A resource shows which others link to it,
-  and renaming it updates their links. Renaming a person doesn't: fix those links by hand.
+- The same links work in what you write about a person: your thoughts on the *Consume* page, their profile (the
+  *Markdown* tab), your intention, and an observation you correct. Gemini is told to keep them when it turns a note into
+  the profile; one it writes as plain text becomes a link again, and one it leaves out goes to `## References`.
+- A link to a name nothing has yet is dashed; click it to add that resource. A resource shows which resources and people
+  link to it, and renaming it updates their links. Renaming a person doesn't: fix those links by hand.
 - Each one is a file in `data/resources/`. A `.md` file you put there yourself shows up as a resource too.
 
 **Academic resources** (`/resources?tab=mentioned`, the *Mentioned in notes* tab)
@@ -83,9 +86,9 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 
 **Your circle** (`/circle`, the sidebar button)
 - A graph of the people in your circle. Two people are linked when one profile lists the other under
-  `## References`. Drag to pan, scroll to zoom, drag people around; hover to light up someone's links, click for
-  a card with their links, double-click to open the profile. People without links are hidden until you tick
-  *Show unlinked*.
+  `## References` or has a `[[link]]` to them. Drag to pan, scroll to zoom, drag people around; hover to light up
+  someone's links, click for a card with their links, double-click to open the profile. People without links are
+  hidden until you tick *Show unlinked*.
 - *Find links in notes* adds links the notes already make: Obsidian wiki links (`[[Name]]`) in a person's notes
   and other people's full names written in their profile. A one-word name only counts when no one else's name
   has that word, and a name inside a longer capitalised name ("Vạn Xuân" for "Xuân") is skipped. It also runs
@@ -250,6 +253,7 @@ Links to other people live in a `## References` section at the end of the profil
 - Trương Bảo Ngọc — cousin                           # so does a plain name
 ```
 
+Resources that the notes link to are listed there too (`- [[Deep Work]]`) when the profile doesn't link to them itself.
 Gemini never sees or rewrites this section, so rebuilding a profile keeps its links.
 
 Plain Markdown with relative links — the `data/` folder opens fine in Obsidian or any editor.
