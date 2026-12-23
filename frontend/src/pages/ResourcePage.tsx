@@ -49,7 +49,7 @@ function FileCard({ slug, file }: { slug: string; file: ResourceFileDetail }) {
   );
 }
 
-/** One resource: your note with its [[links]], its file, and the resources that link to it. */
+/** One resource: your note with its [[links]], its file, and the resources and people that link to it. */
 export function ResourcePage() {
   const { slug = "" } = useParams();
   const navigate = useNavigate();
@@ -74,7 +74,7 @@ export function ResourcePage() {
   async function remove() {
     if (!resource) return;
     const n = resource.backlinks.length;
-    const links = n ? ` ${n} other resource${n === 1 ? " links" : "s link"} to it; the link will lead nowhere.` : "";
+    const links = n ? ` ${n} other page${n === 1 ? " links" : "s link"} to it; the link will lead nowhere.` : "";
     const parts = resource.file ? "its note and its file" : "its note";
     if (!confirm(`Delete “${resource.name}”, with ${parts}? They move to data/.trash.${links}`)) return;
     try {
@@ -151,9 +151,9 @@ export function ResourcePage() {
               <h2>Linked from</h2>
               <ul>
                 {resource.backlinks.map((b) => (
-                  <li key={b.slug}>
+                  <li key={`${b.kind}/${b.slug}`}>
                     <Link to={targetPath(b)}>
-                      <Icon name="book" size={14} /> {b.name}
+                      <Icon name={b.kind === "person" ? "user" : "book"} size={14} /> {b.name}
                     </Link>
                   </li>
                 ))}

@@ -220,6 +220,13 @@ def create_app(
     queue = RequestQueue(settings.data_dir / REQUESTS_DIR, store.trash_dir)
     relay = Relay(settings.data_dir, queue, folder, settings.relay_poll, transport=relay_transport)
 
+    def person_view(person: Person) -> dict[str, Any]:
+        """A person as their page shows them, with where the [[links]] in their profile and intention lead."""
+        return {**person.to_dict(), "links": resources.links(f"{person.body}\n{person.intention}")}
+
+    def circle() -> dict[str, Any]:
+        return build_graph(store, [r.name for r in resources.list()])
+
     def relay_url() -> str | None:
         return relay.state.share_url if relay.state.connected else None
 
@@ -436,45 +443,45 @@ def create_app(
 
     @app.post("/api/people", status_code=201)
     async def create_person(body: PersonCreate):
-        return store.create(body.name, body.relationship, body.aliases, body.tags).to_dict()
+        return person_view(store.create(body.name, body.relationship, body.aliases, body.tags))
 
     @app.get("/api/people/{slug}")
-    async def get_person(slug: str):
-        return store.get(slug).to_dict()
+    def get_person(slug: str):
+        return person_view(store.get(slug))
 
     @app.put("/api/people/{slug}")
     async def update_person(slug: str, body: RawUpdate):
-        return store.write_raw(slug, body.markdown).to_dict()
+        return person_view(store.write_raw(slug, body.markdown))
 
     @app.patch("/api/people/{slug}/properties")
     async def update_properties(slug: str, body: PropertiesPatch):
-        return store.update_properties(slug, body.model_dump(exclude_unset=True)).to_dict()
+        return person_view(store.update_properties(slug, body.model_dump(exclude_unset=True)))
 
     @app.put("/api/people/{slug}/aliases")
     async def set_aliases(slug: str, body: AliasesUpdate):
         """Replace the nicknames; they are tidied, and the person's own name is left out."""
-        return store.set_aliases(slug, body.aliases).to_dict()
+        return person_view(store.set_aliases(slug, body.aliases))
 
     @app.put("/api/people/{slug}/intention")
     def put_intention(slug: str, body: IntentionWrite):
         """Save the user's intention for this relationship (people/<slug>/intention.md); empty removes it."""
-        return store.set_intention(slug, body.markdown).to_dict()
+        return person_view(store.set_intention(slug, body.markdown))
 
     @app.post("/api/people/{slug}/follow-ups", status_code=201)
     def add_follow_up(slug: str, body: FollowUpCreate):
         """Add a check-in or a promise to people/<slug>/follow-ups.md; marks the person for follow-up."""
         person, added = store.add_follow_up(slug, kind=body.kind, title=body.title, day=body.date.isoformat(),
                                             start=body.start, end=body.end, note=body.note)
-        return {**person.to_dict(), "added": added.to_dict()}
+        return {**person_view(person), "added": added.to_dict()}
 
     @app.patch("/api/people/{slug}/follow-ups/{item_id}")
     def update_follow_up(slug: str, item_id: str, body: FollowUpPatch):
         """Tick a follow-up off (or reopen it). The last open one done clears the follow-up mark."""
-        return store.set_follow_up_done(slug, item_id, body.done).to_dict()
+        return person_view(store.set_follow_up_done(slug, item_id, body.done))
 
     @app.delete("/api/people/{slug}/follow-ups/{item_id}")
     def delete_follow_up(slug: str, item_id: str):
-        return store.delete_follow_up(slug, item_id).to_dict()
+        return person_view(store.delete_follow_up(slug, item_id))
 
     @app.delete("/api/people/{slug}")
     async def delete_person(slug: str):
@@ -494,9 +501,9 @@ def create_app(
         return [r.to_dict() for r in store.list_sources(slug)]
 
     @app.get("/api/people/{slug}/sources/{source_id}")
-    async def get_source(slug: str, source_id: str):
+    def get_source(slug: str, source_id: str):
         record, markdown = store.get_source(slug, source_id)
-        return {**record.to_dict(), "markdown": markdown}
+        return {**record.to_dict(), "markdown": markdown, "links": resources.links(markdown)}
 
     @app.get("/api/people/{slug}/sources/{source_id}/observations")
     async def get_observations(slug: str, source_id: str):
@@ -636,13 +643,13 @@ def create_app(
     # ------------------------------------------------------------------ graph
     @app.get("/api/graph")
     async def get_graph():
-        return await run_in_threadpool(build_graph, store)
+        return await run_in_threadpool(circle)
 
     @app.post("/api/graph/link")
     async def link_graph():
         """Add the links found in everyone's notes and profiles to their References sections."""
         result = await run_in_threadpool(link_people, store)
-        return {**result, "graph": await run_in_threadpool(build_graph, store)}
+        return {**result, "graph": await run_in_threadpool(circle)}
 
     # -------------------------------------------------------------- resources
     @app.get("/api/resources")

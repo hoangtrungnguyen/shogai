@@ -11,7 +11,8 @@ kept in files/.text, so the advisor can search and quote it; a scan without a te
 
 A note links to a resource or a person by name, as in Obsidian: ``[[Name]]``, ``[[Name|shown text]]`` or
 ``[[Name#Heading]]``. ``[[people/<id>]]`` and ``[[resources/<id>]]`` tell apart a person and a resource, or two
-people, with the same name. Renaming a resource updates the notes that link to it.
+people, with the same name. People's profiles, intentions and notes link the same way. Renaming a resource updates
+the links to it everywhere.
 """
 
 from __future__ import annotations
@@ -25,11 +26,12 @@ import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import cached_property
 from pathlib import Path
-from typing import Any, BinaryIO, Iterable, Iterator
+from typing import Any, BinaryIO, Container, Iterable, Iterator
 from urllib.parse import quote, unquote
 
-from .graph import PeopleIndex
+from .graph import PeopleIndex, written_by_user
 from .properties import normalize_url
 from .store import (HISTORY_KEEP, InvalidValue, NotFound, Person, Store, _find_term, _query, atomic_write, fold,
                     join_frontmatter, now_iso, slugify, split_frontmatter)
@@ -51,6 +53,7 @@ URL_KEYS = ("url", "link", "source")  # where an imported note may keep its link
 _LINK_RE = re.compile(r"\[\[([^\[\]|\n]+?)(\\?\|[^\[\]\n]*)?\]\]")
 _CODE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)|`[^`\n]+`", re.M | re.S)
 _MDLINK_RE = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_FIXED_RE = re.compile(r"^#.*|\[\[[^\[\]\n]*\]\]|\[[^\[\]\n]*\]\([^()\n]*\)", re.M)  # headings, and links there are
 _MARKUP_RE = re.compile(r"^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)|[*`~]+", re.M)
 
 
@@ -65,10 +68,15 @@ def _exact(name: str) -> str:
     return " ".join(unicodedata.normalize("NFC", name).casefold().split())
 
 
+def _blank(m: re.Match[str]) -> str:
+    return " " * len(m.group())  # as long, so positions in the text stay the same
+
+
 def wiki_links(text: str) -> Iterator[re.Match[str]]:
     """The [[links]] of a note, those inside code left out. Group 1 is the target, group 2 `|shown text`."""
-    masked = _CODE_RE.sub(lambda m: " " * len(m.group()), text)  # same length: positions stay those of `text`
-    return _LINK_RE.finditer(masked)
+    if "[[" not in text:
+        return iter(())
+    return _LINK_RE.finditer(_CODE_RE.sub(_blank, text))
 
 
 def _readings(target: str) -> Iterator[tuple[str, str]]:
@@ -83,10 +91,31 @@ def _shown(link: re.Match[str]) -> str:
     return (link.group(2) or "").lstrip("\\|").strip()
 
 
+def unlinked(text: str) -> str:
+    """A text without the brackets of its [[links]], for what is shown as plain text (a title, a summary)."""
+    return _LINK_RE.sub(lambda m: _shown(m) or m.group(1), text)
+
+
+def keep_links(old: str, new: str, only: Container[str] | None = None) -> str:
+    """``new`` is ``old`` rewritten by an AI model, which is told to keep the user's [[links]]. Where it has only the
+    name left of one, make that a link again. ``only``: the targets this is for, when not all."""
+    kept = {m.group(1).strip() for m in wiki_links(new)}
+    for m in wiki_links(old):
+        target = m.group(1).strip()
+        if target in kept or (only is not None and target not in only):
+            continue
+        kept.add(target)
+        text = _FIXED_RE.sub(_blank, _CODE_RE.sub(_blank, new))
+        for name, link in ((target, f"[[{target}]]"), (_shown(m), m.group())):
+            if name and (hit := re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text)):
+                new = new[: hit.start()] + link + new[hit.end():]
+                break
+    return new
+
+
 def excerpt(markdown: str, limit: int = EXCERPT_CHARS) -> str:
     """The start of a note as plain text, for lists."""
-    text = _LINK_RE.sub(lambda m: _shown(m) or m.group(1), markdown[:4000])
-    text = " ".join(_MARKUP_RE.sub("", _MDLINK_RE.sub(r"\1", text)).split())
+    text = " ".join(_MARKUP_RE.sub("", _MDLINK_RE.sub(r"\1", unlinked(markdown[:4000]))).split())
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "…"
 
 
@@ -367,14 +396,15 @@ class Resources:
         return sorted(found, key=lambda r: r.updated, reverse=True)
 
     def view(self, slug: str) -> dict[str, Any]:
-        """One resource with its note, where the note's [[links]] go, and the resources whose notes link to it."""
+        """One resource with its note, where the note's [[links]] go, and what links to it: the notes of other
+        resources, and people's profiles and intentions."""
         resource = self._read(self._path(slug))
-        everything = self.list()
-        index = LinkIndex(self.store.list_people(), everything)
-        backlinks = [
-            other.ref.to_dict() for other in everything
-            if other.slug != slug and any(index.leads_to(m.group(1), "resource", slug) for m in wiki_links(other.body))
-        ]
+        everything, people = self.list(), self.store.list_people()
+        index = LinkIndex(people, everything)
+        texts = [(r.ref, r.body) for r in everything if r.slug != slug]
+        texts += [(Ref("person", p.slug, p.name), f"{p.body}\n{p.intention}") for p in people]
+        backlinks = [ref.to_dict() for ref, text in texts
+                     if any(index.leads_to(m.group(1), "resource", slug) for m in wiki_links(text))]
         file = resource.file.to_detail() if resource.file else None
         if file:
             file["links"] = self._links(file["markdown"] or "", index)
@@ -390,7 +420,33 @@ class Resources:
             links.append({"target": target, "to": ref.to_dict() if ref else None, "ambiguous": ambiguous})
         return links
 
+    def links(self, text: str) -> list[dict[str, Any]]:
+        """Where the [[links]] of a text about a person lead (their profile, their intention, a source note)."""
+        if "[[" not in text:
+            return []
+        return self._links(text, LinkIndex(self.store.list_people(), self.list()))
+
     # ---------------------------------------------------------------- writing
+    def link_notes(self, slug: str) -> list[str]:
+        """Add the resources that a person's notes link to, and their profile doesn't, to the profile's References.
+        The AI model that merges the notes into the profile is told to keep links, but may drop one. Returns their
+        names. (graph.link_people does this for links to people.)"""
+        person = self.store.get(slug)
+        notes = "\n\n".join(written_by_user(self.store, person))
+        if "[[" not in notes:
+            return []
+        index = LinkIndex(self.store.list_people(), self.list())
+
+        def linked(text: str) -> dict[Ref, None]:
+            refs = (index.resolve(m.group(1))[0] for m in wiki_links(text))
+            return {ref: None for ref in refs if ref and ref.kind == "resource"}
+
+        there = linked(person.body)
+        new = [ref for ref in linked(notes) if ref not in there]
+        if new:
+            self.store.append_references(slug, ["- [[" + "|".join(filter(None, index.link_to(ref))) + "]]" for ref in new])
+        return [ref.name for ref in new]
+
     def _check(self, name: str, url: str | None, own: str | None = None) -> tuple[str, str | None]:
         name = " ".join(unicodedata.normalize("NFC", name or "").split())
         if not name:
@@ -519,41 +575,50 @@ class Resources:
             stale.unlink(missing_ok=True)
 
     def _relink(self, slug: str, before: LinkIndex) -> None:
-        """After a rename: point the links that led to this resource by its old name at the new one."""
+        """After a rename: point the links that led to this resource by its old name at the new one, in the notes of
+        resources and in what is written about people."""
         everything = self.list()
         after = LinkIndex(self.store.list_people(), everything)
         ref = next(r.ref for r in everything if r.slug == slug)
         target, shown = after.link_to(ref)
 
-        for resource in everything:
+        def relinked(text: str) -> str:
             out, end = [], 0
-            for m in wiki_links(resource.body):
+            for m in wiki_links(text):
                 old = m.group(1)
                 if not before.leads_to(old, "resource", slug) or after.leads_to(old, "resource", slug):
                     continue
                 # The longest name that led here; what follows it is the heading.
                 heading = next(h for name, h in _readings(old) if name and before.resolve_name(name)[0])
-                label = resource.body[m.start(2): m.end(2)] if m.group(2) else f"|{shown}" if shown else ""
-                out += [resource.body[end: m.start()], f"[[{target}{heading}{label}]]"]
+                label = text[m.start(2): m.end(2)] if m.group(2) else f"|{shown}" if shown else ""
+                out += [text[end: m.start()], f"[[{target}{heading}{label}]]"]
                 end = m.end()
-            if out:
+            return "".join(out) + text[end:]
+
+        for resource in everything:
+            text = relinked(resource.body)
+            if text != resource.body:
                 if resource.slug != slug:
                     self._backup(resource.slug)
-                text = "".join(out) + resource.body[end:]
                 # Only its links changed, so it keeps its `updated` date.
                 atomic_write(self.dir / f"{resource.slug}.md", join_frontmatter(resource.meta, text))
+        self.store.rewrite_texts(relinked)
 
 
 class Shelf:
     """All resources with their links worked out, for the advisor to read. Made anew for each question or lookup."""
 
     def __init__(self, store: Store):
+        self.store = store
         self.resources = Resources(store).list()  # the last edited first
-        self.index = LinkIndex(store.list_people() if self.resources else [], self.resources)
+
+    @cached_property
+    def index(self) -> LinkIndex:
+        return LinkIndex(self.store.list_people(), self.resources)
 
     def find(self, ref: str) -> Resource | None:
         """The resource a model means by a link, an id, a name, or part of a name that only one has."""
-        ref = ref.strip().strip("[]").strip()
+        ref = ref.strip().strip("[]").partition("|")[0].strip()
         if ref.lstrip("/").startswith("resources/"):
             ref = unquote(ref.lstrip("/").removeprefix("resources/"))
         if not ref:
@@ -565,16 +630,16 @@ class Shelf:
                 return hits[0]
         return None
 
-    def note(self, resource: Resource) -> str:
-        """Its note, with the [[links]] as ordinary Markdown links, so who is meant is clear and can be linked to."""
+    def expand(self, text: str) -> str:
+        """A text with its [[links]] as ordinary Markdown links, so who is meant is clear and can be linked to."""
         out, end = [], 0
-        for m in wiki_links(resource.body):
+        for m in wiki_links(text):
             ref, _ = self.index.resolve(m.group(1))
             by_id = m.group(1).startswith(("people/", "resources/"))
-            text = _shown(m) or (ref.name if ref and by_id else m.group(1).strip())
-            out += [resource.body[end: m.start()], ref.link(text) if ref else text]
+            shown = _shown(m) or (ref.name if ref and by_id else m.group(1).strip())
+            out += [text[end: m.start()], ref.link(shown) if ref else shown]
             end = m.end()
-        return "".join(out) + resource.body[end:]
+        return "".join(out) + text[end:]
 
     def mentions(self, slug: str) -> list[tuple[Resource, str]]:
         """The resources whose notes link to this person, each with the first line that does (as plain text)."""

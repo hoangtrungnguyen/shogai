@@ -5654,7 +5654,6 @@ mark.hl {
 }
 
 .resource-form textarea {
-  display: block;
   min-height: 260px;
   font-family: var(--mono);
   font-size: 13px;
@@ -5667,6 +5666,10 @@ mark.hl {
 
 .link-area {
   position: relative;
+}
+
+.link-area textarea {
+  display: block;
 }
 
 .picker-list.link-list {

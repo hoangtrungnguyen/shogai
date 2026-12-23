@@ -1,4 +1,5 @@
-"""Your circle as a graph: people are linked through the '## References' section of their profiles.
+"""Your circle as a graph: people are linked through the '## References' section of their profiles, and
+through wiki links to someone (``[[Trương Bảo Ngọc]]``) anywhere else in a profile.
 
 The section is plain Markdown the user can edit (in the app or in Obsidian). Shōgai adds links it
 finds on its own:
@@ -97,18 +98,26 @@ class PeopleIndex:
         """People a note links to with Obsidian wiki links ([[Name]], [[folder/Name|label]])."""
         found: list[str] = []
         for m in _WIKI_RE.finditer(text):
-            target = m.group(1).strip().split("/")[-1].removesuffix(".md").strip()
-            slug = self.resolve(target)
+            folder, _, target = m.group(1).strip().rpartition("/")
+            if folder.split("/")[-1] == "resources":
+                continue
+            slug = self.resolve(target.removesuffix(".md"))
             if slug and slug != exclude and slug not in found:
                 found.append(slug)
         return found
 
 
+def written_by_user(store: Store, person: Person) -> list[str]:
+    """What the user wrote about this person: their text notes, and the context they gave with a file or a link."""
+    return [note.text for note in person_notes(store, person)] + [
+        str(record.note) for record in store.list_sources(person.slug) if record.note]
+
+
 def find_links(store: Store, index: PeopleIndex, person: Person) -> list[str]:
     """People this person's notes link to, then people named in their profile."""
     found: list[str] = []
-    for note in person_notes(store, person):
-        found += [s for s in index.wiki_links(note.text, person.slug) if s not in found]
+    for text in written_by_user(store, person):
+        found += [s for s in index.wiki_links(text, person.slug) if s not in found]
     rest, _ = split_references(person.body)
     found += [s for s in index.mentions(rest, person.slug) if s not in found]
     return found
@@ -134,16 +143,20 @@ def link_people(store: Store, slugs: Iterable[str] | None = None) -> dict[str, A
     return {"scanned": scanned, "profiles": len(added), "links": sum(map(len, added.values())), "added": added}
 
 
-def build_graph(store: Store) -> dict[str, Any]:
-    """Edges between people from their References sections, and entries that match no one."""
+def build_graph(store: Store, resources: Iterable[str] = ()) -> dict[str, Any]:
+    """Edges between people from their profiles, and the References entries that match no one. An entry may also be
+    one of the user's ``resources`` (their names): that is neither."""
     index = PeopleIndex(store.list_people())
+    # "C# in Depth" too: reference_targets takes what follows a "#" for a heading.
+    others = {slugify(part) for name in resources for part in (name, name.split("#")[0])}
     edges: dict[tuple[str, str], dict[str, Any]] = {}
     unresolved: list[dict[str, str]] = []
     for person in index.people.values():
-        for target in person.references:
+        for target in person.references + index.wiki_links(split_references(person.body)[0]):
             slug = index.resolve(target)
             if slug is None:
-                unresolved.append({"person": person.slug, "target": target})
+                if slugify(target) not in others:
+                    unresolved.append({"person": person.slug, "target": target})
                 continue
             if slug == person.slug:
                 continue

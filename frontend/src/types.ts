@@ -89,6 +89,8 @@ export interface Person extends PersonSummary {
   intention_updated: string | null;
   body: string;
   raw: string;
+  /** Where the [[links]] in the profile and the intention lead. */
+  links: NoteLink[];
 }
 
 export interface SourceRecord {
@@ -106,6 +108,7 @@ export interface SourceRecord {
 
 export interface SourceDetail extends SourceRecord {
   markdown: string;
+  links: NoteLink[];
 }
 
 /** A note (a source, or the profile itself) that mentions every word of a search: GET /api/search. */
@@ -449,7 +452,7 @@ export interface ResourceDetail extends ResourceSummary {
   /** Your note, without the file's frontmatter. */
   markdown: string;
   links: NoteLink[];
-  /** The resources whose notes link to this one. */
+  /** What links to this one: the notes of other resources, and people's profiles and intentions. */
   backlinks: LinkTarget[];
 }
 

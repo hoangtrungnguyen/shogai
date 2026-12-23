@@ -4,6 +4,7 @@ import { api, imageUrl, mediaUrl } from "../api";
 import { AliasEditor } from "../components/AliasEditor";
 import { DeleteMediaDialog } from "../components/DeleteMediaDialog";
 import { IntentionPanel } from "../components/IntentionPanel";
+import { LinkTextarea } from "../components/LinkTextarea";
 import { Avatar } from "../components/Avatar";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
@@ -95,7 +96,11 @@ function SourceItem({
               }}
             />
           )}
-          {detail ? <Markdown text={stripFrontmatter(detail.markdown)} slug={slug} /> : !error && <p className="muted">Loading…</p>}
+          {detail ? (
+            <Markdown text={stripFrontmatter(detail.markdown)} slug={slug} links={detail.links} />
+          ) : (
+            !error && <p className="muted">Loading…</p>
+          )}
           <div className="actions">
             <button type="button" className="btn ghost small" onClick={() => setCorrecting((c) => !c)}>
               <Icon name="edit" size={14} /> {correcting ? "Hide corrections" : "Correct observations"}
@@ -257,9 +262,10 @@ function RawEditor({ person, onSaved }: { person: Person; onSaved: (p: Person) =
     <div className="card editor">
       <p className="muted small">
         This is <code>profile.md</code> itself. Keep the <code>name</code> in the frontmatter; the Source Log is
-        regenerated automatically. A backup of every version is kept in <code>history/</code>.
+        regenerated automatically. A backup of every version is kept in <code>history/</code>. Type <code>[[</code> to
+        link to another profile or a resource.
       </p>
-      <textarea value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} />
+      <LinkTextarea aria-label="profile.md" value={text} onChange={setText} spellCheck={false} />
       {changedOnDisk && (
         <div className="banner info small">
           <Icon name="alert" size={16} />
@@ -446,7 +452,7 @@ export function PersonPage() {
 
       {tab === "profile" && (
         <article className="card profile">
-          <Markdown text={person.body} slug={slug} sources={sourceMap} onCite={cite} />
+          <Markdown text={person.body} slug={slug} sources={sourceMap} onCite={cite} links={person.links} />
           <footer className="profile-foot muted small">
             Updated {timeAgo(person.updated)} · {person.source_count} sources · stored as{" "}
             <code>people/{slug}/profile.md</code>

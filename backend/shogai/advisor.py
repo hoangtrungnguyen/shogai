@@ -22,7 +22,7 @@ from .config import Settings
 from .gemini import GeminiService
 from .prompts import ADVISOR_SYSTEM, LOOKUP_SYSTEM
 from .properties import DEFAULT_PRIORITY
-from .resources import FILE_CHARS, Resource, Shelf, excerpt
+from .resources import FILE_CHARS, Resource, Shelf, excerpt, unlinked
 from .store import Person, Store, StoreError, fold, split_references, strip_source_log
 
 MAX_TOOL_ROUNDS = 6
@@ -171,7 +171,8 @@ def intention_block(person: Person) -> str:
 
 def intention_hint(person: Person) -> str:
     """Its first line, shortened, for the people index."""
-    first = next((line.strip(" #-*>\t") for line in person.intention.splitlines() if line.strip(" #-*>\t")), "")
+    text = unlinked(person.intention)
+    first = next((line.strip(" #-*>\t") for line in text.splitlines() if line.strip(" #-*>\t")), "")
     return first if len(first) <= INTENTION_HINT_CHARS else first[: INTENTION_HINT_CHARS - 1].rstrip() + "…"
 
 
@@ -324,11 +325,11 @@ class Advisor:
                 continue
             seen.add(slug)
             person = self.store.get(slug)
-            profile = person.raw.strip()
+            profile = shelf.expand(person.raw.strip())
             if local:
                 profile = local_profile(profile, cap)
             blocks.append(
-                f"\n=== PROFILE: {person.name} (id: {slug}) ===\n{profile}{intention_block(person)}{follow_ups_block(person)}"
+                f"\n=== PROFILE: {person.name} (id: {slug}) ===\n{profile}{shelf.expand(intention_block(person))}{follow_ups_block(person)}"
                 f"{resources_block(shelf, slug, local)}\n"
                 f"=== END PROFILE: {person.name} ==="
             )
@@ -358,16 +359,20 @@ class Advisor:
                 if not slug:
                     names = ", ".join(p.name for p in self.store.list_people()) or "nobody yet"
                     return {"error": f"No person matching {ref!r}. People in the knowledge base: {names}."}
-                person = self.store.get(slug)
-                profile = person.raw if profile_cap is None else local_profile(person.raw.strip(), profile_cap)
-                return {"id": slug, "profile": profile + intention_block(person) + follow_ups_block(person)
-                        + resources_block(Shelf(self.store), slug, local=profile_cap is not None)}
+                person, shelf = self.store.get(slug), Shelf(self.store)
+                profile = shelf.expand(person.raw)
+                if profile_cap is not None:
+                    profile = local_profile(profile.strip(), profile_cap)
+                return {"id": slug, "profile": profile + shelf.expand(intention_block(person)) + follow_ups_block(person)
+                        + resources_block(shelf, slug, local=profile_cap is not None)}
             if name == "search_notes":
                 among = {s for s in (self.store.resolve(str(r)) for r in args.get("people") or []) if s}
                 results = self.store.search(str(args.get("query", "")), limit=hits * 10 if among else hits)
                 if among:
                     results = [r for r in results if r["person"] in among][:hits]
-                resources = Shelf(self.store).search(str(args.get("query", "")), max(1, hits // 2), among)
+                shelf = Shelf(self.store)
+                results = [{**r, "snippet": shelf.expand(r["snippet"])} for r in results]
+                resources = shelf.search(str(args.get("query", "")), max(1, hits // 2), among)
                 if snippet_cap is not None:  # the local model: resources take their room from the other hits
                     results = results[: max(1, hits - len(resources))]
                     resources = [{**r, "snippet": excerpt(r["snippet"], snippet_cap)} for r in resources]
@@ -383,7 +388,7 @@ class Advisor:
                 if not resource:
                     names = ", ".join(r.name for r in shelf.resources[:50]) or "none yet"
                     return {"error": f"No resource matching {ref!r}. The user's resources: {names}."}
-                note = shelf.note(resource)
+                note = shelf.expand(resource.body)
                 # The local model: the note may take all the room, or half of it beside a file.
                 room = source_cap // 2 if source_cap is not None and resource.file else source_cap
                 if room is not None and len(note) > room:
@@ -400,6 +405,7 @@ class Advisor:
                 if not slug:
                     return {"error": f"No person matching {ref!r}."}
                 record, text = self.store.get_source(slug, str(args.get("source_id", "")))
+                text = Shelf(self.store).expand(text)
                 if source_cap is not None and len(text) > source_cap:
                     text = text[:source_cap].rstrip() + "\n…(the rest of this source was cut to fit the local model)"
                 about = self.sources_about(slug)

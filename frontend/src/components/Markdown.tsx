@@ -12,7 +12,7 @@ interface Props {
   slug?: string;
   sources?: Map<string, SourceRecord>;
   onCite?: (sourceId: string) => void;
-  /** Where the text's [[links]] lead (a resource's note). Such a text cites no sources, so [s1] stays as written. */
+  /** Where the text's [[links]] lead. Without it, they stay as written. */
   links?: NoteLink[];
   className?: string;
 }
@@ -26,20 +26,23 @@ const RESOURCE_LINK_RE = /^\/resources\/[^/?#]+$/;
 // [s3] or [s1, s4] -> one link per id, rendered as citation chips.
 const CITE_RE = /\[\s*(s\d+(?:\s*[,;]\s*s\d+)*)\s*\]/gi;
 
-function prepare(text: string): string {
-  return text.replace(CITE_RE, (_m, ids: string) =>
-    ids
+function prepare(text: string, links: NoteLink[] = []): string {
+  const named = new Set(links.filter((l) => l.to).map((l) => l.target));
+  return text.replace(CITE_RE, (cite, ids: string, at: number) => {
+    if (named.has(ids) && text[at - 1] === "[") return cite; // [[S3]]: something is called that
+    return ids
       .split(/[,;]/)
       .map((raw) => {
         const id = raw.trim().toLowerCase();
         return `[${id}](#cite-${id})`;
       })
-      .join(" "),
-  );
+      .join(" ");
+  });
 }
 
 export function Markdown({ text, slug, sources, onCite, links, className }: Props) {
-  const prepared = useMemo(() => (links ? text : prepare(text)), [text, links]);
+  // A resource's note (no person) cites no sources: its [s1] stays as written.
+  const prepared = useMemo(() => (links && !slug ? text : prepare(text, links)), [text, links, slug]);
 
   const components = useMemo<Components>(
     () => ({
