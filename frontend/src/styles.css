@@ -2154,6 +2154,25 @@ a.side-status:hover {
   background: var(--muted);
 }
 
+.voice-path {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 400;
+}
+
+.voice-path-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.voice-path code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .voice-error {
   margin: 0;
 }
@@ -4215,7 +4234,8 @@ button.follow:hover {
 }
 
 .qs-trigger kbd,
-.qs-panel kbd {
+.qs-panel kbd,
+.voice-path kbd {
   font-family: var(--mono);
   font-size: 11px;
   line-height: 1.5;

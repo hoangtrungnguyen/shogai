@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AUDIO_ACCEPT, formatDuration } from "../util";
+import { AUDIO_ACCEPT, copyText, formatDuration } from "../util";
 import { fixWebmDuration } from "../webmDuration";
 import { Icon } from "./Icon";
 
@@ -12,6 +12,10 @@ const STATUS = {
   paused: "Paused",
   saving: "Saving…",
 };
+
+/** Where the Voice Memos app keeps its recordings on a Mac (synced from the iPhone too); Finder hides ~/Library. */
+const VOICE_MEMOS_PATH = "~/Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings";
+const IS_MAC = /Macintosh/.test(navigator.userAgent);
 
 type Phase = "idle" | keyof typeof STATUS;
 
@@ -67,6 +71,31 @@ function end(t: Take, discard: boolean) {
   t.discard ||= discard;
   if (t.recorder && t.recorder.state !== "inactive") t.recorder.stop(); // fires onstop -> save()
   release(t);
+}
+
+/** The Voice Memos folder, to paste into the file dialog's Go to Folder. */
+function VoiceMemosPath() {
+  const [copied, setCopied] = useState(false);
+
+  async function copyPath() {
+    if (!(await copyText(VOICE_MEMOS_PATH))) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  }
+
+  return (
+    <div className="voice-path muted small">
+      <span>
+        From the Voice Memos app: copy this path, click <em>Upload a recording</em>, then press <kbd>⇧⌘G</kbd> and paste it.
+      </span>
+      <div className="voice-path-row">
+        <code>{VOICE_MEMOS_PATH}</code>
+        <button type="button" className="btn ghost small" onClick={() => void copyPath()}>
+          <Icon name={copied ? "check" : "copy"} size={14} /> {copied ? "Copied" : "Copy path"}
+        </button>
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -303,6 +332,7 @@ export function VoiceRecorder({
           )}
         </div>
       )}
+      {IS_MAC && phase === "idle" && <VoiceMemosPath />}
       {error && <p className="warn small voice-error">{error}</p>}
     </div>
   );

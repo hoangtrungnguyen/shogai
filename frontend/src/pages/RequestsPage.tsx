@@ -6,7 +6,7 @@ import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { useInbox } from "../state";
 import type { InfoRequest, RelayInfo, RelayKey, RequestCounts, RequestStatus } from "../types";
-import { timeAgo } from "../util";
+import { copyText, timeAgo } from "../util";
 
 type Filter = RequestStatus | "all";
 type Busy = "send" | "decline" | "draft" | null;
@@ -28,16 +28,6 @@ const maskKey = (key: string) => (key.length > 16 ? `${key.slice(0, 8)}…${key.
 /** Opens the relay's page with the key filled in (the key stays in the link's #fragment, never sent to a server). */
 const keyLink = (server: string, key: string) => `${server}/#key=${encodeURIComponent(key)}`;
 
-async function copy(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    window.prompt("Copy:", text);
-    return false;
-  }
-}
-
 /* ------------------------------------------------------------------ relay */
 
 function KeyRow({ server, entry, fresh, onRevoke }: { server: string; entry: RelayKey; fresh: boolean; onRevoke: () => void }) {
@@ -45,7 +35,7 @@ function KeyRow({ server, entry, fresh, onRevoke }: { server: string; entry: Rel
   const [shown, setShown] = useState(fresh);
 
   async function copyIt(what: "link" | "key") {
-    if (await copy(what === "link" ? keyLink(server, entry.key) : entry.key)) {
+    if (await copyText(what === "link" ? keyLink(server, entry.key) : entry.key)) {
       setCopied(what);
       window.setTimeout(() => setCopied(null), 1500);
     }
