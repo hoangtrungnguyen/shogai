@@ -395,9 +395,11 @@ signed with a key they know; `Shogai.app` at the top of the DMG; the bundle id `
 it, a DMG made as the release's is, and a throwaway key: *Restart now*, quitting, and a version that can't start (it
 goes back without asking there, as nobody can answer). macOS logged no permission request for the disk image or for the
 exchange of the apps. The refusals (wrong key, altered file, wrong version, broken signature, cut connection) are in
-`backend/tests/test_updates.py`.
-**Not checked yet:** a copy downloaded in a browser, allowed with Open Anyway and updated in `/Applications`
-([e2e-checklist.md](e2e-checklist.md), section R).
+`backend/tests/test_updates.py`. The same day the release gate's app was also updated in its own window, with the real
+key and a stand-in for GitHub: stopping and continuing the download, losing the connection, jobs that still run, *What's
+new*, and *Go Back* ([e2e-checklist.md](e2e-checklist.md), section R).
+**Not checked yet:** a copy downloaded in a browser, allowed with Open Anyway and updated in `/Applications`, from one
+real GitHub release to the next (R11).
 
 **Known limit:** macOS remembers the microphone permission for one exact build of an app signed ad hoc, so it asks
 again after each update, when the user next records. A Developer ID ends that.

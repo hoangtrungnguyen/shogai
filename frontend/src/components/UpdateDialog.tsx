@@ -1,7 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useState } from "react";
 import { api } from "../api";
-import { mb } from "../download";
 import { useJobs } from "../state";
 import type { UpdateInfo, UpdateOffer } from "../types";
 import { downloadLabel, inProgress, progressLabel, updatePercent } from "../updates";
@@ -27,6 +26,18 @@ function Notes({ notes, page }: { notes: string | null; page: string | null }) {
   );
 }
 
+function Ok() {
+  return (
+    <div className="update-actions">
+      <Dialog.Close asChild>
+        <button type="button" className="btn primary">
+          OK
+        </button>
+      </Dialog.Close>
+    </div>
+  );
+}
+
 /** What to do about the newer version, by phase: download it, wait, restart, or install it by hand. */
 function Steps({ info, offer }: { info: UpdateInfo; offer: UpdateOffer }) {
   const { act, busy } = useUpdate();
@@ -41,7 +52,14 @@ function Steps({ info, offer }: { info: UpdateInfo; offer: UpdateOffer }) {
     </Dialog.Close>
   );
 
-  if (offer.problem) return <p className="banner small">{offer.problem}</p>;
+  if (offer.problem) {
+    return (
+      <>
+        <p className="banner small">{offer.problem}</p>
+        <Ok />
+      </>
+    );
+  }
   if (inProgress(info)) {
     const percent = info.phase === "preparing" ? 100 : updatePercent(info);
     return (
@@ -125,7 +143,7 @@ function Steps({ info, offer }: { info: UpdateInfo; offer: UpdateOffer }) {
           disabled={busy}
           onClick={() => void act(() => api.downloadUpdate(offer.version))}
         >
-          <Icon name="consume" size={16} /> {downloadLabel(info)} ({mb(offer.size)})
+          <Icon name="consume" size={16} /> {downloadLabel(info)}
         </button>
         {later}
       </div>
@@ -174,13 +192,7 @@ export function UpdateDialog() {
           ) : (
             <>
               {dialog === "update" && !busy && !error && <p>{info.version} is the newest version.</p>}
-              <div className="update-actions">
-                <Dialog.Close asChild>
-                  <button type="button" className="btn primary">
-                    OK
-                  </button>
-                </Dialog.Close>
-              </div>
+              <Ok />
             </>
           )}
         </Dialog.Content>
