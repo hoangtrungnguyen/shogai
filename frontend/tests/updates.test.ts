@@ -56,9 +56,10 @@ describe("the download", () => {
   });
 
   it("starts, continues or is tried again", () => {
-    assert.equal(downloadLabel(info({})), "Download the update");
-    assert.equal(downloadLabel(info({ done_bytes: 10 })), "Continue the download");
-    assert.equal(downloadLabel(info({ phase: "failed", done_bytes: 10 })), "Try again");
+    assert.equal(downloadLabel(info({})), "Download the update (62 MB)");
+    assert.equal(downloadLabel(info({ done_bytes: 12_000_000 })), "Continue the download (50 MB left)");
+    assert.equal(downloadLabel(info({ phase: "failed", done_bytes: 12_000_000 })), "Try again (50 MB left)");
+    assert.equal(downloadLabel(info({ phase: "failed" })), "Try again (62 MB)"); // a damaged download is deleted
   });
 });
 

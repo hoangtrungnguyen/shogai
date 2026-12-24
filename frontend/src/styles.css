@@ -5949,6 +5949,10 @@ mark.hl {
   }
 }
 
+.update-dialog:focus-visible {
+  outline: none; /* it has the focus itself when the button that had it is gone, as after "Looking for a new version…" */
+}
+
 .update-dialog p {
   margin: 0;
 }

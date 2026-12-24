@@ -39,10 +39,12 @@ export function updateButton(info: UpdateInfo | undefined): { label: string; dia
   return undefined;
 }
 
-/** The button that starts, or continues, the download. */
+/** The button that starts, or continues, the download, with how much there is to fetch. */
 export function downloadLabel(info: UpdateInfo): string {
-  if (info.phase === "failed") return "Try again";
-  return info.done_bytes > 0 ? "Continue the download" : "Download the update";
+  const size = info.offer?.size ?? 0;
+  const toFetch = info.done_bytes > 0 ? `${mb(size - info.done_bytes)} left` : mb(size);
+  if (info.phase === "failed") return `Try again (${toFetch})`;
+  return `${info.done_bytes > 0 ? "Continue the download" : "Download the update"} (${toFetch})`;
 }
 
 /** Why Shōgai doesn't look for updates, for the menu's Check for Updates…. */
