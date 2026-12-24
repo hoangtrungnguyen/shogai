@@ -52,6 +52,7 @@ from .public import (
     draft_reply,
     public_router,
 )
+from .public_ask import PublicAsk
 from .relay import Relay, RelayError
 from .store import InvalidValue, NotFound, Person, Store, StoreError, atomic_write, now_iso, safe_filename, slugify
 from .synthesis import Synthesizer
@@ -240,9 +241,11 @@ def create_app(
 
     # The public listener: your public notes, read-only, on a port of its own. Requests come through the relay.
     # With the public profile off (SHOGAI_PUBLIC_PROFILE=off, as the Mac app sets it) it never starts.
+    # `ask` lets visitors ask an AI that reads those notes and nothing else (SHOGAI_PUBLIC_ASK, off by default).
+    ask = PublicAsk(settings, folder, gem) if settings.public_profile and settings.public_ask else None
     public_server = None
     if settings.public_profile and settings.public_port:
-        public_app = create_public_app(settings, folder=folder, relay_url=relay_url)
+        public_app = create_public_app(settings, folder=folder, relay_url=relay_url, ask=ask)
         public_server = PublicServer(public_app, settings.public_host, settings.public_port, settings.public_url)
 
     @asynccontextmanager
@@ -804,7 +807,7 @@ def create_app(
     public_only = [Depends(public_profile_on)]
 
     # The public routes also live here, so the public page can be tried on localhost (/ask.html).
-    app.include_router(public_router(folder, relay_url), dependencies=public_only)
+    app.include_router(public_router(folder, relay_url, ask), dependencies=public_only)
 
     @app.get("/llms.txt", include_in_schema=False, dependencies=public_only)
     def llms_txt():
@@ -820,6 +823,7 @@ def create_app(
             "folder": str(folder.root),
             "files": [f.summary() for f in folder.files(include_drafts=True)],
             "public": public,
+            "ask": ask.status() if ask else None,  # questions visitors asked the AI today
         }
 
     @app.get("/api/me/files/{path:path}", dependencies=public_only)

@@ -19,6 +19,8 @@ Gemini turns each input into a cited source note and merges them into one Markdo
   in the keychain; the local model is downloaded on first launch (setup screen, retry on the Models page) into
   `…/Shogai/models` via `scripts/local-llm.sh download`. Built by `scripts/macos-native.sh`; see docs/macos-packaging.md.
 - `data/` — the Markdown database. Port 8000 has no login and holds all personal data; only 8001 (public page) may be exposed.
+  With `SHOGAI_PUBLIC_ASK=on` (off by default) visitors there can ask an AI: `backend/shogai/public_ask.py` gives the
+  model `data/public/` and no tools, within daily limits (counted in `data/public-ask.json`). Never give it anything else.
 
 ## Start
 

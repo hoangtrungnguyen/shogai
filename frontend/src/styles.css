@@ -4069,6 +4069,26 @@ button.follow:hover {
   margin: 0 0 16px;
 }
 
+.ask-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ask-card .ask-state {
+  margin: 14px 0 0;
+}
+
+.ask-card > p.ask-answer {
+  margin: 14px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ask-card > p.ask-about {
+  margin: 14px 0 0;
+}
+
 .ask-card .field em {
   font-style: normal;
   font-weight: 400;
@@ -4179,6 +4199,11 @@ button.follow:hover {
   .me-files,
   .visitor-side {
     position: static;
+  }
+
+  /* On a phone the question box comes before the notes, not after the last one. */
+  .visitor-side.with-ask {
+    order: -1;
   }
 
   .visitor {

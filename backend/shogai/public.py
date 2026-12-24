@@ -9,14 +9,16 @@ Everything in the public folder is public, except files and folders whose name s
 (``.obsidian/``, temp files) and files with ``draft: true`` in their frontmatter.
 
 The public listener (``create_public_app``, port 8001 by default) only serves the public folder
-(``public_router``): it is read-only. Requests come only through your Shōgai Relay, from people you gave
-a key (see relay.py); they wait in data/requests/ until you reply, and nothing is answered automatically.
+(``public_router``): it is read-only. With SHOGAI_PUBLIC_ASK on, visitors can also ask an AI that reads the public
+folder and nothing else (public_ask.py). Requests come only through your Shōgai Relay, from people you gave
+a key (see relay.py); they wait in data/requests/ until you reply, and nothing there is answered automatically.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import re
@@ -31,9 +33,9 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 import uvicorn
 import yaml
-from fastapi import APIRouter, FastAPI, Query, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import VERSION, Settings, load_settings
@@ -42,6 +44,7 @@ from .store import NotFound, StoreError, atomic_write, now_iso, split_frontmatte
 
 if TYPE_CHECKING:  # pragma: no cover
     from .gemini import GeminiService
+    from .public_ask import PublicAsk
 
 log = logging.getLogger("shogai")
 server_log = logging.getLogger("uvicorn.error")  # printed at INFO next to uvicorn's own lines
@@ -51,6 +54,7 @@ FAQ_FILE = "faq.md"  # replies you choose to publish are appended here
 REQUESTS_DIR = "requests"
 MAX_FILE_CHARS = 1_000_000
 MAX_CONTEXT_CHARS = 200_000  # public notes sent to Gemini when drafting a reply
+MAX_ASK_BYTES = 8_000  # the body of a visitor's question: its 500 characters fit several times over
 REQUEST_STATUSES = ("pending", "replied", "declined")
 REQUEST_NOTE = "_A request sent to you through your Shōgai Relay. Reply to it in Shōgai → Requests._"
 
@@ -534,8 +538,29 @@ async def draft_reply(gem: "GeminiService", settings: Settings, folder: PublicFo
 
 # ------------------------------------------------------------------ API
 
-def public_router(folder: PublicFolder, relay_url: Callable[[], str | None] = lambda: None) -> APIRouter:
-    """The only routes the public listener has: read the public notes. Requests go through the relay."""
+async def _read_question(request: Request) -> str:
+    """The question in a visitor's ``{"question": …}``. Only JSON is accepted: another website can't make its
+    visitors' browsers send that here."""
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        raise HTTPException(415, 'Send JSON: {"question": "…"}')
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_ASK_BYTES:
+            raise HTTPException(413, "This question is too long.")
+    try:
+        question = json.loads(body)["question"]
+    except (ValueError, KeyError, TypeError):
+        question = None
+    if not isinstance(question, str):
+        raise HTTPException(400, 'Send JSON: {"question": "…"}')
+    return clean_text(question)
+
+
+def public_router(folder: PublicFolder, relay_url: Callable[[], str | None] = lambda: None,
+                  ask: "PublicAsk | None" = None) -> APIRouter:
+    """The only routes the public listener has: read the public notes and, with ``ask``, ask an AI about them.
+    Requests go through the relay."""
     router = APIRouter(prefix="/api/public", tags=["public"])
 
     @router.get("", summary="The owner, the list of public notes, and where to ask them")
@@ -544,6 +569,7 @@ def public_router(folder: PublicFolder, relay_url: Callable[[], str | None] = la
             "owner": folder.owner(),
             "files": [f.to_dict() if full else f.summary() for f in folder.files()],
             "relay": relay_url(),  # with a key from the owner, ask them there
+            "ask": ask.info() if ask else None,  # the AI answers questions, within these limits
         }
 
     @router.get("/files/{path:path}", summary="One public note")
@@ -558,6 +584,24 @@ def public_router(folder: PublicFolder, relay_url: Callable[[], str | None] = la
     def public_search(q: str = Query("", max_length=200)):
         return {"query": q, "results": folder.search(q)}
 
+    if ask:
+        from .public_ask import AskError  # loads the AI clients: only needed on this path
+
+        body = {"required": True, "content": {"application/json": {"schema": {
+            "type": "object", "required": ["question"], "properties": {"question": {"type": "string"}}}}}}
+
+        @router.post("/ask", summary="Ask an AI that has read the public notes; the answer is streamed as plain text",
+                     response_class=PlainTextResponse, openapi_extra={"requestBody": body})
+        async def public_ask(request: Request):
+            question = await _read_question(request)
+            try:
+                # Behind a proxy or tunnel on this machine, uvicorn puts the visitor's own address in request.client.
+                answer, left = await ask.answer(question, request.client.host if request.client else "")
+            except AskError as exc:
+                raise HTTPException(exc.status, str(exc)) from exc
+            return StreamingResponse(answer, media_type="text/plain",
+                                     headers={"X-Questions-Left": str(left), "Cache-Control": "no-store"})
+
     return router
 
 
@@ -566,8 +610,10 @@ def create_public_app(
     *,
     folder: PublicFolder | None = None,
     relay_url: Callable[[], str | None] = lambda: None,
+    ask: "PublicAsk | None" = None,
 ) -> FastAPI:
-    """The app behind the public listener: your public notes (read-only) and nothing else.
+    """The app behind the public listener: your public notes (read-only), questions to an AI about them when
+    SHOGAI_PUBLIC_ASK is on, and nothing else.
 
     Run on its own with ``uvicorn --factory shogai.public:create_public_app`` if you prefer a separate
     process; by default the main app serves it on SHOGAI_PUBLIC_PORT.
@@ -575,6 +621,11 @@ def create_public_app(
     settings = settings or load_settings()
     trash = settings.data_dir / ".trash"
     folder = folder or PublicFolder(settings.public_root, trash)
+    if ask is None and settings.public_ask:  # on its own, without the main app
+        from .gemini import GeminiService
+        from .public_ask import PublicAsk
+
+        ask = PublicAsk(settings, folder, GeminiService(settings))
 
     app = FastAPI(
         title="Public notes",
@@ -602,7 +653,7 @@ def create_public_app(
     async def _store_error(_: Request, exc: StoreError):
         return JSONResponse({"detail": str(exc)}, status_code=400)
 
-    app.include_router(public_router(folder, relay_url))
+    app.include_router(public_router(folder, relay_url, ask))
 
     @app.get("/llms.txt", include_in_schema=False)
     def llms_txt():
@@ -684,7 +735,7 @@ class PublicServer:
         self.server = _EmbeddedServer(config)
         self.error = None
         self.task = asyncio.create_task(self._serve(sock))
-        server_log.info("Public page on %s (your public notes only, read-only)", self.local_url)
+        server_log.info("Public page on %s (your public notes only)", self.local_url)
         return True
 
     async def _serve(self, sock: socket.socket) -> None:
