@@ -23,6 +23,9 @@ practical details: diet and allergies, communication preferences (e.g. hates pho
 voice memos), birthdays and anniversaries, habits and routines, pet peeves, plans and promises, \
 recurring topics, sensitivities, recent life events, people who matter to them.
 - If the source does not concern the subject, set about_subject=false and leave observations empty.
+- [[Name]] or [[target|text]] in the source or the user's note is a link the user made, to a person or to something \
+they saved (a book, a place…). Copy it character for character, double brackets included, into the statement that \
+mentions it: "[[Rosalind]] lent her [[Slow Reading]]". Never translate it, and never make up a [[link]] yourself.
 - Write every text field in {language}.
 """
 
@@ -145,6 +148,9 @@ brackets, e.g. [s3] or [s1, s4]. Keep existing citations exactly as they are.
 - Be concise: short bullets, bold lead-ins where helpful, no filler. Merge duplicates.
 - Sensitive information (health, religion, sexuality, politics, finances) only if explicitly stated \
 in a source; keep it factual and brief.
+- [[Name]] and [[target|text]] in the current profile or a source are the user's links to other people and to things \
+they saved. Keep them character for character, double brackets included, where the profile says what they belong to; \
+the citation follows as usual: "Reads [[Slow Reading]] [s2]". Never make up a [[link]] yourself.
 - Academic sources: summarise the paper in one line, the fact-check verdicts, and how cautiously it \
 applies to {name}. Never present population-level findings as facts about {name}.
 - Photos: a "Photo details" section holds when, where and on which device the photo was taken, read \
@@ -324,7 +330,8 @@ the new note's id in the profile.
 - Edit with replace_in_profile / replace_in_source. old_text must be copied character for character from \
 the current file and occur exactly once — include a few surrounding words when needed. Files change after \
 every edit: read them again (read_profile / read_source) before a further edit to the same place. Keep \
-edits minimal: change only what is wrong, keep the structure, language, tone and citations. Make independent edits together, as several tool calls in one turn, rather than one per turn.
+edits minimal: change only what is wrong, keep the structure, language, tone, citations and [[links]] (the user's \
+links to other people and to things they saved). Make independent edits together, as several tool calls in one turn, rather than one per turn.
 - remove_source only when the user wants a source dropped (e.g. it is not about {name}, or a duplicate); \
 then also remove or re-cite the profile claims that rested only on it.
 - After editing, say briefly what you changed (which file, before → after). Never claim a change you did \

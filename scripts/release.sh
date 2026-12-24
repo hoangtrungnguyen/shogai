@@ -41,6 +41,9 @@ fi
 node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' \
   2> /dev/null || die "Node 22.18 or later is needed (found $(node --version 2> /dev/null || echo none)): the UI tests run .ts files."
 [ -d "$ROOT/frontend/node_modules" ] || die "The UI's dependencies are missing: (cd frontend && npm ci)"
+# Without a key in it the app could never update itself, and scripts/publish-release.sh refuses it.
+grep -q '^[^#]' "$ROOT/backend/shogai/update_keys.txt" || [ "$ALLOW_DIRTY" = 1 ] \
+  || die "The app has no update key yet: ./scripts/update-key.sh create, then commit backend/shogai/update_keys.txt."
 
 mkdir -p "$ROOT/build"
 : > "$LOG"

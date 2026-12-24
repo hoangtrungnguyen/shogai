@@ -193,6 +193,25 @@ was sent the next launch asked at 2 minutes and got no form (shown twice this we
 | Q6 | Settings ▸ **Delete what I've sent**, OK in the sheet | "Deleted N items from the feedback service."; the admin page no longer has them | | |
 | Q7 | Keep using the app over a few days | The quick form comes by itself about 2 minutes after some launches: at most twice a week, never twice in a day | | |
 
+### R. Updates (from the release after 0.3.3)
+
+Needs two releases that trust the same update key: install the older one, as in A and B, then publish the newer one.
+`./scripts/macos-app.sh check` does R2, R4, R6 and R9 with a stand-in for GitHub, but not with a copy that came through a
+browser and Open Anyway, and nobody sees the window.
+
+| # | Step | Expected | Result | Seen |
+|---|---|---|---|---|
+| R1 | Open the older version, installed in `/Applications` through Safari and Open Anyway; wait a minute | *Update to …* in the sidebar, by itself | | |
+| R2 | Click it, then **Download the update** | What's new, as in the release's notes; progress; then **Restart now**. macOS asks nothing (no "files on a removable volume") | | |
+| R3 | **Stop** during the download, then **Continue the download** | It goes on from where it was | | |
+| R4 | **Restart now** | The app closes and opens again within seconds as the new version, without Open Anyway and without "prevented from modifying apps"; the people and chats are all there; the sidebar has *What's new in …* | | |
+| R5 | Record a voice memo | macOS asks for the microphone once more (known limit), then it records | | |
+| R6 | From the older version again: download, **Later**, Cmd+Q, open the app | It is the new version | | |
+| R7 | Shōgai ▸ Check for Updates… on the newest version; again with Wi-Fi off | "Shōgai is up to date"; "GitHub could not be reached…" | | |
+| R8 | In a standard account, with the app installed by an administrator: update | "Your account on this Mac may not change the folder Shōgai is in", and the steps to install by hand work | | |
+| R9 | Put a version that can't start in `updates/ready` as `check_update` in `scripts/macos-app.sh` does, then **Restart now** or quit and open | "Shōgai … did not start"; **Go Back** opens the older version with the same data | | |
+| R10 | Settings ▸ Updates ▸ the switch off, open the app the next day | "Last checked" stays as it was | | |
+
 ## Known issues
 
 Found in the v0.3.1 run. Fixed in the branch that adds this file, unless it says otherwise; the published v0.3.1

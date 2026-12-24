@@ -5,6 +5,8 @@ import { FeedbackExplainer } from "../components/ConsentDialog";
 import { Icon } from "../components/Icon";
 import { useFeedback } from "../feedbackState";
 import { usePeople } from "../state";
+import { updateButton, updatesOff } from "../updates";
+import { useUpdate } from "../updateState";
 
 function when(iso: string | null): string {
   if (!iso) return "never";
@@ -12,8 +14,73 @@ function when(iso: string | null): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-/** Settings: for now, feedback. Its switch, what it sends, this install's id, the quick form on demand, and a way to
- *  delete what was sent (TSK-009.10). */
+/** The Mac app's updates: look for a new version once a day or now, and the way to the dialog that installs one. */
+function UpdateSettings() {
+  const { health } = usePeople();
+  const { info, act, busy, error, dialog, show } = useUpdate();
+  const [checked, setChecked] = useState(false);
+  const button = updateButton(info);
+
+  const check = async () => {
+    setChecked(false);
+    setChecked(await act(api.checkForUpdate));
+  };
+  return (
+    <section className="card settings-section">
+      <h2>Updates</h2>
+      {!health?.updates ? (
+        <p className="muted">{updatesOff(health?.offline)}</p>
+      ) : !info ? (
+        <p className="muted">Loading…</p>
+      ) : (
+        <>
+          <label className="settings-switch">
+            <Switch.Root
+              className="switch"
+              checked={info.auto}
+              disabled={busy}
+              onCheckedChange={(auto) => void act(() => api.setUpdateAuto(auto))}
+            >
+              <Switch.Thumb className="switch-thumb" />
+            </Switch.Root>
+            <span>Look for a new version once a day</span>
+          </label>
+          <p className="muted">
+            Shōgai asks GitHub, where it is published, which version is the newest. It sends nothing about you or your
+            notes, and downloads nothing until you say so.
+          </p>
+          <dl className="settings-facts">
+            <dt>This version</dt>
+            <dd>{info.version}</dd>
+            <dt>Last checked</dt>
+            <dd>{when(info.checked_at)}</dd>
+          </dl>
+          {info.offer?.problem && <p className="banner small">{info.offer.problem}</p>}
+          <div className="settings-actions">
+            {info.offer && button && (
+              <button type="button" className="btn primary" onClick={() => show("update")}>
+                <Icon name="refresh" size={16} /> {button.label}
+              </button>
+            )}
+            <button type="button" className="btn" disabled={busy} onClick={() => void check()}>
+              <Icon name="search" size={16} /> Check now
+            </button>
+            {info.notes && (
+              <button type="button" className="btn ghost" onClick={() => show("news")}>
+                What's new in {info.version}
+              </button>
+            )}
+          </div>
+          {checked && !info.offer && <p className="banner small">{info.version} is the newest version.</p>}
+          {error && !dialog && <p className="banner error small">{error}</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Settings: the Mac app's updates, and feedback. Feedback's switch, what it sends, this install's id, the quick form
+ *  on demand, and a way to delete what was sent (TSK-009.10). */
 export function SettingsPage() {
   const { health } = usePeople();
   const { info, setConsent, openForm, refresh } = useFeedback();
@@ -53,9 +120,11 @@ export function SettingsPage() {
       <header className="page-head">
         <div>
           <h1>Settings</h1>
-          <p className="sub">Choices about this app, saved in your data folder.</p>
+          <p className="sub">Choices about this app.</p>
         </div>
       </header>
+
+      {health?.desktop && <UpdateSettings />}
 
       <section className="card settings-section">
         <h2>Feedback</h2>

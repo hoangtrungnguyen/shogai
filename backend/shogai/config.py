@@ -97,8 +97,14 @@ def _read_version() -> str:
 DEFAULT_FEEDBACK_URL = "https://shogai-feedback-858028414121.asia-southeast1.run.app"
 
 
-def _feedback_url() -> str | None:
-    value = _env("SHOGAI_FEEDBACK_URL", DEFAULT_FEEDBACK_URL)
+# Where the macOS app looks for a newer version (shogai/updates.py): a file signed by the developer, beside the DMG of
+# the latest GitHub release (scripts/publish-release.sh). SHOGAI_UPDATE_URL overrides it; "off" removes the feature.
+DEFAULT_UPDATE_URL = "https://github.com/hoangtrungnguyen/shogai/releases/latest/download/update.json"
+
+
+def _service_url(name: str, default: str) -> str | None:
+    """The address of a service of the developer's, or None when the variable says "off"."""
+    value = _env(name, default)
     if value.lower() in {"off", "0", "false", "no", "none"}:
         return None
     return value.rstrip("/") or None
@@ -166,6 +172,10 @@ class Settings:
     backup_dir: Path | None = None  # SHOGAI_BACKUP_PATH; None means backups/ beside the data folder's project
     # SHOGAI_FEEDBACK_URL: the feedback service; None (or offline mode) turns the quick form and usage counts off.
     feedback_url: str | None = None
+    # SHOGAI_UPDATE_URL: where the macOS app looks for a newer version; None turns updates off. SHOGAI_UPDATES_DIR (set
+    # by the app): where it keeps the download; None means updates/ beside the data folder.
+    update_url: str | None = None
+    updates_dir: Path | None = None
 
     def with_overrides(self, **kwargs) -> "Settings":
         return replace(self, **kwargs)
@@ -262,7 +272,9 @@ def load_settings() -> Settings:
         desktop=_env_bool("SHOGAI_DESKTOP", False),
         local_autostart=_env("SHOGAI_LOCAL_LLM_AUTOSTART", "auto").lower(),
         backup_dir=_resolve_dir(backups) if (backups := _env("SHOGAI_BACKUP_PATH", "")) else None,
-        feedback_url=_feedback_url(),
+        feedback_url=_service_url("SHOGAI_FEEDBACK_URL", DEFAULT_FEEDBACK_URL),
+        update_url=_service_url("SHOGAI_UPDATE_URL", DEFAULT_UPDATE_URL),
+        updates_dir=_resolve_dir(updates) if (updates := _env("SHOGAI_UPDATES_DIR", "")) else None,
         brave_search_key=os.environ.get("BRAVE_SEARCH_API_KEY", "").strip() or None,
         tavily_key=os.environ.get("TAVILY_API_KEY", "").strip() or None,
         searxng_url=os.environ.get("SHOGAI_SEARXNG_URL", "").strip() or None,

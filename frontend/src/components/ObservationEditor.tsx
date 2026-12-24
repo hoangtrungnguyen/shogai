@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, streamReview } from "../api";
 import {
   blankObservation,
@@ -13,8 +13,10 @@ import {
 } from "../observations";
 import { usePeople } from "../state";
 import type { Correction, SourceObservations } from "../types";
+import { unlinked } from "../wikiLinks";
 import { ChangeCard } from "./ChangeCard";
 import { Icon } from "./Icon";
+import { LinkTextarea } from "./LinkTextarea";
 import { Markdown } from "./Markdown";
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -52,6 +54,7 @@ function ObservationForm({
   const [o, setO] = useState(value);
   const set = <K extends keyof Observation>(key: K, v: Observation[K]) => setO((cur) => ({ ...cur, [key]: v }));
   const custom = !(o.category in CATEGORY_LABELS);
+  const statementId = useId();
   return (
     <form
       className="obs-form"
@@ -67,19 +70,22 @@ function ObservationForm({
         }
       }}
     >
-      <label className="field">
-        <span>Statement</span>
-        <textarea
+      <div className="field">
+        <span>
+          <label htmlFor={statementId}>Statement</label>
+        </span>
+        <LinkTextarea
+          id={statementId}
           rows={2}
           autoFocus
           value={o.statement}
-          placeholder="One fact about them, as a full sentence"
-          onChange={(e) => set("statement", e.target.value)}
+          placeholder="One fact about them, as a full sentence. Type [[ to link to someone or a resource."
+          onChange={(text) => set("statement", text)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
           }}
         />
-      </label>
+      </div>
       <label className="field">
         <span>Evidence</span>
         <input
@@ -175,6 +181,7 @@ export function ObservationEditor({
 
   useEffect(() => {
     setData(undefined);
+    setRows([]);
     setRun(null);
     void load();
   }, [load]);
@@ -317,8 +324,8 @@ export function ObservationEditor({
                     {r.obs.sensitive && <span title="Sensitive">🔒</span>}
                     {edited && <span className="obs-flag">{original ? "edited" : "new"}</span>}
                   </span>
-                  <span className="obs-statement">{r.obs.statement}</span>
-                  {r.obs.evidence && <span className="obs-evidence">Evidence: {r.obs.evidence}</span>}
+                  <span className="obs-statement">{unlinked(r.obs.statement)}</span>
+                  {r.obs.evidence && <span className="obs-evidence">Evidence: {unlinked(r.obs.evidence)}</span>}
                 </button>
                 <span className="obs-row-actions">
                   <button
@@ -354,7 +361,7 @@ export function ObservationEditor({
         <ul className="obs-removed">
           {diff.removed.map((o, i) => (
             <li key={i}>
-              <del>{o.statement}</del>
+              <del>{unlinked(o.statement)}</del>
               <button
                 type="button"
                 className="link-btn small"
