@@ -124,7 +124,11 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 - When a sender's typed name matches someone in your circle, the question shows that person, marked *not verified*:
   the key tells you more about who sent it.
 
-**Settings** (`/settings`): feedback, opt-in
+**Settings** (`/settings`): updates of the Mac app, and feedback, opt-in
+- **Updates** (Mac app only): once a day the app asks GitHub for the newest version; a switch turns that off, *Check now*
+  or Shōgai ▸ Check for Updates… asks right away. When there is one, *Update to …* in the sidebar shows what's new and
+  downloads it; *Restart now* installs it, or it goes in when you quit. Your data stays as it is. If the new version
+  does not start, the app offers to go back ([details](docs/macos-packaging.md#updates)).
 - On first use the app asks whether it may send feedback to its developer, with **Allow** and **Don't allow** as equal
   choices; nothing is counted or sent until you allow it. The switch on *Settings* changes your choice later.
 - With it on, a quick form (1-5 stars, a few ready-made comments, optional words) pops up in the bottom-right corner
@@ -496,8 +500,11 @@ time. The running version shows in the sidebar footer (hover it for commit and b
   `Shogai-<VERSION>-arm64.dmg` and checks the app copied out of it, then puts the DMG and its SHA256 in
   `build/release`. It is signed ad hoc until there is an Apple Developer account, so a downloaded copy opens only
   after System Settings ▸ Privacy & Security ▸ Open Anyway ([details](docs/macos-packaging.md#dmg-and-release-gate-tsk-0096)).
-  `./scripts/publish-release.sh` then publishes that DMG on the repository's Releases page as `v<VERSION>`, with
-  install notes (`--dry-run` shows what it would publish, `--draft` keeps it unpublished until you press Publish).
+  `./scripts/publish-release.sh --notes FILE` then publishes that DMG on the repository's Releases page as `v<VERSION>`,
+  with what's new from `FILE` and install notes (`--dry-run` shows what it would publish, `--draft` keeps it unpublished
+  until you press Publish). Installed apps offer it to their users within a day, if it is signed with the update key:
+  `./scripts/update-key.sh create` makes that key once, before the first release that can update itself
+  ([details](docs/macos-packaging.md#updates)).
 
 ## Configuration (`backend/.env`)
 
@@ -533,6 +540,7 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `SHOGAI_PUBLIC_PORT` | `8001` | Port of the public page; `0` turns it off |
 | `SHOGAI_PUBLIC_URL` | — | The address visitors use (your tunnel or proxy), shown on the *About me* page |
 | `SHOGAI_RELAY_POLL` | `60` | Seconds between syncs with your Shōgai Relay; `0` syncs only when you press *Sync now* |
+| `SHOGAI_UPDATE_URL` | the newest GitHub release's `update.json` | The Mac app only: where it looks for a new version; `off` removes the feature. Offline mode turns it off |
 | `SHOGAI_FEEDBACK_URL` | the developer's service | The feedback service ([feedback/](feedback/README.md)) the quick form and weekly usage counts go to once you allow it; `off` removes the feature. Offline mode turns it off |
 
 ## API
@@ -580,6 +588,13 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `POST /api/feedback/shown` | the quick form was shown (sent or closed) |
 | `POST /api/feedback/page` | `{template}`: count a page by its route template (`person`, never a path); only with consent |
 | `DELETE /api/feedback/sent` | ask the feedback service to delete everything this install sent → `{deleted}` |
+| `GET /api/update` | the Mac app's updates: `phase` (`none`, `available`, `downloading`, `preparing`, `ready`, `failed`), the newer version offered, bytes fetched, why it must be installed by hand if so (404 outside the Mac app). The routes below answer the same |
+| `PUT /api/update/auto` | `{auto}`: look for a new version once a day, or not |
+| `POST /api/update/check` | ask GitHub now; 502 when that fails |
+| `POST /api/update/download`, `DELETE …` | `{version}`: download and check it in the background / stop |
+| `POST /api/update/restart` | `{version}`: install it and open it; 409 while jobs run |
+| `POST /api/update/installer` | `{version}`: open its DMG, for an app that can't replace itself |
+| `POST /api/update/seen` | the user has seen what the last update brought |
 | `GET /api/relay` | the relay you're connected to, your keys, the last sync and its error |
 | `POST /api/relay/connect` | `{server, code}`: open an account on a relay |
 | `POST /api/relay/disconnect` | delete that account (its keys and questions) and forget the relay |
@@ -614,6 +629,10 @@ traits (health, religion, sexuality, politics…) from appearance and not to ide
 Feedback is off until you allow it. Then the app sends your quick-form answers and weekly counts of pages (by kind),
 AI jobs and model calls, with a random install id, to the developer's feedback service on Google Cloud; never your
 notes or the people in them. *Settings* turns it off and deletes what was sent.
+
+Once a day the Mac app asks GitHub which version is the newest. The request holds the app's version and nothing about
+you; *Settings* turns it off. Updates are downloaded only when you say so, and installed only if the developer's key
+signed them.
 
 Photo metadata is read on this machine. The place name comes from an offline list (GeoNames), so a photo's GPS
 position is never looked up online. The image model gets the time, device and place name; the source note keeps

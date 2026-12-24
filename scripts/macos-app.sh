@@ -14,8 +14,9 @@
 #                                     and an import backs it up and copies another one in exactly (TSK-009.4), its
 #                                     setup screen downloads the local model, resuming after a cut connection, from
 #                                     a stand-in for Hugging Face (scripts/model-mirror.py; TSK-009.5), the bundled
-#                                     HEIC decoders work, and an offline session makes no outbound connection and
-#                                     leaves no personal data in logs or caches (scripts/privacy-check.sh; TSK-009.8)
+#                                     HEIC decoders work, an offline session makes no outbound connection and
+#                                     leaves no personal data in logs or caches (scripts/privacy-check.sh; TSK-009.8),
+#                                     and it updates itself to a newer version, from a stand-in for GitHub
 #   ./scripts/macos-app.sh dmg        build, then make build/macos/Shogai-<version>-arm64.dmg (the app and a link to
 #                                     Applications, with its SHA256 beside it) and run the check on the app copied
 #                                     out of it, as dragging it to Applications does
@@ -47,7 +48,7 @@ die() { echo "$*" >&2; exit 1; }
 MODE="${1:-build}"
 case "$MODE" in
   build | check | dmg) ;;
-  -h | --help) sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h | --help) sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) die "Unknown mode '$MODE' (use: build, check, dmg)" ;;
 esac
 
@@ -313,7 +314,7 @@ not_checked() {
 }
 
 free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
-app_log() { cat "$tmp/home/Library/Logs/Shogai/shogai.log" 2> /dev/null; }
+app_log() { cat "$tmp/home/Library/Logs/Shogai/shogai.log" 2> /dev/null || true; }
 listening() { lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2> /dev/null | head -1; }
 gone() { ! kill -0 "$1" 2> /dev/null; }
 answers() { curl -fsS "$1" -o /dev/null 2> /dev/null; }
@@ -329,14 +330,16 @@ wait_until() {
 
 # start_app [VAR=value ...]: start the copied app on a free port (sets app_pid, port, base); wait until it serves.
 # Its setup screen downloads the local model if it is missing: from a mirror where nothing listens, unless VARs
-# name another (check_download), so the check never fetches 738 MB from Hugging Face.
+# name another (check_download), so the check never fetches 738 MB from Hugging Face. Nor does it look for updates on
+# GitHub (check_update has a stand-in, and sets `installed` to another copy of the app than $tmp/Shogai.app).
+installed=""
 start_app() {
   port="$(free_port)"
   base="http://127.0.0.1:$port"
   (cd "$tmp/home" && exec env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 TMPDIR="$tmp" \
     SHOGAI_DATA_DIR="$tmp/data" SHOGAI_PORT="$port" SHOGAI_RELAY_POLL=0 SHOGAI_APP_HIDDEN=1 \
-    SHOGAI_LOCAL_LLM_MIRROR=http://127.0.0.1:9 "$@" \
-    "$tmp/Shogai.app/Contents/MacOS/Shogai") > "$tmp/app-stdout.log" 2>&1 &
+    SHOGAI_LOCAL_LLM_MIRROR=http://127.0.0.1:9 SHOGAI_UPDATE_URL=off "$@" \
+    "${installed:-$tmp/Shogai.app}/Contents/MacOS/Shogai") > "$tmp/app-stdout.log" 2>&1 &
   app_pid=$!
   local start=$SECONDS
   until answers "$base/api/health"; do
@@ -349,8 +352,11 @@ start_app() {
 check() {
   local server  # tmp and app_pid stay global: the EXIT trap runs after this function returns
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/shogai-app-check.XXXXXX")"
-  trap '[ -z "${app_pid:-}" ] || kill -9 "$app_pid" 2> /dev/null; [ -z "${mirror_pid:-}" ] || kill "$mirror_pid" 2> /dev/null
+  trap 'set +e  # clean up whatever is there
+    [ -z "${app_pid:-}" ] || kill -9 "$app_pid" 2> /dev/null; [ -z "${mirror_pid:-}" ] || kill "$mirror_pid" 2> /dev/null
     [ -z "${feedback_pid:-}" ] || kill "$feedback_pid" 2> /dev/null
+    [ -z "${github_pid:-}" ] || kill "$github_pid" 2> /dev/null
+    pkill -9 -f "${tmp##*/}/installed/Shogai.app" 2> /dev/null  # macOS opened these, not this script
     sleep 2; chmod -R u+w "$tmp"; rm -rf "$tmp" ${dmg_copy:+"$dmg_copy"}' EXIT
   mkdir -p "$tmp/home" "$tmp/data"
   ditto "$APP" "$tmp/Shogai.app"  # elsewhere than where it was built: nothing may depend on build/macos
@@ -467,6 +473,7 @@ check() {
   check_native
   "$ROOT/scripts/privacy-check.sh" "$tmp/Shogai.app"  # an offline session: traffic, ports, logs (TSK-009.8)
   check_download "$own"
+  check_update
 
   [ -z "$(find "$tmp/Shogai.app" -newer "$tmp/before" -print -quit)" ] || die "Something was written into the app."
   echo "Wrote nothing into the bundle."
@@ -578,6 +585,163 @@ check_download() {
   mirror_pid=""
 }
 
+# open_app VAR=value ...: start `installed` as the Finder does (sets app_pid, port, base), so that macOS asks the app itself,
+# not the terminal this runs in, for any permission it needs: a prompt would hold the check up.
+open_app() {
+  local vars=() var
+  port="$(free_port)"
+  base="http://127.0.0.1:$port"
+  for var in HOME="$tmp/home" SHOGAI_PORT="$port" SHOGAI_RELAY_POLL=0 SHOGAI_APP_HIDDEN=1 \
+    SHOGAI_LOCAL_LLM_MIRROR=http://127.0.0.1:9 "$@"; do
+    vars+=(--env "$var")
+  done
+  open -n -g "${vars[@]}" "$installed"
+  wait_until 60 "the app opens" answers "$base/api/health"
+  app_pid="$(app_of "$port")"
+}
+
+# app_of PORT: the app whose server listens there.
+app_of() { ps -o ppid= -p "$(listening "$1")" | tr -d ' '; }
+
+# app_version APP: the version a copy of the app is.
+app_version() { tr -d '[:space:]' < "$1/Contents/Resources/app/VERSION"; }
+
+# serves VERSION: the app on $base runs that version and is ready.
+serves() { curl -fsS "$base/api/health" 2> /dev/null | grep -q "\"version\":\"$1\""; }
+
+# update_is PHASE: the update is in PHASE (available, downloading, ready, ...), as the app reports it.
+update_is() { curl -fsS "$base/api/update" | grep -q "\"phase\":\"$1\""; }
+
+# post PATH [JSON]: call the app's API.
+post() { curl -fsS -X POST "$base/api/$1" -H 'Content-Type: application/json' -d "${2:-}" -o /dev/null; }
+
+# The app updates itself (backend/shogai/updates.py, desktop/src/update.rs): a copy of it is offered this same build as
+# version 99.0.0, in a DMG as dmg() makes them, by a stand-in for GitHub on this Mac and signed with a key made here,
+# which both trust. First with Restart to update: the new version takes its place and opens by itself, with the same
+# data folder. Then by quitting: the new version is there the next time. Then with a version that can't start: the app
+# goes back to the one before.
+check_update() {
+  local sign=(uv run --quiet --project "$ROOT/backend" python "$ROOT/scripts/update-feed.py") site="$tmp/github"
+  local new="$tmp/new/Shogai.app" updates="$tmp/home/Library/Application Support/Shogai/updates" uport old_pid keys code
+  local with=(SHOGAI_DATA_DIR="$tmp/update data")
+  installed="$tmp/installed/Shogai.app"
+  mkdir -p "$site" "$tmp/new" "$tmp/installed"
+  "${sign[@]}" key create --key "$tmp/update-key" --trust "$tmp/update_keys.txt" > /dev/null
+  keys="Contents/Resources/app/backend/shogai/update_keys.txt"
+
+  ditto "$APP" "$new"
+  cp "$tmp/update_keys.txt" "$new/$keys"
+  echo 99.0.0 > "$new/Contents/Resources/app/VERSION"
+  plutil -replace CFBundleShortVersionString -string 99.0.0 "$new/Contents/Info.plist"
+  # The new version opens through Launch Services, not from here. If it did not get this check's settings, it would open
+  # this user's own data: so it starts only with them.
+  mv "$new/Contents/MacOS/Shogai" "$new/Contents/MacOS/Shogai-app"
+  cat > "$new/Contents/MacOS/Shogai" <<GUARD
+#!/bin/sh
+if [ "\$HOME" != "$tmp/home" ] || [ "\$SHOGAI_DATA_DIR" != "$tmp/update data" ]; then
+  echo "HOME=\$HOME SHOGAI_DATA_DIR=\$SHOGAI_DATA_DIR" > "$tmp/wrong-settings"
+  exit 1
+fi
+exec "\$(dirname "\$0")/Shogai-app"
+GUARD
+  chmod +x "$new/Contents/MacOS/Shogai"
+  codesign --force --sign - "$new/Contents/MacOS/Shogai-app" 2> /dev/null
+  codesign --force --sign - "$new" 2> /dev/null || die "codesign failed on the new version."
+  pack "$new" "$site/Shogai-99.0.0-arm64.dmg" "Shogai 99.0.0"
+
+  uport="$(free_port)"
+  echo "- A made-up change" > "$tmp/news.md"
+  "${sign[@]}" make --key "$tmp/update-key" --dmg "$site/Shogai-99.0.0-arm64.dmg" --app "$new" --notes "$tmp/news.md" \
+    --url "http://127.0.0.1:$uport/Shogai-99.0.0-arm64.dmg" --page https://example.com/ --out "$site/update.json"
+  python3 -m http.server "$uport" --bind 127.0.0.1 --directory "$site" > /dev/null 2> "$tmp/github.log" &
+  github_pid=$!
+  wait_until 10 "the stand-in for GitHub listens" answers "http://127.0.0.1:$uport/update.json"
+  with+=(SHOGAI_UPDATE_URL="http://127.0.0.1:$uport/update.json")
+
+  install_old  # --- Restart to update
+  open_app "${with[@]}"
+  post people '{"name": "Mai"}' || die "Could not add a person."
+  post update/check || die "The check for updates failed."
+  curl -fsS "$base/api/update" | grep -q '"by_hand":null' \
+    || die "The app can't replace itself here: $(curl -fsS "$base/api/update")"
+  update_is available || die "Version 99.0.0 is not offered."
+  post update/download '{"version": "99.0.0"}' || die "The download was refused."
+  wait_until 60 "the update is downloaded and checked" update_is ready
+  ! mount | grep -qF "${tmp##*/}" || die "The update's disk image is still mounted."
+  old_pid="$app_pid"
+  post update/restart '{"version": "99.0.0"}' || die "Restart to update was refused."
+  wait_until 30 "the old version quits" gone "$old_pid"
+  app_pid=""
+  wait_until 60 "the new version opens by itself" serves 99.0.0
+  [ ! -e "$tmp/wrong-settings" ] || die "The new version was opened without the old one's settings: $(cat "$tmp/wrong-settings")"
+  app_pid="$(app_of "$port")"
+  [ "$(app_version "$installed")" = 99.0.0 ] || die "The new version is not where the old one was."
+  codesign --verify --strict --deep "$installed" || die "The installed update's signature does not verify."
+  ! xattr -r "$installed" | grep -q com.apple.quarantine || die "The update is quarantined: macOS would ask for Open Anyway."
+  curl -fsS "$base/api/people" | grep -q '"Mai"' || die "The new version has other data."
+  curl -fsS "$base/api/update" | grep -q "\"updated_from\":\"$VERSION\"" || die "The new version does not say it is an update."
+  wait_until 10 "the old version is deleted" test ! -e "$updates/previous" -a ! -e "$updates/old"
+  [ ! -e "$updates/ready" ] && [ -z "$(ls "$updates/download")" ] || die "The update left files behind in $updates."
+  kill -TERM "$app_pid"
+  wait_until 30 "the new version quits" gone "$app_pid"
+  app_pid=""
+  echo "Update: Restart to update put the new version in place of the old one; it opened by itself with the same data."
+
+  install_old  # --- Later: when the user quits
+  rm -rf "$updates"
+  start_app "${with[@]}"
+  post update/check && post update/download '{"version": "99.0.0"}' || die "The second update was refused."
+  wait_until 60 "the update is downloaded and checked" update_is ready
+  kill -TERM "$app_pid"
+  wait_until 30 "the app quits" gone "$app_pid"
+  app_pid=""
+  [ "$(app_version "$installed")" = 99.0.0 ] || die "Quitting did not install the downloaded update."
+  sleep 1
+  [ -z "$(listening "$port")" ] || die "The app opened again after the user quit it."
+  start_app "${with[@]}"
+  serves 99.0.0 || die "The new version does not run."
+  kill -TERM "$app_pid"
+  wait_until 30 "the new version quits" gone "$app_pid"
+  app_pid=""
+  echo "Update: a downloaded update goes in when the user quits, and runs the next time."
+
+  install_old  # --- A version that can't start
+  rm -rf "$updates"
+  open_app "${with[@]}"
+  old_pid="$app_pid"
+  mkdir "$updates/ready"
+  ditto "$new" "$updates/ready/Shogai.app"
+  code="$updates/ready/Shogai.app/Contents/Resources/app/backend/shogai"
+  rm "$code"/__pycache__/__main__.*
+  echo 'raise SystemExit("cannot start, on purpose")' > "$code/__main__.py"
+  codesign --force --sign - "$updates/ready/Shogai.app" 2> /dev/null || die "codesign failed on the broken version."
+  echo 99.0.0 > "$updates/restart"
+  wait_until 30 "the old version quits" gone "$old_pid"
+  app_pid=""
+  wait_until 60 "the app goes back to the version that works" serves "$VERSION"
+  app_pid="$(app_of "$port")"
+  [ "$(app_version "$installed")" = "$VERSION" ] || die "The version that can't start is still installed."
+  codesign --verify --strict --deep "$installed" || die "The signature of the version it went back to does not verify."
+  curl -fsS "$base/api/people" | grep -q '"Mai"' || die "The version it went back to has other data."
+  post update/check || die "The check for updates failed."
+  curl -fsS "$base/api/update" | grep -q "99.0.0 did not start on this Mac" || die "A version that can't start is offered again."
+  kill -TERM "$app_pid"
+  wait_until 30 "the app quits" gone "$app_pid"
+  app_pid=""
+  echo "Update: after a version that can't start, the app goes back to the one before and does not offer it again."
+  { kill "$github_pid" && wait "$github_pid"; } 2> /dev/null || true
+  github_pid=""
+  installed=""
+}
+
+# install_old: this build, trusting the check's key, where the app under check_update is installed.
+install_old() {
+  rm -rf "$installed"
+  ditto "$APP" "$installed"
+  cp "$tmp/update_keys.txt" "$installed/Contents/Resources/app/backend/shogai/update_keys.txt"
+  codesign --force --sign - "$installed" 2> /dev/null || die "codesign failed on the old version."
+}
+
 # The bundled native programs, run with an empty environment like the app above.
 check_native() {
   local res clean=(env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin)
@@ -610,19 +774,26 @@ with Image.open(sys.argv[1]) as png, Image.open(sys.argv[2]) as photo:
   echo "llama-server sees the Metal GPU."
 }
 
-# dmg: the file users download. Shogai.app and a link to /Applications to drag it onto, compressed with LZFSE
-# (macOS 10.11 and later), verified, and its SHA256 written beside it. Signed only with a Developer ID: macOS 15
+# pack APP FILE NAME: a DMG with APP and a link to /Applications to drag it onto, compressed with LZFSE (macOS 10.11
+# and later). Installed apps take their update out of it (backend/shogai/updates.py), so older versions must be able to
+# read what later ones publish: Shogai.app stays at its top.
+pack() {
+  local stage="$2.stage"
+  rm -rf "$stage" "$2"
+  mkdir -p "$stage"
+  ditto "$1" "$stage/Shogai.app"
+  ln -s /Applications "$stage/Applications"
+  hdiutil create -quiet -volname "$3" -srcfolder "$stage" -fs HFS+ -format ULFO "$2"
+  rm -rf "$stage"
+}
+
+# dmg: the file users download, verified, and its SHA256 written beside it. Signed only with a Developer ID: macOS 15
 # assesses a signed DMG that is quarantined when it is opened, and refuses an ad hoc signature there with a
 # "could not verify" dialog whose default-looking button is Move to Trash (TSK-009.9), while an unsigned DMG
 # opens and leaves the check to the app inside it, which Open Anyway allows.
 dmg() {
-  local stage="$OUT/dmg-stage"
-  rm -rf "$stage" "$DMG" "$DMG.sha256"
-  mkdir -p "$stage"
-  ditto "$APP" "$stage/Shogai.app"
-  ln -s /Applications "$stage/Applications"
-  hdiutil create -quiet -volname "Shogai $VERSION" -srcfolder "$stage" -fs HFS+ -format ULFO "$DMG"
-  rm -rf "$stage"
+  rm -f "$DMG.sha256"
+  pack "$APP" "$DMG" "Shogai $VERSION"
   [ "$IDENTITY" = - ] || codesign --force --sign "$IDENTITY" --timestamp "$DMG"
   hdiutil verify -quiet "$DMG" || die "$DMG does not verify."
   (cd "$OUT" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")

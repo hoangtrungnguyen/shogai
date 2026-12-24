@@ -167,6 +167,7 @@ export interface Health {
   desktop?: boolean; // the macOS app (SHOGAI_DESKTOP): it shows a setup screen while the local model is missing
   local_model?: DownloadState;
   feedback?: boolean; // the quick form and opt-in usage counts (SHOGAI_FEEDBACK_URL; off in offline mode)
+  updates?: boolean; // the macOS app updates itself (SHOGAI_UPDATE_URL; off in offline mode)
 }
 
 /** A ready-made comment on the quick form. */
@@ -185,6 +186,31 @@ export interface FeedbackInfo {
   waiting: number; // ratings and weeks not sent yet
   last_sent: string | null;
   service: string | null; // the feedback service's address
+}
+
+/** A version newer than the one that runs. */
+export interface UpdateOffer {
+  version: string;
+  published: string;
+  notes: string; // Markdown
+  page: string; // the release on GitHub
+  size: number;
+  problem: string | null; // why this Mac can't have it
+}
+
+/** GET /api/update, in the Mac app: the newest version, if it is newer, and how far installing it is. */
+export interface UpdateInfo {
+  version: string; // the one that runs
+  auto: boolean; // looks for a new version once a day
+  checked_at: string | null;
+  phase: "none" | "available" | "downloading" | "preparing" | "ready" | "failed";
+  offer: UpdateOffer | null;
+  done_bytes: number;
+  error: string | null;
+  by_hand: string | null; // why the app can't replace itself here: the user installs the download
+  updated_from: string | null; // the version before this one, until the user has seen what's new
+  notes: string | null; // what's new in the version that runs
+  page: string | null;
 }
 
 export type Provider = "gemini" | "local";
