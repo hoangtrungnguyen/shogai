@@ -52,6 +52,7 @@ from .public import (
     draft_reply,
     public_router,
 )
+from .public_ask import PublicAsk
 from .relay import Relay, RelayError
 from .resources import Resources
 from .store import InvalidValue, NotFound, Person, Store, StoreError, atomic_write, now_iso, safe_filename, slugify
@@ -162,10 +163,12 @@ class PublicFileWrite(BaseModel):
 class ReplyBody(BaseModel):
     message: str = Field(min_length=1, max_length=20_000)
     publish: bool = False  # also append the question and this reply to faq.md (public)
+    ai: bool = False  # AI drafted this reply; the sender sees that too
 
 
 class DeclineBody(BaseModel):
     message: str = Field(default="", max_length=20_000)
+    ai: bool = False
 
 
 class DraftBody(BaseModel):
@@ -269,9 +272,11 @@ def create_app(
 
     # The public listener: your public notes, read-only, on a port of its own. Requests come through the relay.
     # With the public profile off (SHOGAI_PUBLIC_PROFILE=off, as the Mac app sets it) it never starts.
+    # `ask` lets visitors ask an AI that reads those notes and nothing else (SHOGAI_PUBLIC_ASK, off by default).
+    ask = PublicAsk(settings, folder, gem) if settings.public_profile and settings.public_ask else None
     public_server = None
     if settings.public_profile and settings.public_port:
-        public_app = create_public_app(settings, folder=folder, relay_url=relay_url)
+        public_app = create_public_app(settings, folder=folder, relay_url=relay_url, ask=ask)
         public_server = PublicServer(public_app, settings.public_host, settings.public_port, settings.public_url)
 
     @asynccontextmanager
@@ -341,8 +346,9 @@ def create_app(
         return JSONResponse({"detail": str(exc)}, status_code=400 if exc.status and exc.status < 500 else 502)
 
     def require_gemini(*jobs: str) -> None:
-        """503 unless Gemini is set up, or one of these jobs runs on the local model (it reports its own errors)."""
-        if any(settings.uses_local(job) for job in jobs):
+        """503 unless Gemini is set up, or one of these jobs runs on the local model or your own server (they report
+        their own errors)."""
+        if any(settings.uses_local(job) for job in jobs) or ("reply" in jobs and settings.outbound_client):
             return
         if settings.offline:
             raise HTTPException(503, offline_message("Gemini"))
@@ -945,7 +951,7 @@ def create_app(
     public_only = [Depends(public_profile_on)]
 
     # The public routes also live here, so the public page can be tried on localhost (/ask.html).
-    app.include_router(public_router(folder, relay_url), dependencies=public_only)
+    app.include_router(public_router(folder, relay_url, ask), dependencies=public_only)
 
     @app.get("/llms.txt", include_in_schema=False, dependencies=public_only)
     def llms_txt():
@@ -961,6 +967,7 @@ def create_app(
             "folder": str(folder.root),
             "files": [f.summary() for f in folder.files(include_drafts=True)],
             "public": public,
+            "ask": ask.status() if ask else None,  # questions visitors asked the AI today
         }
 
     @app.get("/api/me/files/{path:path}", dependencies=public_only)
@@ -1000,16 +1007,16 @@ def create_app(
     async def reply_request(request_id: str, body: ReplyBody):
         if body.publish and not settings.public_profile:  # refused before anything is saved or sent
             raise HTTPException(409, f"{PUBLIC_PROFILE_OFF} There are no public notes to add this reply to.")
-        record = await run_in_threadpool(queue.reply, request_id, body.message)
+        record = await run_in_threadpool(queue.reply, request_id, body.message, body.ai)
         published = None
         if body.publish:
-            published = (await run_in_threadpool(folder.add_faq, record.question, record.reply)).path
+            published = (await run_in_threadpool(folder.add_faq, record.question, record.reply, record.ai)).path
         relay_error = await relay.send_answer(record.id)  # the next sync retries when this fails
         return {**queue.get(record.id).to_owner(), "published": published, "relay_error": relay_error}
 
     @app.post("/api/requests/{request_id}/decline")
     async def decline_request(request_id: str, body: DeclineBody | None = None):
-        record = await run_in_threadpool(queue.decline, request_id, body.message if body else "")
+        record = await run_in_threadpool(queue.decline, request_id, body.message if body else "", bool(body and body.ai))
         relay_error = await relay.send_answer(record.id)
         return {**queue.get(record.id).to_owner(), "relay_error": relay_error}
 

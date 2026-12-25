@@ -38,6 +38,7 @@ import type {
   SourceRecord,
   UpdateInfo,
 } from "./types";
+import { cleanQuestion } from "./ask/question";
 import type { Observation } from "./observations";
 import { reach } from "./reach";
 
@@ -47,7 +48,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function send(path: string, init?: RequestInit): Promise<Response> {
   const res = await reach(path, init);
   if (!res.ok) {
     let detail = res.statusText;
@@ -59,8 +60,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(res.status, detail || `HTTP ${res.status}`);
   }
-  return res.json() as Promise<T>;
+  return res;
 }
+
+const request = async <T>(path: string, init?: RequestInit): Promise<T> => (await send(path, init)).json() as Promise<T>;
 
 const json = (method: string, body: unknown): RequestInit => ({
   method,
@@ -178,13 +181,13 @@ export const api = {
   deleteMeFile: (path: string) => request<{ deleted: string }>(`/api/me/files/${pf(path)}`, { method: "DELETE" }),
   requests: (status?: RequestStatus) => request<RequestList>(`/api/requests${status ? `?status=${status}` : ""}`),
   requestCounts: () => request<RequestCounts>("/api/requests/counts"),
-  reply: (id: string, message: string, publish: boolean) =>
+  reply: (id: string, message: string, publish: boolean, ai: boolean) =>
     request<InfoRequest & { published: string | null; relay_error: string | null }>(
       `${r(id)}/reply`,
-      json("POST", { message, publish }),
+      json("POST", { message, publish, ai }),
     ),
-  decline: (id: string, message: string) =>
-    request<InfoRequest & { relay_error: string | null }>(`${r(id)}/decline`, json("POST", { message })),
+  decline: (id: string, message: string, ai: boolean) =>
+    request<InfoRequest & { relay_error: string | null }>(`${r(id)}/decline`, json("POST", { message, ai })),
   draftReply: (id: string, instructions: string) =>
     request<{ draft: string }>(`${r(id)}/draft`, json("POST", { instructions })),
   deleteRequest: (id: string) => request<{ deleted: string }>(r(id), { method: "DELETE" }),
@@ -211,9 +214,16 @@ export const api = {
   deleteFeedbackSent: () => request<{ deleted: number }>("/api/feedback/sent", { method: "DELETE" }),
 };
 
-/** What the public page uses: the same routes the public listener serves (read-only). */
+/** What the public page uses: the same routes the public listener serves. */
 export const publicApi = {
   info: () => request<PublicInfo>("/api/public?full=true"),
+  /** Ask the AI about the notes. Its answer arrives through `onText`, piece by piece; returns the questions left today. */
+  async ask(question: string, onText: (piece: string) => void): Promise<number> {
+    const res = await send("/api/public/ask", json("POST", { question: cleanQuestion(question) }));
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+    for (let piece = await reader.read(); !piece.done; piece = await reader.read()) onText(piece.value);
+    return Number(res.headers.get("x-questions-left"));
+  },
 };
 
 export interface IngestFile {

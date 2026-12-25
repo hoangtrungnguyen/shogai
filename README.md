@@ -103,6 +103,13 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
   its own, **8001**, and is read-only: it serves `data/public/` and nothing else. Port 8000 has no login and holds your
   whole circle, so 8001 is the only port you may expose, e.g. `cloudflared tunnel --url http://127.0.0.1:8001`; then set
   `SHOGAI_PUBLIC_URL` to the address you get.
+- `SHOGAI_PUBLIC_ASK=on` adds a question box to the public page: an **AI answers visitors' questions** about you from
+  your public notes, and nothing else. It is off by default, because nobody needs a key and every answer uses your
+  Gemini key, or your local model when *Reply drafts* is set to Local on the *Models* page. Each visitor may ask 3
+  questions of up to 500 characters a day, and all visitors together may use 10,000 tokens a day. The notes sent along
+  with a question count too: that is about 20 questions a day with a few lines of notes and about 8 with long ones (at
+  most 3,000 characters are sent: the beginning and the parts closest to the question), fewer if the model thinks first. Questions and answers are not saved;
+  *About me* shows how much was used today.
 - `SHOGAI_PUBLIC_PROFILE=off` turns all of this off: *About me* leaves the sidebar, port 8001 never opens (whatever
   `SHOGAI_PUBLIC_PORT` says), and `/api/me`, `/api/public`, `/llms.txt` and `/ask.html` answer 404. *Requests* and the
   relay keep working; their replies can't be added to `faq.md` then. The Mac app sets it off for now.
@@ -123,6 +130,14 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
   gaps for what they don't say; you edit it before sending. *Also add to faq.md* publishes the question and your reply.
 - When a sender's typed name matches someone in your circle, the question shows that person, marked *not verified*:
   the key tells you more about who sent it.
+- With an outbound-router server of your own, people who are registered there can
+  ask you too, without holding a relay key. Make one key for the server here (*Copy link*, then `outbound-server
+  connect-shogai`). Their questions carry the name they are registered under.
+- *Draft…* can use your own AI instead of Gemini: register this computer with that server (`outbound-client register`) and
+  set `SHOGAI_OUTBOUND_CLIENT` to the path of `outbound-client`. The AI gets the question and the parts of your public
+  notes closest to it, as it reads less at once than Gemini. You still edit every draft before it is sent.
+- A reply that AI drafted is labelled *Drafted by AI*: here, for whoever asked, and in `faq.md` if you publish it. The label
+  stays when you edit the draft. Empty the box to write your own reply without it.
 
 **Settings** (`/settings`): updates of the Mac app, and feedback, opt-in
 - **Updates** (Mac app only): once a day the app asks GitHub for the newest version; a switch turns that off, *Check now*
@@ -201,6 +216,7 @@ data/library/
 data/public/            # Markdown about you, for anyone to read (SHOGAI_PUBLIC_DIR)
   about.md              # frontmatter `name` + `headline` introduce you on the public page
 data/requests/          # one .md per question fetched from your relay (private)
+data/public-ask.json    # how much visitors asked the AI today (only with SHOGAI_PUBLIC_ASK; addresses are hashed)
 data/relay.json         # your relay's address, this app's account token there, and your keys (readable by you only)
 data/.trash/            # deleted people / sources / resources
 ```
@@ -538,6 +554,11 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `SHOGAI_PUBLIC_DIR` | `data/public` | Your public notes (relative to the repo root) |
 | `SHOGAI_PUBLIC_HOST` | `127.0.0.1` | Where the public page listens (Docker sets `0.0.0.0` inside the container) |
 | `SHOGAI_PUBLIC_PORT` | `8001` | Port of the public page; `0` turns it off |
+| `SHOGAI_PUBLIC_ASK` | `off` | `on` lets visitors of the public page ask an AI about you; it reads your public notes only |
+| `SHOGAI_PUBLIC_ASK_PER_VISITOR` | `3` | Questions one visitor may ask a day. A visitor is an internet address, so people sharing a connection share them |
+| `SHOGAI_PUBLIC_ASK_TOKENS` | `10000` | Tokens all visitors together may use a day, your notes and the instructions sent with each question included. The day starts at midnight, server time (UTC in Docker) |
+| `SHOGAI_OUTBOUND_CLIENT` | — | Path of the `outbound-client` program. Reply drafts are then written by your own AI through your outbound-router server, whatever the *Models* page says |
+| `SHOGAI_OUTBOUND_DIR` | `~/.config/outbound-router/client` | The folder with that program's key, if it isn't the usual one |
 | `SHOGAI_PUBLIC_URL` | — | The address visitors use (your tunnel or proxy), shown on the *About me* page |
 | `SHOGAI_RELAY_POLL` | `60` | Seconds between syncs with your Shōgai Relay; `0` syncs only when you press *Sync now* |
 | `SHOGAI_UPDATE_URL` | the newest GitHub release's `update.json` | The Mac app only: where it looks for a new version; `off` removes the feature. Offline mode turns it off |
@@ -602,7 +623,7 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `DELETE /api/relay/keys/{id}` | revoke a key |
 | `POST /api/relay/sync` | sync now |
 
-The public page (port 8001) serves the visitor page at `/`, `/llms.txt`, `/docs` and these read-only routes only
+The public page (port 8001) serves the visitor page at `/`, `/llms.txt`, `/docs` and these routes only
 (port 8000 has them too, for the preview at `/ask.html`):
 
 | Method & path | |
@@ -611,6 +632,7 @@ The public page (port 8001) serves the visitor page at `/`, `/llms.txt`, `/docs`
 | `GET /api/public/files/{path}` | one note |
 | `GET /api/public/all` | every public note in one Markdown document (also `/llms.txt`, with how to use the API) |
 | `GET /api/public/search?q=` | keyword search in the public notes |
+| `POST /api/public/ask` | only with `SHOGAI_PUBLIC_ASK=on`: `{question}` → the AI's answer, streamed as plain text; the `X-Questions-Left` header has the visitor's questions left today (`429` when there are none) |
 
 The relay's own API is in [relay/README.md](relay/README.md).
 
@@ -618,10 +640,11 @@ The relay's own API is in [relay/README.md](relay/README.md).
 
 Everything is stored locally in `data/`. The server listens on `127.0.0.1` only (in Docker, the published ports are
 bound to `127.0.0.1`). The public page (port 8001) serves `data/public/` only, read-only; nothing in your circle is
-reachable from it, and it never calls Gemini. Questions and your replies to them pass through your Shōgai Relay, whose
-operator can read them; the relay never sees your circle, your other notes or the labels of your keys. Drafting a
-reply sends your public notes and the question to Gemini. Content you consume is
-sent to the Gemini API for analysis, except for the jobs you run on the local model, which stay on this computer
+reachable from it, and it never calls Gemini, unless you turn on `SHOGAI_PUBLIC_ASK`: then a visitor's question and
+your public notes go to Gemini, or stay on this computer when *Reply drafts* is set to Local. Questions people send you
+with a key, and your replies to them, pass through your Shōgai Relay, whose operator can read them; the relay never sees
+your circle, your other notes or the labels of your keys. Drafting a reply sends your public notes and the question to
+Gemini, or to your own server when `SHOGAI_OUTBOUND_CLIENT` is set (it can read them, and so can the AI behind it). Content you consume is sent to the Gemini API for analysis, except for the jobs you run on the local model, which stay on this computer
 (links it reads and web searches it makes do leave it) (uploaded video/audio/PDF files are deleted from Gemini right after
 analysis; they would otherwise expire after 48 h). The analyzers are instructed not to infer sensitive
 traits (health, religion, sexuality, politics…) from appearance and not to identify people by their face.

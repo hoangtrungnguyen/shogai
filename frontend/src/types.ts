@@ -538,6 +538,21 @@ export interface PublicInfo {
   files: PublicFileDetail[];
   /** The owner's Shōgai Relay: with a key from them, ask them there. */
   relay: string | null;
+  /** What a visitor may ask the AI about these notes; null when the owner hasn't turned it on. */
+  ask: PublicAskInfo | null;
+}
+
+export interface PublicAskInfo {
+  per_visitor: number;
+  max_chars: number;
+}
+
+/** What visitors asked the AI today, for the owner. */
+export interface PublicAskStatus {
+  questions: number;
+  tokens: number;
+  token_limit: number;
+  per_visitor: number;
 }
 
 export interface PublicListener {
@@ -555,6 +570,7 @@ export interface MeInfo {
   folder: string;
   files: PublicFileSummary[];
   public: PublicListener;
+  ask: PublicAskStatus | null;
 }
 
 export type RequestStatus = "pending" | "replied" | "declined";
@@ -567,6 +583,8 @@ export interface InfoRequest {
   question: string;
   /** Your reply, or the message sent with a decline. */
   reply: string;
+  /** AI drafted that text. The sender is told. */
+  ai: boolean;
   created: string;
   updated: string;
   answered: string | null;

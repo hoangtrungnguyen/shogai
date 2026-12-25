@@ -7,6 +7,8 @@ Gemini turns each input into a cited source note and merges them into one Markdo
 - `backend/` — FastAPI app (`shogai`), Python ≥ 3.11, managed with uv. Gemini via `GEMINI_API_KEY` in `backend/.env`.
 - `frontend/` — Vite + TypeScript UI.
 - `relay/` — separate service where people with a key you gave them ask you questions; the app polls it.
+- `backend/shogai/outbound.py` — with `SHOGAI_OUTBOUND_CLIENT` set, reply drafts come from the user's own AI: it runs the
+  `outbound-client` program of outbound-router (a separate project), with the prompt on standard input, never as an argument.
 - `feedback/` — the developer's feedback service (FastAPI, Firestore, one image for two Cloud Run services: public
   ingest, private admin page). Apps send quick-form ratings and weekly usage counts to it only once their user allows it
   (`backend/shogai/feedback.py`, `SHOGAI_FEEDBACK_URL`, `off` removes it); `feedback_vocab.json` must equal its
@@ -21,6 +23,8 @@ Gemini turns each input into a cited source note and merges them into one Markdo
   checks the new version (`shogai/updates.py`), the shell swaps the apps (`desktop/src/update.rs`). Built by
   `scripts/macos-native.sh`; see docs/macos-packaging.md.
 - `data/` — the Markdown database. Port 8000 has no login and holds all personal data; only 8001 (public page) may be exposed.
+  With `SHOGAI_PUBLIC_ASK=on` (off by default) visitors there can ask an AI: `backend/shogai/public_ask.py` gives the
+  model `data/public/` and no tools, within daily limits (counted in `data/public-ask.json`). Never give it anything else.
 
 ## Start
 

@@ -3994,6 +3994,29 @@ button.follow:hover {
   font-weight: 600;
 }
 
+.ai-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 0 8px;
+  border-radius: 99px;
+  background: var(--kincha-wash);
+  color: var(--kincha);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ai-note {
+  margin: 8px 0 0;
+}
+
+.ai-note .ai-label {
+  margin-left: 0;
+  margin-right: 4px;
+}
+
 .key-chip.old {
   background: var(--paper-deep);
   color: var(--muted);
@@ -4071,6 +4094,26 @@ button.follow:hover {
 
 .ask-card > p {
   margin: 0 0 16px;
+}
+
+.ask-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ask-card .ask-state {
+  margin: 14px 0 0;
+}
+
+.ask-card > p.ask-answer {
+  margin: 14px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ask-card > p.ask-about {
+  margin: 14px 0 0;
 }
 
 .ask-card .field em {
@@ -4183,6 +4226,11 @@ button.follow:hover {
   .me-files,
   .visitor-side {
     position: static;
+  }
+
+  /* On a phone the question box comes before the notes, not after the last one. */
+  .visitor-side.with-ask {
+    order: -1;
   }
 
   .visitor {
