@@ -490,6 +490,8 @@ export interface InfoRequest {
   question: string;
   /** Your reply, or the message sent with a decline. */
   reply: string;
+  /** AI drafted that text. The sender is told. */
+  ai: boolean;
   created: string;
   updated: string;
   answered: string | null;

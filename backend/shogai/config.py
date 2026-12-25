@@ -147,6 +147,10 @@ class Settings:
     # SHOGAI_PUBLIC_ASK: visitors of the public page may ask an AI about you; it reads your public notes only
     # (public_ask.py). Off unless you turn it on: every answer uses your Gemini key or your local model.
     public_ask: bool = False
+    # SHOGAI_OUTBOUND_CLIENT: the outbound-client program. When set, reply drafts are written by your own AI, through
+    # your outbound-router server (outbound.py), whatever the Models page says. SHOGAI_OUTBOUND_DIR: its key folder.
+    outbound_client: str | None = None
+    outbound_dir: str | None = None
     public_ask_per_visitor: int = 3  # questions a visitor may ask per day
     public_ask_tokens: int = 10_000  # tokens for all visitors together per day, the notes sent along included
     # SHOGAI_DESKTOP: run by the macOS app (desktop/), which owns this process: start the local model when a job uses
@@ -265,6 +269,8 @@ def load_settings() -> Settings:
         offline=_env_bool("SHOGAI_OFFLINE", False),
         public_profile=_env_bool("SHOGAI_PUBLIC_PROFILE", True),
         public_ask=_env_bool("SHOGAI_PUBLIC_ASK", False),
+        outbound_client=str(_resolve_dir(client)) if (client := _env("SHOGAI_OUTBOUND_CLIENT", "")) else None,
+        outbound_dir=str(_resolve_dir(folder)) if (folder := _env("SHOGAI_OUTBOUND_DIR", "")) else None,
         public_ask_per_visitor=int(_env("SHOGAI_PUBLIC_ASK_PER_VISITOR", "3")),
         public_ask_tokens=int(_env("SHOGAI_PUBLIC_ASK_TOKENS", "10000")),
         desktop=_env_bool("SHOGAI_DESKTOP", False),

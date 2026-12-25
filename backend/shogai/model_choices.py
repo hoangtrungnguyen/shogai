@@ -25,8 +25,8 @@ JOB_INFO: dict[str, tuple[str, str]] = {
     "advisor": ("Advisor chat", "Answers your questions about the people in your circle"),
     "review": ("Review chat", "Corrects a profile after a consume"),
     "library": ("Resources scan", "Finds papers and books mentioned in your notes"),
-    "reply": ("Reply drafts", "Drafts answers to the questions people send you through your relay, and answers visitors on your public page "
-              "when SHOGAI_PUBLIC_ASK is on"),
+    "reply": ("Reply drafts", "Drafts answers to the questions people send you through your relay, and answers visitors "
+              "on your public page when SHOGAI_PUBLIC_ASK is on"),
 }
 ALWAYS_GEMINI = ["Videos", "Audio and voice memos", "Papers (with fact-check)", "PDF and Word documents"]
 
@@ -146,6 +146,9 @@ async def snapshot(settings: Settings, runner: Any = None, transport: Any = None
     jobs = []
     for job in LOCAL_JOBS:
         label, description = JOB_INFO[job]
+        if job == "reply" and settings.outbound_client:
+            description = ("Drafts of your replies go through your own server (SHOGAI_OUTBOUND_CLIENT). This switch is "
+                           "only for visitors' questions on your public page")
         provider = settings.provider_for(job)
         jobs.append({
             "job": job,

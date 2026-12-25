@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS requests (
     question TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending',  -- pending | replied | declined
     reply TEXT NOT NULL DEFAULT '',
+    ai INTEGER NOT NULL DEFAULT 0,           -- 1: AI drafted the reply
     created TEXT NOT NULL,
     delivered TEXT,                          -- when the owner's app picked it up
     answered TEXT
@@ -90,6 +91,8 @@ class RelayStore:
         self._lock = threading.Lock()
         with self._lock:
             self._db.executescript(SCHEMA)
+            if "ai" not in {row["name"] for row in self._db.execute("PRAGMA table_info(requests)")}:  # an older database
+                self._db.execute("ALTER TABLE requests ADD COLUMN ai INTEGER NOT NULL DEFAULT 0")
 
     def close(self) -> None:
         with self._lock:
@@ -200,10 +203,10 @@ class RelayStore:
                 raise
         return rows
 
-    def answer(self, owner_id: str, request_id: str, status: str, reply: str) -> bool:
+    def answer(self, owner_id: str, request_id: str, status: str, reply: str, ai: bool = False) -> bool:
         return self._run(
-            "UPDATE requests SET status = ?, reply = ?, answered = ? WHERE id = ? AND owner_id = ?",
-            (status, reply, now_iso(), request_id, owner_id),
+            "UPDATE requests SET status = ?, reply = ?, ai = ?, answered = ? WHERE id = ? AND owner_id = ?",
+            (status, reply, int(ai), now_iso(), request_id, owner_id),
         ) > 0
 
     def delete_request(self, owner_id: str, request_id: str) -> bool:

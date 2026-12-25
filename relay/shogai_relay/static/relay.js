@@ -211,6 +211,7 @@ function renderTicket({ s, req, error }) {
     meta.textContent = `Sent ${ago(req.created)} · declined ${ago(req.answered)}`;
     setText(reply, req.reply || `${ToName()} declined this question.`);
   }
+  li.querySelector(".t-ai").hidden = !req.ai;
   return li;
 }
 

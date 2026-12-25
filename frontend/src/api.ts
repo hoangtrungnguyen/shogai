@@ -149,13 +149,13 @@ export const api = {
   deleteMeFile: (path: string) => request<{ deleted: string }>(`/api/me/files/${pf(path)}`, { method: "DELETE" }),
   requests: (status?: RequestStatus) => request<RequestList>(`/api/requests${status ? `?status=${status}` : ""}`),
   requestCounts: () => request<RequestCounts>("/api/requests/counts"),
-  reply: (id: string, message: string, publish: boolean) =>
+  reply: (id: string, message: string, publish: boolean, ai: boolean) =>
     request<InfoRequest & { published: string | null; relay_error: string | null }>(
       `${r(id)}/reply`,
-      json("POST", { message, publish }),
+      json("POST", { message, publish, ai }),
     ),
-  decline: (id: string, message: string) =>
-    request<InfoRequest & { relay_error: string | null }>(`${r(id)}/decline`, json("POST", { message })),
+  decline: (id: string, message: string, ai: boolean) =>
+    request<InfoRequest & { relay_error: string | null }>(`${r(id)}/decline`, json("POST", { message, ai })),
   draftReply: (id: string, instructions: string) =>
     request<{ draft: string }>(`${r(id)}/draft`, json("POST", { instructions })),
   deleteRequest: (id: string) => request<{ deleted: string }>(r(id), { method: "DELETE" }),

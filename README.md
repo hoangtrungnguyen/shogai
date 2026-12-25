@@ -110,6 +110,15 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 - When a sender's typed name matches someone in your circle, the question shows that person, marked *not verified*:
   the key tells you more about who sent it.
 
+- With an outbound-router server of your own, people who are registered there can
+  ask you too, without holding a relay key. Make one key for the server here (*Copy link*, then `outbound-server
+  connect-shogai`). Their questions carry the name they are registered under.
+- *Draft…* can use your own AI instead of Gemini: register this computer with that server (`outbound-client register`) and
+  set `SHOGAI_OUTBOUND_CLIENT` to the path of `outbound-client`. The AI gets the question and the parts of your public
+  notes closest to it, as it reads less at once than Gemini. You still edit every draft before it is sent.
+- A reply that AI drafted is labelled *Drafted by AI*: here, for whoever asked, and in `faq.md` if you publish it. The label
+  stays when you edit the draft. Empty the box to write your own reply without it.
+
 **Settings** (`/settings`): feedback, opt-in
 - On first use the app asks whether it may send feedback to its developer, with **Allow** and **Don't allow** as equal
   choices; nothing is counted or sent until you allow it. The switch on *Settings* changes your choice later.
@@ -516,6 +525,8 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `SHOGAI_PUBLIC_ASK` | `off` | `on` lets visitors of the public page ask an AI about you; it reads your public notes only |
 | `SHOGAI_PUBLIC_ASK_PER_VISITOR` | `3` | Questions one visitor may ask a day. A visitor is an internet address, so people sharing a connection share them |
 | `SHOGAI_PUBLIC_ASK_TOKENS` | `10000` | Tokens all visitors together may use a day, your notes and the instructions sent with each question included. The day starts at midnight, server time (UTC in Docker) |
+| `SHOGAI_OUTBOUND_CLIENT` | — | Path of the `outbound-client` program. Reply drafts are then written by your own AI through your outbound-router server, whatever the *Models* page says |
+| `SHOGAI_OUTBOUND_DIR` | `~/.config/outbound-router/client` | The folder with that program's key, if it isn't the usual one |
 | `SHOGAI_PUBLIC_URL` | — | The address visitors use (your tunnel or proxy), shown on the *About me* page |
 | `SHOGAI_RELAY_POLL` | `60` | Seconds between syncs with your Shōgai Relay; `0` syncs only when you press *Sync now* |
 | `SHOGAI_FEEDBACK_URL` | the developer's service | The feedback service ([feedback/](feedback/README.md)) the quick form and weekly usage counts go to once you allow it; `off` removes the feature. Offline mode turns it off |
@@ -590,7 +601,7 @@ reachable from it, and it never calls Gemini, unless you turn on `SHOGAI_PUBLIC_
 your public notes go to Gemini, or stay on this computer when *Reply drafts* is set to Local. Questions people send you
 with a key, and your replies to them, pass through your Shōgai Relay, whose operator can read them; the relay never sees
 your circle, your other notes or the labels of your keys. Drafting a reply sends your public notes and the question to
-Gemini. Content you consume is sent to the Gemini API for analysis, except for the jobs you run on the local model, which stay on this computer
+Gemini, or to your own server when `SHOGAI_OUTBOUND_CLIENT` is set (it can read them, and so can the AI behind it). Content you consume is sent to the Gemini API for analysis, except for the jobs you run on the local model, which stay on this computer
 (links it reads and web searches it makes do leave it) (uploaded video/audio/PDF files are deleted from Gemini right after
 analysis; they would otherwise expire after 48 h). The analyzers are instructed not to infer sensitive
 traits (health, religion, sexuality, politics…) from appearance and not to identify people by their face.

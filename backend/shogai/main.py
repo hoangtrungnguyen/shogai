@@ -154,10 +154,12 @@ class PublicFileWrite(BaseModel):
 class ReplyBody(BaseModel):
     message: str = Field(min_length=1, max_length=20_000)
     publish: bool = False  # also append the question and this reply to faq.md (public)
+    ai: bool = False  # AI drafted this reply; the sender sees that too
 
 
 class DeclineBody(BaseModel):
     message: str = Field(default="", max_length=20_000)
+    ai: bool = False
 
 
 class DraftBody(BaseModel):
@@ -312,8 +314,9 @@ def create_app(
         return JSONResponse({"detail": str(exc)}, status_code=400 if exc.status and exc.status < 500 else 502)
 
     def require_gemini(*jobs: str) -> None:
-        """503 unless Gemini is set up, or one of these jobs runs on the local model (it reports its own errors)."""
-        if any(settings.uses_local(job) for job in jobs):
+        """503 unless Gemini is set up, or one of these jobs runs on the local model or your own server (they report
+        their own errors)."""
+        if any(settings.uses_local(job) for job in jobs) or ("reply" in jobs and settings.outbound_client):
             return
         if settings.offline:
             raise HTTPException(503, offline_message("Gemini"))
@@ -863,16 +866,16 @@ def create_app(
     async def reply_request(request_id: str, body: ReplyBody):
         if body.publish and not settings.public_profile:  # refused before anything is saved or sent
             raise HTTPException(409, f"{PUBLIC_PROFILE_OFF} There are no public notes to add this reply to.")
-        record = await run_in_threadpool(queue.reply, request_id, body.message)
+        record = await run_in_threadpool(queue.reply, request_id, body.message, body.ai)
         published = None
         if body.publish:
-            published = (await run_in_threadpool(folder.add_faq, record.question, record.reply)).path
+            published = (await run_in_threadpool(folder.add_faq, record.question, record.reply, record.ai)).path
         relay_error = await relay.send_answer(record.id)  # the next sync retries when this fails
         return {**queue.get(record.id).to_owner(), "published": published, "relay_error": relay_error}
 
     @app.post("/api/requests/{request_id}/decline")
     async def decline_request(request_id: str, body: DeclineBody | None = None):
-        record = await run_in_threadpool(queue.decline, request_id, body.message if body else "")
+        record = await run_in_threadpool(queue.decline, request_id, body.message if body else "", bool(body and body.ai))
         relay_error = await relay.send_answer(record.id)
         return {**queue.get(record.id).to_owner(), "relay_error": relay_error}
 

@@ -223,7 +223,7 @@ class PublicFolder:
             shutil.move(str(path), str(target))
         return target
 
-    def add_faq(self, question: str, answer: str) -> PublicFile:
+    def add_faq(self, question: str, answer: str, ai: bool = False) -> PublicFile:
         """Append a question and your reply to faq.md (created when missing)."""
         heading = one_line(question).lstrip("#").strip() or "Question"
         if len(heading) > 200:
@@ -234,7 +234,8 @@ class PublicFolder:
                 text = path.read_text(encoding="utf-8").rstrip() + "\n\n"
             else:
                 text = "---\ntitle: Questions people asked\n---\n\n# Questions people asked\n\n"
-            atomic_write(path, f"{text}## {heading}\n\n{answer.strip()}\n")
+            label = "\n\n_Drafted by AI._" if ai else ""
+            atomic_write(path, f"{text}## {heading}\n\n{answer.strip()}{label}\n")
         return self.read(FAQ_FILE, include_drafts=True)
 
     # ------------------------------------------------------------------ reading
@@ -346,6 +347,7 @@ class InfoRequest:
     created: str
     updated: str
     reply: str = ""  # your reply, or the message sent with a decline
+    ai: bool = False  # AI drafted that text (you may have edited it); the sender is told
     answered: str | None = None
     relay_id: str = ""  # the request on the relay
     key_id: str = ""  # the key it was sent with (data/relay.json has your label for it)
@@ -355,7 +357,7 @@ class InfoRequest:
     def to_owner(self) -> dict[str, Any]:
         return {
             "id": self.id, "status": self.status, "name": self.name, "question": self.question,
-            "reply": self.reply, "created": self.created, "updated": self.updated, "answered": self.answered,
+            "reply": self.reply, "ai": self.ai, "created": self.created, "updated": self.updated, "answered": self.answered,
             "relay_id": self.relay_id, "key_id": self.key_id, "synced": self.synced, "relay_gone": self.relay_gone,
         }
 
@@ -391,6 +393,7 @@ class RequestQueue:
             "answered": record.answered,
             "question": record.question,
             "reply": record.reply or None,
+            "ai": record.ai,
             "relay_id": record.relay_id or None,
             "key_id": record.key_id or None,
             "synced": record.synced,
@@ -417,6 +420,7 @@ class RequestQueue:
             created=text("created"),
             updated=text("updated") or text("created"),
             reply=text("reply"),
+            ai=meta.get("ai") is True,
             answered=text("answered") or None,
             relay_id=text("relay_id"),
             key_id=text("key_id"),
@@ -479,20 +483,21 @@ class RequestQueue:
             self._write(record)
         return record
 
-    def reply(self, request_id: str, message: str) -> InfoRequest:
+    def reply(self, request_id: str, message: str, ai: bool = False) -> InfoRequest:
         message = clean_text(message)
         if not message:
             raise StoreError("Write a reply first.")
-        return self._answer(request_id, "replied", message)
+        return self._answer(request_id, "replied", message, ai)
 
-    def decline(self, request_id: str, message: str = "") -> InfoRequest:
-        return self._answer(request_id, "declined", clean_text(message))
+    def decline(self, request_id: str, message: str = "", ai: bool = False) -> InfoRequest:
+        return self._answer(request_id, "declined", clean_text(message), ai)
 
-    def _answer(self, request_id: str, status: str, message: str) -> InfoRequest:
+    def _answer(self, request_id: str, status: str, message: str, ai: bool) -> InfoRequest:
         with self._lock:
             record = self.get(request_id)
             stamp = now_iso()
             record.status, record.reply, record.answered, record.updated = status, message, stamp, stamp
+            record.ai = ai and bool(message)
             record.synced = not record.relay_id or record.relay_gone  # to send at the next sync
             self._write(record)
         return record
@@ -513,7 +518,7 @@ class RequestQueue:
 
 async def draft_reply(gem: "GeminiService", settings: Settings, folder: PublicFolder, record: InfoRequest,
                       instructions: str = "") -> str:
-    """A reply drafted by Gemini from your public notes only; you edit it before sending."""
+    """A reply drafted by AI from your public notes only; you edit it before sending."""
     owner = folder.owner()["name"] or "not given"
     instructions = clean_text(instructions)
     contents = REPLY_DRAFT_TASK.format(
@@ -521,6 +526,11 @@ async def draft_reply(gem: "GeminiService", settings: Settings, folder: PublicFo
         question=record.question,
         instructions=f"\nTHE OWNER'S INSTRUCTIONS FOR THIS REPLY: {instructions}\n" if instructions else "",
     )
+    if settings.outbound_client:
+        from . import outbound  # only needed on this path
+
+        prompt = outbound.fit_prompt(owner, folder.files(), record.question, contents)
+        return await outbound.send(settings, prompt, task="public_reply")
     system = REPLY_DRAFT_SYSTEM.format(owner=owner, notes=folder.context())
     if settings.uses_local("reply"):
         from . import local_llm  # only needed on this path

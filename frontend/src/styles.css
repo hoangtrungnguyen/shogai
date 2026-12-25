@@ -3990,6 +3990,29 @@ button.follow:hover {
   font-weight: 600;
 }
 
+.ai-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 0 8px;
+  border-radius: 99px;
+  background: var(--kincha-wash);
+  color: var(--kincha);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ai-note {
+  margin: 8px 0 0;
+}
+
+.ai-note .ai-label {
+  margin-left: 0;
+  margin-right: 4px;
+}
+
 .key-chip.old {
   background: var(--paper-deep);
   color: var(--muted);
