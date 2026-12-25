@@ -39,6 +39,8 @@
 #   SHOGAI_APP_OUT        output folder (default build/macos)
 #   SHOGAI_CHECK_ALL      1: a check this Mac cannot run (no downloaded model to use, too little free disk) fails
 #                         the run instead of being skipped with a note; scripts/release.sh sets it
+#   SHOGAI_LOCAL_LLM_FALLBACK  put into the app: the address of a computer that shares the local model
+#                         (scripts/share-model.sh), for when the app can't download it from Hugging Face
 #   SHOGAI_SIGN_IDENTITY  codesign identity (default "-": ad hoc, for this Mac). A Developer ID identity also turns
 #                         on the hardened runtime and a secure timestamp, as notarization requires (TSK-009.6)
 set -euo pipefail
@@ -48,7 +50,7 @@ die() { echo "$*" >&2; exit 1; }
 MODE="${1:-build}"
 case "$MODE" in
   build | check | dmg) ;;
-  -h | --help) sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h | --help) sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) die "Unknown mode '$MODE' (use: build, check, dmg)" ;;
 esac
 
@@ -233,6 +235,8 @@ PYLIC
   fi
   printf 'SHOGAI_COMMIT=%s\nSHOGAI_BUILD_DATE=%s\n' "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     > "$RES/app/build-info.env"
+  # A computer that shares the local model (scripts/share-model.sh), for when Hugging Face can't be reached.
+  [ -z "${SHOGAI_LOCAL_LLM_FALLBACK:-}" ] || echo "SHOGAI_LOCAL_LLM_FALLBACK=$SHOGAI_LOCAL_LLM_FALLBACK" >> "$RES/app/build-info.env"
 
   # --- The executable (desktop/): starts the backend above and shows its UI in a window. And the icon.
   cp "$NATIVE_OUT/macos/Shogai" "$APP/Contents/MacOS/Shogai"

@@ -35,8 +35,13 @@ impl Updates {
     }
 
     /// The version waiting to be installed.
-    pub fn ready(&self) -> Option<String> {
+    fn ready(&self) -> Option<String> {
         version(&self.dir.join("ready").join(APP))
+    }
+
+    /// The version to install when the user quits: the one that waits.
+    pub fn on_quit(&self) -> Option<String> {
+        self.ready()
     }
 
     /// The version this one replaced, until `keep` has been called.
@@ -63,6 +68,11 @@ impl Updates {
         }
         touch(&self.app);
         Ok(new)
+    }
+
+    /// What to tell the user about an install that failed.
+    pub fn advice(&self, _reason: &str) -> Option<String> {
+        Some("Open Settings ▸ Updates to install the new version by hand. Nothing else changed.".into())
     }
 
     /// Puts the previous version back in place of this one, which did not start. The server must be stopped.

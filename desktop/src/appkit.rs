@@ -37,8 +37,8 @@ unsafe fn add_method(class: &AnyClass, sel: Sel, imp: Imp, types: &CStr) -> bool
 
 /// Gives the WKWebView `webview` (from `with_webview`) alert, confirm and prompt panels. WebKit reads which panels
 /// its UI delegate offers when the delegate is set, so the delegate is set again after the methods are added.
-pub fn add_js_dialogs(webview: *mut c_void) {
-    let webview = webview.cast::<AnyObject>();
+pub fn add_js_dialogs(webview: tauri::webview::PlatformWebview) {
+    let webview = webview.inner().cast::<AnyObject>();
     unsafe {
         let delegate: *mut AnyObject = msg_send![webview, UIDelegate];
         let Some(delegate) = delegate.as_ref() else { return };

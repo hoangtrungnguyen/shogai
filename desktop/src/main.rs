@@ -1,5 +1,5 @@
-//! Shōgai's macOS app (TSK-009.3). It starts the backend bundled in Contents/Resources (its own Python, see
-//! scripts/macos-app.sh) on 127.0.0.1, shows the UI that backend serves in a WebKit window, and on quit stops the
+//! Shōgai's macOS app (TSK-009.3) and Ubuntu app. It starts the backend bundled with it (its own Python, in
+//! Contents/Resources; see scripts/macos-app.sh and scripts/ubuntu-app.sh) on 127.0.0.1, shows the UI that backend serves in a WebKit window, and on quit stops the
 //! backend, which stops the local model (llama-server) it started, giving running jobs SHOGAI_SHUTDOWN_GRACE seconds
 //! to finish.
 //!
@@ -12,8 +12,14 @@
 //! (SHOGAI_MODELS_DIR) from the setup screen the UI shows while it is missing. A new version of the app, which the
 //! backend downloads into updates/ beside it (SHOGAI_UPDATES_DIR), is put in place here (update.rs). Log:
 //! ~/Library/Logs/Shogai/shogai.log (the previous run's is kept as shogai.previous.log).
+//!
+//! On Linux the same folders are in ~/.local/share/shogai and the log is ~/.local/state/shogai/shogai.log
+//! (XDG_DATA_HOME, XDG_STATE_HOME). A new version is a package there, which apt installs (update_ubuntu.rs).
 
-mod appkit;
+#[cfg_attr(target_os = "macos", path = "appkit.rs")]
+#[cfg_attr(target_os = "linux", path = "gtk.rs")]
+mod native;
+#[cfg_attr(target_os = "linux", path = "update_ubuntu.rs")]
 mod update;
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -31,6 +37,8 @@ use std::{env, thread};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
+#[cfg(target_os = "linux")]
+use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry};
 
 use update::Updates;
@@ -41,8 +49,8 @@ const APP_PORT: u16 = 47800;
 const LOCAL_LLM_URL: &str = "http://127.0.0.1:47801/v1";
 
 /// Settings the app gives its backend unless they are already set in its environment (the checks set some).
-const BACKEND_DEFAULTS: [(&str, &str); 3] = [
-    ("SHOGAI_PUBLIC_PROFILE", "off"), // no About me and no public page in the Mac app for now
+const BACKEND_DEFAULTS: &[(&str, &str)] = &[
+    ("SHOGAI_PUBLIC_PROFILE", "off"), // no About me and no public page in the app for now
     ("SHOGAI_PUBLIC_PORT", "0"), // the public listener stays off unless asked for
     ("SHOGAI_LOCAL_LLM_URL", LOCAL_LLM_URL), // the checks pass a port of their own
 ];
@@ -58,7 +66,7 @@ const OPEN_SHIM: &str = r#"(() => {
   window.open = (...args) => open(...args) ?? { closed: false, opener: null, close() {}, focus() {}, blur() {} };
 })();"#;
 
-// Shōgai > Check for Updates…: the UI answers it (frontend/src/updateState.tsx).
+// Shōgai > Check for Updates… (Help, on Ubuntu): the UI answers it (frontend/src/updateState.tsx).
 const CHECK_UPDATES: &str = "window.dispatchEvent(new CustomEvent('shogai:check-updates'))";
 
 static LOG: OnceLock<Mutex<File>> = OnceLock::new();
@@ -96,22 +104,22 @@ struct Paths {
     backups: PathBuf,
     models: PathBuf,
     updates: PathBuf,
-    app: PathBuf, // Shogai.app itself
+    app: PathBuf, // Shogai.app itself; /opt/shogai
+    #[cfg(target_os = "linux")]
+    webview: PathBuf, // what WebKit keeps for the UI, such as saved chats
     log: PathBuf,
 }
 
 impl Paths {
     fn find() -> Result<Self, String> {
         let exe = env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
-        let resources = exe
-            .parent()
-            .and_then(Path::parent)
-            .map(|contents| contents.join("Resources"))
+        let resources = resources_of(&exe)
             .and_then(|r| r.canonicalize().ok())
             .filter(|r| r.join("python").is_dir())
-            .ok_or("Resources/python is missing: run the built app (./scripts/macos-app.sh), not this binary alone")?;
+            .ok_or("the app's python folder is missing: run the built app (scripts/macos-app.sh or \
+                    scripts/ubuntu-app.sh), not this binary alone")?;
         let home = PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?);
-        let own = home.join("Library/Application Support/Shogai");
+        let (own, log) = own_folders(&home);
         let chosen = |name: &str, default: PathBuf| env::var_os(name).filter(|d| !d.is_empty()).map_or(default, PathBuf::from);
         Ok(Paths {
             version: fs::read_to_string(resources.join("app/VERSION")).unwrap_or_default().trim().to_string(),
@@ -121,10 +129,51 @@ impl Paths {
             backups: chosen("SHOGAI_BACKUP_PATH", own.join("backups")),
             models: chosen("SHOGAI_MODELS_DIR", own.join("models")),
             updates: chosen("SHOGAI_UPDATES_DIR", own.join("updates")),
-            app: resources.ancestors().nth(2).unwrap_or(&resources).to_path_buf(), // Shogai.app/Contents/Resources
-            log: home.join("Library/Logs/Shogai/shogai.log"),
+            app: app_of(&resources),
+            #[cfg(target_os = "linux")]
+            webview: own.join("webview"),
+            log,
         })
     }
+}
+
+/// The folder with python/ and app/: Contents/Resources, for Contents/MacOS/Shogai.
+#[cfg(target_os = "macos")]
+fn resources_of(exe: &Path) -> Option<PathBuf> {
+    exe.parent().and_then(Path::parent).map(|contents| contents.join("Resources"))
+}
+
+/// The folder with python/ and app/: the one this program is in.
+#[cfg(target_os = "linux")]
+fn resources_of(exe: &Path) -> Option<PathBuf> {
+    exe.parent().map(Path::to_path_buf)
+}
+
+/// What an update replaces: Shogai.app, for Shogai.app/Contents/Resources.
+#[cfg(target_os = "macos")]
+fn app_of(resources: &Path) -> PathBuf {
+    resources.ancestors().nth(2).unwrap_or(resources).to_path_buf()
+}
+
+/// What an update replaces: the folder with python/ and app/.
+#[cfg(target_os = "linux")]
+fn app_of(resources: &Path) -> PathBuf {
+    resources.to_path_buf()
+}
+
+/// The app's own folder in `home`, and its log file.
+#[cfg(target_os = "macos")]
+fn own_folders(home: &Path) -> (PathBuf, PathBuf) {
+    (home.join("Library/Application Support/Shogai"), home.join("Library/Logs/Shogai/shogai.log"))
+}
+
+/// The app's own folder in `home`, and its log file.
+#[cfg(target_os = "linux")]
+fn own_folders(home: &Path) -> (PathBuf, PathBuf) {
+    let base = |name: &str, default: &str| {
+        env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(default))
+    };
+    (base("XDG_DATA_HOME", ".local/share").join("shogai"), base("XDG_STATE_HOME", ".local/state").join("shogai/shogai.log"))
 }
 
 fn open_log(path: &Path) -> Result<File, String> {
@@ -151,14 +200,14 @@ fn pick_port() -> u16 {
     port
 }
 
-/// `python3 -m shogai <args>` from the bundle, for the app's data folder. Creates that folder (and the app's folder
-/// in Application Support) readable only by you: it holds personal data.
+/// Creates a folder for personal data (and the app's own folder around it), readable only by you.
+fn private_folder(dir: &Path) -> Result<(), String> {
+    DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))
+}
+
+/// `python3 -m shogai <args>` from the bundle, for the app's data folder.
 fn python(paths: &Paths, args: &[&str]) -> Result<Command, String> {
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&paths.data)
-        .map_err(|e| format!("cannot create {}: {e}", paths.data.display()))?;
+    private_folder(&paths.data)?;
     let mut command = Command::new(&paths.python);
     // -I: ignore PYTHON* variables and the user's site-packages; -B: never write into the signed bundle;
     // -u: log lines reach the log file at once.
@@ -186,7 +235,7 @@ fn start_backend(paths: &Paths, port: u16, log_file: &File) -> Result<Child, Str
         .stdout(output()?)
         .stderr(output()?)
         .process_group(0);
-    for (name, value) in BACKEND_DEFAULTS {
+    for &(name, value) in BACKEND_DEFAULTS {
         if env::var_os(name).is_none() {
             command.env(name, value);
         }
@@ -293,7 +342,7 @@ fn supervise(
                 return answer(true);
             }
             let details = format!("You can go back to version {previous}. Your data stays as it is.");
-            appkit::ask(format!("Shōgai {} did not start", paths.version), details, "Go Back", answer);
+            native::ask(format!("Shōgai {} did not start", paths.version), details, "Go Back", answer);
         }
     };
     let launch = |app: &AppHandle| match start_backend(&paths, port, &log_file) {
@@ -329,14 +378,14 @@ fn supervise(
                 backend = launch(&app);
                 (started, shown, exited) = (Instant::now(), backend.is_none(), None);
                 IMPORTING.store(false, Ordering::SeqCst);
-                appkit::tell((if ok { "Import finished" } else { "Nothing was imported" }).into(), message);
+                native::tell((if ok { "Import finished" } else { "Nothing was imported" }).into(), message);
                 continue;
             }
             Ok(Request::GoBack) => {
                 stop(&mut backend, exited);
                 match updates.go_back() {
                     Ok(version) => open_again(&updates, &format!("Version {} did not start: back to {version}.", paths.version)),
-                    Err(e) => appkit::tell("Shōgai could not go back".into(), format!("The reason: {e}.")),
+                    Err(e) => native::tell("Shōgai could not go back".into(), format!("The reason: {e}.")),
                 }
                 continue;
             }
@@ -348,11 +397,12 @@ fn supervise(
             match updates.install() {
                 Ok(version) => open_again(&updates, &format!("Updated from {} to {version}.", paths.version)),
                 Err(e) => {
-                    log(format!("Not updated: {e}."));
+                    log(format!("Not updated: {}.", e.trim_end_matches('.')));
                     backend = launch(&app);
                     (started, shown, exited) = (Instant::now(), backend.is_none(), None);
-                    let details = "Open Settings ▸ Updates to install the new version by hand. Nothing else changed.";
-                    appkit::tell("Shōgai could not update itself".into(), details.into());
+                    if let Some(details) = updates.advice(&e) {
+                        native::tell("Shōgai could not update itself".into(), details);
+                    }
                 }
             }
             continue;
@@ -386,14 +436,14 @@ fn supervise(
         }
     }
     stop(&mut backend, exited);
-    if served && updates.ready().is_some() {
+    if served && updates.on_quit().is_some() {
         match updates.install() {
             Ok(version) => log(format!("Updated from {} to {version}: it opens next time.", paths.version)),
             Err(e) => log(format!("Not updated: {e}.")),
         }
     }
     log("Stopped.");
-    appkit::finish_quit();
+    native::finish_quit();
 }
 
 /// Quits, and opens the version that was just put in place.
@@ -402,7 +452,7 @@ fn open_again(updates: &Updates, what: &str) {
     if let Err(e) = updates.open_after_quit() {
         log(format!("The new version has to be opened by hand: {e}"));
     }
-    appkit::request_quit();
+    native::request_quit();
 }
 
 /// Run by scripts/macos-app.sh check: without a window, and with nobody to answer a question.
@@ -442,16 +492,7 @@ fn stop_backend(backend: &mut Child) {
 /// which runs in a session of its own. Only this app's own llama-server binary is touched.
 fn stop_leftovers(group: i32, llama_server: &Path) {
     unsafe { libc::killpg(group, libc::SIGKILL) }; // the group is empty when the backend stopped normally
-    let pids = || -> Vec<i32> {
-        let Ok(out) = Command::new("/bin/ps").args(["-axo", "pid=,comm="]).output() else { return vec![] };
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter_map(|line| {
-                let (pid, comm) = line.trim_start().split_once(' ')?;
-                (Path::new(comm.trim()) == llama_server).then(|| pid.parse().ok()).flatten()
-            })
-            .collect()
-    };
+    let pids = || running(llama_server);
     let found = pids();
     if found.is_empty() {
         return;
@@ -469,10 +510,26 @@ fn stop_leftovers(group: i32, llama_server: &Path) {
     }
 }
 
+/// The processes that run `program`.
+#[cfg(target_os = "macos")]
+fn running(program: &Path) -> Vec<i32> {
+    let Ok(out) = Command::new("/bin/ps").args(["-axo", "pid=,comm="]).output() else { return vec![] };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let (pid, comm) = line.trim_start().split_once(' ')?;
+            (Path::new(comm.trim()) == program).then(|| pid.parse().ok()).flatten()
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+use native::running;
+
 /// SIGTERM, SIGINT and SIGHUP (kill, Ctrl-C in a terminal) quit the app the same way Cmd+Q does. Blocked here,
 /// before any thread starts, so that every thread inherits the mask and only the waiting thread receives them.
 fn quit_on_signals() {
-    let mut set: libc::sigset_t = 0;
+    let mut set: libc::sigset_t = unsafe { std::mem::zeroed() };
     unsafe {
         libc::sigemptyset(&mut set);
         for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
@@ -485,18 +542,18 @@ fn quit_on_signals() {
             let mut signal = 0;
             if unsafe { libc::sigwait(&set, &mut signal) } == 0 {
                 log(format!("Signal {signal}: quitting."));
-                appkit::request_quit();
+                native::request_quit();
             }
         }
     });
 }
 
 /// The app blocks SIGTERM, SIGINT and SIGHUP (quit_on_signals), and a child inherits blocked signals: Rust's spawn
-/// does not clear them on macOS. Without this the server would ignore the SIGTERM that stops it.
+/// does not clear them. Without this the server would ignore the SIGTERM that stops it.
 fn unblock_signals_in_child(command: &mut Command) {
     unsafe {
         command.pre_exec(|| {
-            let mut none: libc::sigset_t = 0;
+            let mut none: libc::sigset_t = std::mem::zeroed();
             libc::sigemptyset(&mut none);
             libc::pthread_sigmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
             Ok(())
@@ -515,13 +572,36 @@ fn allowed_in_window(url: &Url, port: u16) -> bool {
 
 fn open_in_browser(url: &Url) {
     if matches!(url.scheme(), "http" | "https" | "mailto" | "tel") {
-        let _ = Command::new("/usr/bin/open").arg(url.as_str()).spawn();
+        open(url.as_str());
     }
 }
 
+/// Opens a web address, or a folder, in the program the user has for it.
+#[cfg(target_os = "macos")]
+fn open(what: impl AsRef<std::ffi::OsStr>) {
+    let _ = Command::new("/usr/bin/open").arg(what).spawn();
+}
+
+/// Shows `file` selected in the Finder.
+#[cfg(target_os = "macos")]
+fn reveal(file: &Path) {
+    let _ = Command::new("/usr/bin/open").arg("-R").arg(file).spawn();
+}
+
+/// The user's download folder, where it is not ~/Downloads.
+#[cfg(target_os = "macos")]
+fn downloads() -> Option<PathBuf> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+use native::{downloads, open, reveal};
+
 /// ~/Downloads/<name>, or <name> (2), (3)… if taken.
 fn download_path(suggested: &Path) -> PathBuf {
-    let dir = env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join("Downloads");
+    let home = || env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join("Downloads");
+    let dir = downloads().unwrap_or_else(home);
+    let _ = fs::create_dir_all(&dir); // WebKit does not, and the download would fail
     let name = suggested.file_name().map(PathBuf::from).unwrap_or_else(|| "download".into());
     let stem = name.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let ext = name.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
@@ -546,6 +626,7 @@ fn page_origin(url: &Url) -> String {
 }
 
 /// The menu bar: the standard items, and in File the data folder's.
+#[cfg(target_os = "macos")]
 fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let sep = || PredefinedMenuItem::separator(app);
     let shogai = Submenu::with_items(app, "Shōgai", true, &[
@@ -583,6 +664,25 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     Menu::with_items(app, &[&shogai, &file, &edit, &view, &window])
 }
 
+/// The menu bar, inside the window. Copy and paste need no items: WebKitGTK has the keys and a context menu for them.
+#[cfg(target_os = "linux")]
+fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let version = Paths::find().map(|paths| paths.version).unwrap_or_default();
+    let about = tauri::menu::AboutMetadata { name: Some("Shōgai".into()), version: Some(version), ..Default::default() };
+    let file = Submenu::with_items(app, "File", true, &[
+        &MenuItem::with_id(app, "import", "Import Data Folder…", true, None::<&str>)?,
+        &MenuItem::with_id(app, "show-data", "Show Data Folder", true, None::<&str>)?,
+        &PredefinedMenuItem::separator(app)?,
+        &MenuItem::with_id(app, "quit", "Quit Shōgai", true, Some("Ctrl+Q"))?,
+    ])?;
+    let help = Submenu::with_items(app, "Help", true, &[
+        &MenuItem::with_id(app, "check-updates", "Check for Updates…", true, None::<&str>)?,
+        &PredefinedMenuItem::separator(app)?,
+        &PredefinedMenuItem::about(app, Some("About Shōgai"), Some(about))?,
+    ])?;
+    Menu::with_items(app, &[&file, &help])
+}
+
 /// The data folder someone means by `folder`: itself, or its data/ when they picked a source checkout (as
 /// backend/shogai/datafolder.py's find_data).
 fn data_folder(folder: &Path) -> Option<PathBuf> {
@@ -601,22 +701,22 @@ fn people(n: usize) -> String {
 /// File > Import Data Folder…: pick a folder and confirm; the supervisor then stops the server, imports, starts it.
 fn ask_import(paths: &Paths, requests: &Sender<Request>) {
     if IMPORTING.load(Ordering::SeqCst) {
-        appkit::tell("An import is running".into(), "Shōgai opens again when it is done.".into());
+        native::tell("An import is running".into(), "Shōgai opens again when it is done.".into());
         return;
     }
     let (paths, requests) = (paths.clone(), requests.clone());
     let pick = "Choose a Shōgai data folder: the one with people/ in it (data/ in a source checkout or a Docker install).";
-    appkit::choose_folder(pick, "Import", move |folder| {
+    native::choose_folder(pick, "Import", move |folder| {
         let Some(folder) = folder else { return };
         let Some(source) = data_folder(&folder) else {
             let details = format!("{} has no people folder. Choose the folder with people/ in it.", folder.display());
-            appkit::tell("Not a Shōgai data folder".into(), details);
+            native::tell("Not a Shōgai data folder".into(), details);
             return;
         };
         let own = paths.data.canonicalize().unwrap_or_else(|_| paths.data.clone());
         let source = source.canonicalize().unwrap_or(source);
         if source.starts_with(&own) || own.starts_with(&source) {
-            appkit::tell("That is Shōgai's own data folder".into(), "Choose the data folder to bring in.".into());
+            native::tell("That is Shōgai's own data folder".into(), "Choose the data folder to bring in.".into());
             return;
         }
         let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -636,7 +736,7 @@ fn ask_import(paths: &Paths, requests: &Sender<Request>) {
             "{replaced}\n\nQuit any other Shōgai that uses that folder (from source or Docker) first, so the copy is \
              complete. Shōgai stops while it copies, and opens again when it is done."
         );
-        appkit::ask(message, details, "Import", move |yes| {
+        native::ask(message, details, "Import", move |yes| {
             if yes && !IMPORTING.swap(true, Ordering::SeqCst) {
                 let _ = requests.send(Request::Import(source));
             }
@@ -653,6 +753,16 @@ fn main() {
             std::process::exit(1);
         }
     };
+    #[cfg(target_os = "linux")] // a Mac opens an app only once
+    {
+        let _ = private_folder(&paths.data); // if it can't, the server says so in the window
+        let _ = private_folder(&paths.webview);
+        if native::show_running(&paths.data) {
+            println!("Shōgai is already open.");
+            return;
+        }
+        native::prepare(&paths.data);
+    }
     let log_file = match open_log(&paths.log) {
         Ok(file) => file,
         Err(e) => {
@@ -685,12 +795,13 @@ fn main() {
                 }
             }
             "import" => ask_import(&menu_paths, &menu_requests),
-            "show-data" => {
-                let _ = Command::new("/usr/bin/open").arg(&menu_paths.data).spawn();
-            }
+            "show-data" => open(&menu_paths.data),
+            "quit" => native::request_quit(), // Linux; the Mac's own Quit item goes through AppKit
             _ => {}
         })
         .setup(move |app| {
+            #[cfg(target_os = "linux")]
+            native::attach(app.handle());
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Shōgai")
                 .inner_size(1320.0, 880.0)
@@ -721,7 +832,7 @@ fn main() {
                             if let Some(i) = list.iter().position(|(u, _)| *u == url) {
                                 let (_, path) = list.remove(i);
                                 if success {
-                                    let _ = Command::new("/usr/bin/open").arg("-R").arg(&path).spawn();
+                                    reveal(&path);
                                 }
                             }
                         }
@@ -733,10 +844,17 @@ fn main() {
                     if payload.event() == PageLoadEvent::Finished && payload.url().scheme() == "http" {
                         log(format!("UI loaded from {}.", page_origin(payload.url())));
                     }
-                })
-                .build()?;
-            let _ = window.with_webview(|webview| appkit::add_js_dialogs(webview.inner()));
-            if let Err(e) = appkit::handle_quit(move || {
+                });
+            // The window shows only the app's own pages, and they open the microphone when the user presses record.
+            // (A Mac asks the user itself.)
+            #[cfg(target_os = "linux")]
+            let window = window.data_directory(paths.webview.clone()).on_permission_request(|_, kind| match kind {
+                PermissionKind::Microphone => PermissionResponse::Allow,
+                _ => PermissionResponse::Deny,
+            });
+            let window = window.build()?;
+            let _ = window.with_webview(native::add_js_dialogs);
+            if let Err(e) = native::handle_quit(move || {
                 let _ = requests.send(Request::Quit);
             }) {
                 log(format!("Quit handling not installed: {e}"));
@@ -748,7 +866,7 @@ fn main() {
         .on_window_event(|_window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close(); // closing the window quits the app, by the same path as Cmd+Q
-                appkit::request_quit();
+                native::request_quit();
             }
         })
         .build(tauri::generate_context!());
@@ -761,9 +879,9 @@ fn main() {
     };
     app.run(|_app, event| {
         if let RunEvent::ExitRequested { api, .. } = event {
-            if !appkit::quit_finished() {
+            if !native::quit_finished() {
                 api.prevent_exit();
-                appkit::request_quit();
+                native::request_quit();
             }
         }
     });
@@ -799,6 +917,13 @@ mod tests {
         assert_eq!(default("SHOGAI_PUBLIC_PROFILE"), Some("off"));
         assert_eq!(default("SHOGAI_PUBLIC_PORT"), Some("0"));
         assert_eq!(default("SHOGAI_LOCAL_LLM_URL"), Some("http://127.0.0.1:47801/v1"));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_app_is_the_folder_its_program_is_in() {
+        let resources = resources_of(Path::new("/opt/shogai/shogai")).unwrap();
+        assert_eq!((resources.as_path(), app_of(&resources).as_path()), (Path::new("/opt/shogai"), Path::new("/opt/shogai")));
     }
 
     #[test]

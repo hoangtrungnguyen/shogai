@@ -198,7 +198,7 @@ export interface UpdateOffer {
   problem: string | null; // why this Mac can't have it
 }
 
-/** GET /api/update, in the Mac app: the newest version, if it is newer, and how far installing it is. */
+/** GET /api/update, in the installed app: the newest version, if it is newer, and how far installing it is. */
 export interface UpdateInfo {
   version: string; // the one that runs
   auto: boolean; // looks for a new version once a day
@@ -208,6 +208,7 @@ export interface UpdateInfo {
   done_bytes: number;
   error: string | null;
   by_hand: string | null; // why the app can't replace itself here: the user installs the download
+  command: string | null; // Ubuntu: what to type to install the download by hand
   updated_from: string | null; // the version before this one, until the user has seen what's new
   notes: string | null; // what's new in the version that runs
   page: string | null;
