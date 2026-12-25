@@ -9,6 +9,8 @@ os.environ["SHOGAI_PUBLIC_PORT"] = "0"
 os.environ["SHOGAI_MODELS_DIR"] = tempfile.mkdtemp(prefix="shogai-test-models-")
 # ...and the feedback service: tests that use it give an address of their own and a fake transport.
 os.environ["SHOGAI_FEEDBACK_URL"] = "off"
+# ...and GitHub: tests of the Mac app's updates likewise.
+os.environ["SHOGAI_UPDATE_URL"] = "off"
 
 import pi_heif  # noqa: E402
 import pillow_heif  # noqa: E402

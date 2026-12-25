@@ -57,7 +57,7 @@ function SourceCard({ slug, source }: { slug: string; source: SourceDetail }) {
       </button>
       {open && (
         <div className="review-source-body">
-          <Markdown text={stripFrontmatter(source.markdown)} slug={slug} />
+          <Markdown text={stripFrontmatter(source.markdown)} slug={slug} links={source.links} />
         </div>
       )}
     </li>

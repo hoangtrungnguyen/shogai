@@ -193,6 +193,35 @@ was sent the next launch asked at 2 minutes and got no form (shown twice this we
 | Q6 | Settings ▸ **Delete what I've sent**, OK in the sheet | "Deleted N items from the feedback service."; the admin page no longer has them | | |
 | Q7 | Keep using the app over a few days | The quick form comes by itself about 2 minutes after some launches: at most twice a week, never twice in a day | | |
 
+### R. Updates (from the release after 0.3.3)
+
+Needs two releases that trust the same update key: install the older one, as in A and B, then publish the newer one.
+`./scripts/macos-app.sh check` does R2, R4, R6 and R9 with a stand-in for GitHub, but not with a copy that came through a
+browser and Open Anyway, and nobody sees the window.
+
+Run on 2026-12-24 (macOS 15.3), before any release has updates: the app from the DMG that `./scripts/release.sh` built from
+the code of ed22f4d, in a scratch folder with made-up people; a stand-in for GitHub on this Mac, with GitHub's redirects;
+the update information signed with the real key; 0.4.0, the same source with `VERSION` raised, and 0.5.0, which can't
+start. Claude drove the window (computer use), with notes analysed by Gemini before and after. Found and fixed: after *Go
+Back*, the dialog about the version that didn't start had no button to close it; opened from the menu bar, the dialog had
+a focus ring around it; *Continue the download* gave the whole size instead of what is left. The fixed UI was looked at in
+the same app, and did the lost connection in R3 and one more update. **Still to do: R5, R8, R10, and R11, the one closest
+to what a user does.**
+
+| # | Step | Expected | Result | Seen |
+|---|---|---|---|---|
+| R1 | Open the older version, installed in `/Applications` through Safari and Open Anyway; wait a minute | *Update to …* in the sidebar, by itself | ✅* | From the scratch folder (R11 is still to do): it looked 20 s after launch, and *Update to 0.4.0* was there within a minute |
+| R2 | Click it, then **Download the update** | What's new, as in the release's notes; progress; then **Restart now**. macOS asks nothing (no "files on a removable volume") | ✅ | Version, date, notes, 63 MB; progress; **Restart now**. No permission prompt in macOS's log for the whole run |
+| R3 | **Stop** during the download, then **Continue the download** | It goes on from where it was | ✅ | Stopped at 13 MB, went on from there (HTTP 206). With GitHub gone at 10 MB: "GitHub could not be reached…" after 7 s, and **Try again (53 MB left)** went on from there |
+| R4 | **Restart now** | The app closes and opens again within seconds as the new version, without Open Anyway and without "prevented from modifying apps"; the people and chats are all there; the sidebar has *What's new in …* | ✅* | From the scratch folder (R11): 0.4.0 ran about 4 s later, every data file byte for byte as before, the Gemini key still read; *What's new in 0.4.0* went away once read. While 2 jobs ran it refused: "Shōgai is still working on 2 jobs. Update when it is done." |
+| R5 | Record a voice memo | macOS asks for the microphone once more (known limit), then it records | | |
+| R6 | From the older version again: download, **Later**, Cmd+Q, open the app | It is the new version | ✅* | With 0.5.0 (R9): quitting put it in place and the app stayed closed; opening the app opened 0.5.0. With a version that works, only `macos-app.sh check` |
+| R7 | Shōgai ▸ Check for Updates… on the newest version; again with Wi-Fi off | "Shōgai is up to date"; "GitHub could not be reached…" | ✅* | Both; Wi-Fi stayed on, the stand-in for GitHub was stopped instead |
+| R8 | In a standard account, with the app installed by an administrator: update | "Your account on this Mac may not change the folder Shōgai is in", and the steps to install by hand work | | |
+| R9 | Put a version that can't start in `updates/ready` as `check_update` in `scripts/macos-app.sh` does, then **Restart now** or quit and open | "Shōgai … did not start"; **Go Back** opens the older version with the same data | ✅ | 0.5.0 downloaded, put in at quitting: "Shōgai 0.5.0 did not start. You can go back to version 0.4.0. Your data stays as it is."; **Go Back**: 0.4.0 with the same data. Check for Updates… says why 0.5.0 isn't offered again |
+| R10 | Settings ▸ Updates ▸ the switch off, open the app the next day | "Last checked" stays as it was | | |
+| R11 | R1, R2 and R4 with the older version downloaded in Safari, moved to `/Applications` and allowed with Open Anyway, and both versions on GitHub | The same; macOS asks nothing at the restart | | |
+
 ## Known issues
 
 Found in the v0.3.1 run. Fixed in the branch that adds this file, unless it says otherwise; the published v0.3.1

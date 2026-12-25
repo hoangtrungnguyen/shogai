@@ -17,6 +17,7 @@ from .gemini import GeminiService, friendly_error
 from .graph import link_people
 from .jobs import Job
 from .properties import extract_from_note, merge_found, properties_from_links
+from .resources import Resources, unlinked
 from .store import Store
 from .synthesis import Synthesizer, apply_update, synthesize_profile
 
@@ -190,6 +191,9 @@ class IngestPipeline:
                 try:
                     analyzer = self.analyzers[item.kind]
                     result = await analyzer(self.gem, self.settings, ctx, item, status)
+                    # Lists show these two as plain text; the source note keeps the [[links]] in them.
+                    result.analysis.title = unlinked(result.analysis.title)
+                    result.analysis.summary = unlinked(result.analysis.summary)
                     results[item.id] = result
                     await job.emit({
                         "type": "item", "id": item.id, "status": "done",
@@ -276,16 +280,15 @@ class IngestPipeline:
         })
 
     def _link_changes(self, slug: str) -> list[str]:
-        """Link the person to the people their notes and profile name (their References section)."""
+        """Link the person to the people their notes and profile name, and to the resources their notes link to
+        (their References section)."""
         try:
             added = link_people(self.store, [slug])["added"].get(slug, [])
+            names = [self.store.get(s).name for s in added] + Resources(self.store).link_notes(slug)
         except Exception:  # noqa: BLE001 — linking is a bonus; never fail the merge over it
-            log.exception("Could not link a profile to the people its notes name")  # no name in the log
+            log.exception("Could not link a profile to what its notes name")  # no name in the log
             return []
-        if not added:
-            return []
-        names = [self.store.get(s).name for s in added]
-        return ["Linked to " + ", ".join(names) + " (References)"]
+        return ["Linked to " + ", ".join(names) + " (References)"] if names else []
 
     async def rebuild(self, job: Job, slug: str) -> None:
         """Re-merge every saved source into the profile (recovery / refresh)."""

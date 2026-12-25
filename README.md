@@ -44,11 +44,32 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 
 **Advisor** (`/advisor`)
 - Streaming chat. Focus on one or more people (their full profiles go into context), or ask
-  open questions — the agent calls tools to list people, read profiles, search all notes, and open
-  the source behind a citation.
+  open questions — the agent calls tools to list people, read profiles, search all notes, open
+  the source behind a citation, and read your resources (your notes and their PDF or `.md` files).
 - Conversations are kept in your browser (localStorage) under *History*.
 
-**Academic resources** (`/resources`)
+**Resources** (`/resources`)
+- Your own collection: books, articles, tools, places, each with a name, an optional link and a Markdown note you write
+  or fill from a `.md` file (its other frontmatter, such as tags, is kept). No AI model rewrites them.
+- A resource can hold the thing itself: a PDF (up to 100 MB, opens in a browser tab) or a `.md` file (up to 5 MB, shown
+  on the resource's page). Replacing or removing it moves the old one to the trash.
+- The advisor reads them, so you can ask "what did Khoa recommend?" or "which of my books would suit Linh?". It sees the
+  list of your resources and, with a person's profile, the notes that link to that person; it opens and searches the
+  notes as it needs. They then go to the model that runs the advisor chat: Gemini, or the local model.
+- It reads and searches the files too, and says which page something is on. The text of a PDF is taken out on this
+  computer; only the pages the advisor opens and the passages its search finds go to the model. A scanned PDF without a
+  text layer, or one with a password, can be opened by you but not read by the advisor.
+- Link to a person or another resource from a note with `[[Name]]`, `[[Name|shown text]]` or `[[Name#Heading]]`. Typing
+  `[[` lists the matches (accents optional). Nicknames work too; `[[people/<slug>]]` and `[[resources/<file name>]]` tell
+  apart two that share a name, and the list writes those for you.
+- The same links work in what you write about a person: your thoughts on the *Consume* page, their profile (the
+  *Markdown* tab), your intention, and an observation you correct. Gemini is told to keep them when it turns a note into
+  the profile; one it writes as plain text becomes a link again, and one it leaves out goes to `## References`.
+- A link to a name nothing has yet is dashed; click it to add that resource. A resource shows which resources and people
+  link to it, and renaming it updates their links. Renaming a person doesn't: fix those links by hand.
+- Each one is a file in `data/resources/`. A `.md` file you put there yourself shows up as a resource too.
+
+**Academic resources** (`/resources?tab=mentioned`, the *Mentioned in notes* tab)
 - Lists the papers, books, textbooks, courses and reports **mentioned in your notes** — nothing else.
   *Scan notes* has Gemini read your original text notes (imported `.md`/`.txt` files and typed
   thoughts) in batches. Every entry must quote its note word for word; the backend checks each quote
@@ -65,9 +86,9 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 
 **Your circle** (`/circle`, the sidebar button)
 - A graph of the people in your circle. Two people are linked when one profile lists the other under
-  `## References`. Drag to pan, scroll to zoom, drag people around; hover to light up someone's links, click for
-  a card with their links, double-click to open the profile. People without links are hidden until you tick
-  *Show unlinked*.
+  `## References` or has a `[[link]]` to them. Drag to pan, scroll to zoom, drag people around; hover to light up
+  someone's links, click for a card with their links, double-click to open the profile. People without links are
+  hidden until you tick *Show unlinked*.
 - *Find links in notes* adds links the notes already make: Obsidian wiki links (`[[Name]]`) in a person's notes
   and other people's full names written in their profile. A one-word name only counts when no one else's name
   has that word, and a name inside a longer capitalised name ("Vạn Xuân" for "Xuân") is skipped. It also runs
@@ -109,7 +130,6 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
   gaps for what they don't say; you edit it before sending. *Also add to faq.md* publishes the question and your reply.
 - When a sender's typed name matches someone in your circle, the question shows that person, marked *not verified*:
   the key tells you more about who sent it.
-
 - With an outbound-router server of your own, people who are registered there can
   ask you too, without holding a relay key. Make one key for the server here (*Copy link*, then `outbound-server
   connect-shogai`). Their questions carry the name they are registered under.
@@ -119,7 +139,11 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 - A reply that AI drafted is labelled *Drafted by AI*: here, for whoever asked, and in `faq.md` if you publish it. The label
   stays when you edit the draft. Empty the box to write your own reply without it.
 
-**Settings** (`/settings`): feedback, opt-in
+**Settings** (`/settings`): updates of the Mac app, and feedback, opt-in
+- **Updates** (Mac app only): once a day the app asks GitHub for the newest version; a switch turns that off, *Check now*
+  or Shōgai ▸ Check for Updates… asks right away. When there is one, *Update to …* in the sidebar shows what's new and
+  downloads it; *Restart now* installs it, or it goes in when you quit. Your data stays as it is. If the new version
+  does not start, the app offers to go back ([details](docs/macos-packaging.md#updates)).
 - On first use the app asks whether it may send feedback to its developer, with **Allow** and **Don't allow** as equal
   choices; nothing is counted or sent until you allow it. The switch on *Settings* changes your choice later.
 - With it on, a quick form (1-5 stars, a few ready-made comments, optional words) pops up in the bottom-right corner
@@ -182,6 +206,10 @@ data/people/linh-tran/
   media/                # original uploads and typed thoughts (SHOGAI_KEEP_MEDIA=true)
   history/              # last 20 versions of profile.md (written before every change)
   follow-ups.md         # check-ins and promises, a Markdown task list (Gemini never reads or rewrites it)
+data/resources/
+  deep-work.md          # one of your resources: name and url in the frontmatter, then your note
+  .history/             # the last 20 versions of each
+  files/deep-work.pdf   # its PDF or .md file, as you added it (.text/ holds the text read from PDFs)
 data/library/
   resources.md          # academic resources mentioned in the notes (regenerated on every scan)
   .index.json           # per-note scan cache (content hash → mentions)
@@ -190,7 +218,7 @@ data/public/            # Markdown about you, for anyone to read (SHOGAI_PUBLIC_
 data/requests/          # one .md per question fetched from your relay (private)
 data/public-ask.json    # how much visitors asked the AI today (only with SHOGAI_PUBLIC_ASK; addresses are hashed)
 data/relay.json         # your relay's address, this app's account token there, and your keys (readable by you only)
-data/.trash/            # deleted people / sources
+data/.trash/            # deleted people / sources / resources
 ```
 
 Every `profile.md` frontmatter carries these properties (Obsidian shows them as typed fields):
@@ -245,6 +273,7 @@ Links to other people live in a `## References` section at the end of the profil
 - Trương Bảo Ngọc — cousin                           # so does a plain name
 ```
 
+Resources that the notes link to are listed there too (`- [[Deep Work]]`) when the profile doesn't link to them itself.
 Gemini never sees or rewrites this section, so rebuilding a profile keeps its links.
 
 Plain Markdown with relative links — the `data/` folder opens fine in Obsidian or any editor.
@@ -487,8 +516,11 @@ time. The running version shows in the sidebar footer (hover it for commit and b
   `Shogai-<VERSION>-arm64.dmg` and checks the app copied out of it, then puts the DMG and its SHA256 in
   `build/release`. It is signed ad hoc until there is an Apple Developer account, so a downloaded copy opens only
   after System Settings ▸ Privacy & Security ▸ Open Anyway ([details](docs/macos-packaging.md#dmg-and-release-gate-tsk-0096)).
-  `./scripts/publish-release.sh` then publishes that DMG on the repository's Releases page as `v<VERSION>`, with
-  install notes (`--dry-run` shows what it would publish, `--draft` keeps it unpublished until you press Publish).
+  `./scripts/publish-release.sh --notes FILE` then publishes that DMG on the repository's Releases page as `v<VERSION>`,
+  with what's new from `FILE` and install notes (`--dry-run` shows what it would publish, `--draft` keeps it unpublished
+  until you press Publish). Installed apps offer it to their users within a day, if it is signed with the update key:
+  `./scripts/update-key.sh create` makes that key once, before the first release that can update itself
+  ([details](docs/macos-packaging.md#updates)).
 
 ## Configuration (`backend/.env`)
 
@@ -529,6 +561,7 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `SHOGAI_OUTBOUND_DIR` | `~/.config/outbound-router/client` | The folder with that program's key, if it isn't the usual one |
 | `SHOGAI_PUBLIC_URL` | — | The address visitors use (your tunnel or proxy), shown on the *About me* page |
 | `SHOGAI_RELAY_POLL` | `60` | Seconds between syncs with your Shōgai Relay; `0` syncs only when you press *Sync now* |
+| `SHOGAI_UPDATE_URL` | the newest GitHub release's `update.json` | The Mac app only: where it looks for a new version; `off` removes the feature. Offline mode turns it off |
 | `SHOGAI_FEEDBACK_URL` | the developer's service | The feedback service ([feedback/](feedback/README.md)) the quick form and weekly usage counts go to once you allow it; `off` removes the feature. Offline mode turns it off |
 
 ## API
@@ -555,6 +588,9 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `POST /api/ingest` | multipart: `person`, `thoughts`, `files[]`, `manifest` (JSON `[{kind, note}]`), `links` (JSON `[{url, kind, note}]`) → job |
 | `GET /api/graph` | links between people from their References sections (+ entries that match no one) |
 | `POST /api/graph/link` | add the links found in notes and profiles to References sections; returns the new graph |
+| `GET/POST /api/resources` | your resources, last edited first / add one (`{name, url?, markdown?}`) |
+| `GET/PUT/DELETE /api/resources/{slug}` | read (with its `links`, `backlinks` and `file`) / replace / move to trash |
+| `GET/PUT/DELETE /api/resources/{slug}/file` | its PDF or `.md` file: read / add or replace (multipart `file`) / move to trash |
 | `GET /api/library` | academic resources + scan status |
 | `POST /api/library/scan[?force=true]` | scan new/edited notes (or all) for resources → job |
 | `GET /api/jobs/{id}/events` | job progress as Server-Sent Events (replayable, `Last-Event-ID`) |
@@ -573,6 +609,13 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `POST /api/feedback/shown` | the quick form was shown (sent or closed) |
 | `POST /api/feedback/page` | `{template}`: count a page by its route template (`person`, never a path); only with consent |
 | `DELETE /api/feedback/sent` | ask the feedback service to delete everything this install sent → `{deleted}` |
+| `GET /api/update` | the Mac app's updates: `phase` (`none`, `available`, `downloading`, `preparing`, `ready`, `failed`), the newer version offered, bytes fetched, why it must be installed by hand if so (404 outside the Mac app). The routes below answer the same |
+| `PUT /api/update/auto` | `{auto}`: look for a new version once a day, or not |
+| `POST /api/update/check` | ask GitHub now; 502 when that fails |
+| `POST /api/update/download`, `DELETE …` | `{version}`: download and check it in the background / stop |
+| `POST /api/update/restart` | `{version}`: install it and open it; 409 while jobs run |
+| `POST /api/update/installer` | `{version}`: open its DMG, for an app that can't replace itself |
+| `POST /api/update/seen` | the user has seen what the last update brought |
 | `GET /api/relay` | the relay you're connected to, your keys, the last sync and its error |
 | `POST /api/relay/connect` | `{server, code}`: open an account on a relay |
 | `POST /api/relay/disconnect` | delete that account (its keys and questions) and forget the relay |
@@ -609,6 +652,10 @@ traits (health, religion, sexuality, politics…) from appearance and not to ide
 Feedback is off until you allow it. Then the app sends your quick-form answers and weekly counts of pages (by kind),
 AI jobs and model calls, with a random install id, to the developer's feedback service on Google Cloud; never your
 notes or the people in them. *Settings* turns it off and deletes what was sent.
+
+Once a day the Mac app asks GitHub which version is the newest. The request holds the app's version and nothing about
+you; *Settings* turns it off. Updates are downloaded only when you say so, and installed only if the developer's key
+signed them.
 
 Photo metadata is read on this machine. The place name comes from an offline list (GeoNames), so a photo's GPS
 position is never looked up online. The image model gets the time, device and place name; the source note keeps

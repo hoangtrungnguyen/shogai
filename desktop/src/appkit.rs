@@ -8,8 +8,8 @@
 //!   request, which tao does not answer: the app would vanish with the server still running. Here the app answers
 //!   "later", hides its window, lets `on_quit` stop the server (running jobs get to finish), and quits once
 //!   `finish_quit` is called.
-//! - Native sheets for File > Import Data Folder…: a folder picker, a question and a message (`choose_folder`, `ask`,
-//!   `tell`).
+//! - Native sheets for File > Import Data Folder… and updates: a folder picker, a question and a message
+//!   (`choose_folder`, `ask`, `tell`).
 
 use std::cell::Cell;
 use std::ffi::{CStr, c_void};
@@ -207,9 +207,9 @@ fn alert(message: &str, details: &str, buttons: &[&str], then: impl FnOnce(usize
     }
 }
 
-/// A question with `yes` and Cancel; `then(true)` if `yes` was pressed. On the main thread.
-pub fn ask(message: &str, details: &str, yes: &str, then: impl FnOnce(bool) + 'static) {
-    alert(message, details, &[yes, "Cancel"], move |button| then(button == 0));
+/// A question with `yes` and Cancel; `then(true)`, on the main thread, if `yes` was pressed. From any thread.
+pub fn ask(message: String, details: String, yes: &'static str, then: impl FnOnce(bool) + Send + 'static) {
+    on_main_thread(move |_| alert(&message, &details, &[yes, "Cancel"], move |button| then(button == 0)));
 }
 
 /// A message with OK. From any thread.

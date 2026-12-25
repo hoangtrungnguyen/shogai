@@ -19,7 +19,9 @@ Gemini turns each input into a cited source note and merges them into one Markdo
   shows its UI in a WebKit window, stops it on quit; About me and the public page are off (`SHOGAI_PUBLIC_PROFILE=off`). Data in `~/Library/Application Support/Shogai/data`; File ▸
   Import Data Folder… runs `python -m shogai import` (backup first); the Gemini key is set on the Models page and kept
   in the keychain; the local model is downloaded on first launch (setup screen, retry on the Models page) into
-  `…/Shogai/models` via `scripts/local-llm.sh download`. Built by `scripts/macos-native.sh`; see docs/macos-packaging.md.
+  `…/Shogai/models` via `scripts/local-llm.sh download`. Updates itself from GitHub Releases: the backend finds and
+  checks the new version (`shogai/updates.py`), the shell swaps the apps (`desktop/src/update.rs`). Built by
+  `scripts/macos-native.sh`; see docs/macos-packaging.md.
 - `data/` — the Markdown database. Port 8000 has no login and holds all personal data; only 8001 (public page) may be exposed.
   With `SHOGAI_PUBLIC_ASK=on` (off by default) visitors there can ask an AI: `backend/shogai/public_ask.py` gives the
   model `data/public/` and no tools, within daily limits (counted in `data/public-ask.json`). Never give it anything else.
@@ -48,7 +50,10 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
                                        # --dry-run it creates/updates it (project, billing link, budget need the owner's OK)
 ./feedback/admin.sh                    # its private admin page through `gcloud run services proxy` (localhost:8092)
 ./scripts/publish-release.sh --dry-run # that DMG as GitHub release v<VERSION> (tag at its commit, which must be on
-                                       # main; install notes); without --dry-run it publishes, --draft for a draft
+                                       # main; install notes) with the signed update.json installed apps read;
+                                       # --notes FILE: what's new; without --dry-run it publishes, --draft for a draft
+./scripts/update-key.sh                # the key that signs updates: private half in the login keychain, public half
+                                       # in backend/shogai/update_keys.txt; create it once, before the first release
 ```
 
 ## Test

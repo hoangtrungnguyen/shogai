@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { Person } from "../types";
 import { timeAgo } from "../util";
 import { Icon } from "./Icon";
+import { LinkTextarea } from "./LinkTextarea";
 import { Markdown } from "./Markdown";
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -23,17 +24,12 @@ export function IntentionPanel({ person, onSaved }: { person: Person; onSaved: (
   const [text, setText] = useState(person.intention);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const ref = useRef<HTMLTextAreaElement>(null);
   const first = person.name.split(/\s+/).slice(-1)[0];
   const dirty = text.trim() !== person.intention.trim();
 
   useEffect(() => {
     if (!editing) setText(person.intention);
   }, [person.intention, editing]);
-
-  useEffect(() => {
-    if (editing) ref.current?.focus();
-  }, [editing]);
 
   // Leaving the page with unsaved words asks first.
   useEffect(() => {
@@ -69,22 +65,22 @@ export function IntentionPanel({ person, onSaved }: { person: Person; onSaved: (
         <label className="intention-label" htmlFor="intention-text">
           My intention with {first}
         </label>
-        <textarea
+        <LinkTextarea
           id="intention-text"
-          ref={ref}
+          autoFocus
           value={text}
           rows={10}
           placeholder={PROMPTS.join("\n")}
-          onChange={(e) => setText(e.target.value)}
+          onChange={setText}
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && dirty && !busy) void save();
             if (e.key === "Escape") cancel();
           }}
         />
         <p className="muted small">
-          Markdown works. Only you and the advisor read this: it is kept in{" "}
-          <code>people/{person.slug}/intention.md</code>, no AI model rewrites it, and it never goes on your public
-          page.
+          Markdown works; type <code>[[</code> to link to another profile or a resource. Only you and the advisor read
+          this: it is kept in <code>people/{person.slug}/intention.md</code>, no AI model rewrites it, and it never goes
+          on your public page.
         </p>
         {error && <p className="error-text">{error}</p>}
         <div className="actions">
@@ -126,7 +122,7 @@ export function IntentionPanel({ person, onSaved }: { person: Person; onSaved: (
           <Icon name="edit" size={14} /> Edit
         </button>
       </header>
-      <Markdown text={person.intention} slug={person.slug} />
+      <Markdown text={person.intention} slug={person.slug} links={person.links} />
       <footer className="profile-foot muted small">
         {person.intention_updated ? `Updated ${timeAgo(person.intention_updated)} · ` : ""}stored as{" "}
         <code>people/{person.slug}/intention.md</code> · the advisor reads it

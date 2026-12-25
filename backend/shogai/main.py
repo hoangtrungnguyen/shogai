@@ -54,8 +54,10 @@ from .public import (
 )
 from .public_ask import PublicAsk
 from .relay import Relay, RelayError
+from .resources import Resources
 from .store import InvalidValue, NotFound, Person, Store, StoreError, atomic_write, now_iso, safe_filename, slugify
 from .synthesis import Synthesizer
+from .updates import UpdateError, Updates
 
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"}
 MAX_TEXT_FILE_BYTES = 8 * 1024 * 1024
@@ -147,6 +149,13 @@ class ObservationsWrite(BaseModel):
     observations: list[ObservationItem] = Field(max_length=300)
 
 
+class ResourceWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(max_length=1000)
+    url: str = Field(default="", max_length=4000)
+    markdown: str = Field(default="", max_length=1_000_000)  # the note; [[Name]] links to a resource or a person
+
+
 class PublicFileWrite(BaseModel):
     markdown: str = Field(max_length=1_000_000)
 
@@ -188,6 +197,16 @@ class FeedbackPage(BaseModel):
     template: str = Field(max_length=40)  # a route template such as "person", never a path
 
 
+class UpdateAuto(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    auto: bool  # look for a new version once a day
+
+
+class UpdateVersion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: str = Field(max_length=60)  # the version the user was shown
+
+
 class RelayKeyCreate(BaseModel):
     label: str = Field(default="", max_length=80)  # whom the key is for; stays in this app
 
@@ -209,6 +228,7 @@ def create_app(
     synthesizer: Synthesizer | None = None,
     relay_transport: Any = None,  # tests: an httpx transport that reaches a relay app in-process
     feedback: Feedback | None = None,  # tests: one with a fake transport and clock
+    updates: Updates | None = None,  # tests: likewise, with a key of their own
 ) -> FastAPI:
     settings = settings or load_settings()
     if settings.choices is None:  # the Models page's choices; every component shares this settings object
@@ -229,14 +249,23 @@ def create_app(
     feedback = feedback or Feedback(settings)
     usage.on_record(settings.usage_log_path, feedback.count_model_call)
     jobs = JobManager(on_finish=feedback.count_job)
+    updates = updates or Updates(settings)  # the macOS app's own updates (updates.py)
     pipeline = IngestPipeline(store, gem, settings, analyzers=analyzers, synthesizer=synthesizer)
     advisor = Advisor(store, gem, settings)
     corrector = Corrector(store, gem, settings)
     library = Library(store, gem, settings)
+    resources = Resources(store)
     tmp_root = settings.data_dir / ".tmp"
     folder = PublicFolder(settings.public_root, store.trash_dir)
     queue = RequestQueue(settings.data_dir / REQUESTS_DIR, store.trash_dir)
     relay = Relay(settings.data_dir, queue, folder, settings.relay_poll, transport=relay_transport)
+
+    def person_view(person: Person) -> dict[str, Any]:
+        """A person as their page shows them, with where the [[links]] in their profile and intention lead."""
+        return {**person.to_dict(), "links": resources.links(f"{person.body}\n{person.intention}")}
+
+    def circle() -> dict[str, Any]:
+        return build_graph(store, [r.name for r in resources.list()])
 
     def relay_url() -> str | None:
         return relay.state.share_url if relay.state.connected else None
@@ -256,6 +285,7 @@ def create_app(
             await public_server.start()
         relay.start()
         feedback.start()  # sends only what the user allowed; without consent it does nothing
+        await run_in_threadpool(updates.start)
         if settings.desktop:  # the macOS app: the local model starts and stops with it
             outcome = await run_in_threadpool(runner.autostart)
             logging.getLogger("shogai").warning("Local model: %s", outcome)
@@ -263,6 +293,7 @@ def create_app(
         threading.Thread(target=store.index_notes, name="index-notes", daemon=True).start()
         yield
         feedback.stop()
+        await run_in_threadpool(updates.stop)  # a download resumes at the next Download
         await relay.stop()
         if public_server:
             await public_server.stop()
@@ -280,6 +311,7 @@ def create_app(
     app.state.public_server = public_server
     app.state.relay = relay
     app.state.feedback = feedback
+    app.state.updates = updates
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -335,6 +367,7 @@ def create_app(
             "offline": settings.offline,
             "public_profile": settings.public_profile,  # About me and the public page (SHOGAI_PUBLIC_PROFILE)
             "feedback": feedback.enabled,  # the quick form and usage counts (SHOGAI_FEEDBACK_URL; off offline)
+            "updates": updates.enabled,  # the macOS app updates itself (SHOGAI_UPDATE_URL; off offline)
             "models": {
                 "analyze": settings.model_analyze,  # video, audio and papers: always Gemini
                 "notes": settings.local_model if settings.uses_local("text") else settings.model_analyze,
@@ -398,6 +431,71 @@ def create_app(
             return {"deleted": await fb.delete_sent()}
         except FeedbackUnavailable as exc:
             raise HTTPException(502, str(exc))
+
+    # ---------------------------------------------------------------- updates
+    # The macOS app's own updates (updates.py). Everywhere else every route answers 404 and the UI shows none of it.
+    # Downloading and restarting take a JSON body, so a website open in the user's browser can't trigger them: the
+    # browser asks this server first (CORS), and it says no.
+    def updates_on() -> Updates:
+        if not updates.enabled:
+            raise HTTPException(404, "Only the Mac app updates itself, and not in offline mode or with "
+                                     "SHOGAI_UPDATE_URL=off.")
+        return updates
+
+    @app.get("/api/update", summary="Whether a newer version is out, and how far its download is")
+    async def get_update(up: Updates = Depends(updates_on)):
+        return await run_in_threadpool(up.snapshot)
+
+    @app.put("/api/update/auto", summary="Turn the daily check for a new version on or off")
+    async def put_update_auto(body: UpdateAuto, up: Updates = Depends(updates_on)):
+        await run_in_threadpool(up.set_auto, body.auto)
+        return await run_in_threadpool(up.snapshot)
+
+    @app.post("/api/update/check", summary="Look for a new version now")
+    async def check_for_update(up: Updates = Depends(updates_on)):
+        try:
+            await run_in_threadpool(up.check)
+        except UpdateError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        return await run_in_threadpool(up.snapshot)
+
+    @app.post("/api/update/download", summary="Download this version (continues a stopped download) and check it")
+    async def download_update(body: UpdateVersion, up: Updates = Depends(updates_on)):
+        try:
+            await run_in_threadpool(up.start_download, body.version)
+        except UpdateError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return await run_in_threadpool(up.snapshot)
+
+    @app.delete("/api/update/download", summary="Stop the download; the next one continues where it stopped")
+    async def stop_update_download(up: Updates = Depends(updates_on)):
+        await run_in_threadpool(up.stop_download)
+        return await run_in_threadpool(up.snapshot)
+
+    @app.post("/api/update/restart", summary="Close the app, install the downloaded version and open it")
+    async def restart_to_update(body: UpdateVersion, up: Updates = Depends(updates_on)):
+        running = sum(not job.finished for job in jobs.list())
+        if running:
+            raise HTTPException(409, f"Shōgai is still working on {running} job{'s' if running > 1 else ''}. Update "
+                                     "when it is done.")
+        try:
+            await run_in_threadpool(up.restart, body.version)
+        except UpdateError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return await run_in_threadpool(up.snapshot)
+
+    @app.post("/api/update/installer", summary="Open the downloaded DMG, where the app can't replace itself")
+    async def open_update_installer(body: UpdateVersion, up: Updates = Depends(updates_on)):
+        try:
+            await run_in_threadpool(up.open_installer, body.version)
+        except UpdateError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return await run_in_threadpool(up.snapshot)
+
+    @app.post("/api/update/seen", summary="The user has seen that the app was updated")
+    async def update_seen(up: Updates = Depends(updates_on)):
+        await run_in_threadpool(up.seen)
+        return await run_in_threadpool(up.snapshot)
 
     # ----------------------------------------------------------------- models
     @app.get("/api/models", summary="Which model runs each AI job, and whether Gemini and the local model are ready")
@@ -512,45 +610,45 @@ def create_app(
 
     @app.post("/api/people", status_code=201)
     async def create_person(body: PersonCreate):
-        return store.create(body.name, body.relationship, body.aliases, body.tags).to_dict()
+        return person_view(store.create(body.name, body.relationship, body.aliases, body.tags))
 
     @app.get("/api/people/{slug}")
-    async def get_person(slug: str):
-        return store.get(slug).to_dict()
+    def get_person(slug: str):
+        return person_view(store.get(slug))
 
     @app.put("/api/people/{slug}")
     async def update_person(slug: str, body: RawUpdate):
-        return store.write_raw(slug, body.markdown).to_dict()
+        return person_view(store.write_raw(slug, body.markdown))
 
     @app.patch("/api/people/{slug}/properties")
     async def update_properties(slug: str, body: PropertiesPatch):
-        return store.update_properties(slug, body.model_dump(exclude_unset=True)).to_dict()
+        return person_view(store.update_properties(slug, body.model_dump(exclude_unset=True)))
 
     @app.put("/api/people/{slug}/aliases")
     async def set_aliases(slug: str, body: AliasesUpdate):
         """Replace the nicknames; they are tidied, and the person's own name is left out."""
-        return store.set_aliases(slug, body.aliases).to_dict()
+        return person_view(store.set_aliases(slug, body.aliases))
 
     @app.put("/api/people/{slug}/intention")
     def put_intention(slug: str, body: IntentionWrite):
         """Save the user's intention for this relationship (people/<slug>/intention.md); empty removes it."""
-        return store.set_intention(slug, body.markdown).to_dict()
+        return person_view(store.set_intention(slug, body.markdown))
 
     @app.post("/api/people/{slug}/follow-ups", status_code=201)
     def add_follow_up(slug: str, body: FollowUpCreate):
         """Add a check-in or a promise to people/<slug>/follow-ups.md; marks the person for follow-up."""
         person, added = store.add_follow_up(slug, kind=body.kind, title=body.title, day=body.date.isoformat(),
                                             start=body.start, end=body.end, note=body.note)
-        return {**person.to_dict(), "added": added.to_dict()}
+        return {**person_view(person), "added": added.to_dict()}
 
     @app.patch("/api/people/{slug}/follow-ups/{item_id}")
     def update_follow_up(slug: str, item_id: str, body: FollowUpPatch):
         """Tick a follow-up off (or reopen it). The last open one done clears the follow-up mark."""
-        return store.set_follow_up_done(slug, item_id, body.done).to_dict()
+        return person_view(store.set_follow_up_done(slug, item_id, body.done))
 
     @app.delete("/api/people/{slug}/follow-ups/{item_id}")
     def delete_follow_up(slug: str, item_id: str):
-        return store.delete_follow_up(slug, item_id).to_dict()
+        return person_view(store.delete_follow_up(slug, item_id))
 
     @app.delete("/api/people/{slug}")
     async def delete_person(slug: str):
@@ -570,9 +668,9 @@ def create_app(
         return [r.to_dict() for r in store.list_sources(slug)]
 
     @app.get("/api/people/{slug}/sources/{source_id}")
-    async def get_source(slug: str, source_id: str):
+    def get_source(slug: str, source_id: str):
         record, markdown = store.get_source(slug, source_id)
-        return {**record.to_dict(), "markdown": markdown}
+        return {**record.to_dict(), "markdown": markdown, "links": resources.links(markdown)}
 
     @app.get("/api/people/{slug}/sources/{source_id}/observations")
     async def get_observations(slug: str, source_id: str):
@@ -712,13 +810,56 @@ def create_app(
     # ------------------------------------------------------------------ graph
     @app.get("/api/graph")
     async def get_graph():
-        return await run_in_threadpool(build_graph, store)
+        return await run_in_threadpool(circle)
 
     @app.post("/api/graph/link")
     async def link_graph():
         """Add the links found in everyone's notes and profiles to their References sections."""
         result = await run_in_threadpool(link_people, store)
-        return {**result, "graph": await run_in_threadpool(build_graph, store)}
+        return {**result, "graph": await run_in_threadpool(circle)}
+
+    # -------------------------------------------------------------- resources
+    @app.get("/api/resources")
+    def list_resources():
+        """Your own resources (data/resources/*.md), the last edited first."""
+        return [r.to_summary() for r in resources.list()]
+
+    @app.post("/api/resources", status_code=201)
+    def create_resource(body: ResourceWrite):
+        return resources.view(resources.create(body.name, body.url, body.markdown))
+
+    @app.get("/api/resources/{slug}")
+    def get_resource(slug: str):
+        """A resource with its note, where the note's [[links]] lead, and which resources link to it."""
+        return resources.view(slug)
+
+    @app.put("/api/resources/{slug}")
+    def update_resource(slug: str, body: ResourceWrite):
+        """Save a resource. A new name is also put in the [[links]] of the notes that link to it."""
+        return resources.view(resources.update(slug, body.name, body.url, body.markdown))
+
+    @app.get("/api/resources/{slug}/file")
+    def get_resource_file(slug: str):
+        """The resource's PDF or Markdown file, to show in the browser (Markdown as plain text)."""
+        file = resources.file(slug)
+        kind = "application/pdf" if file.kind == "pdf" else "text/plain; charset=utf-8"
+        return FileResponse(file.path, media_type=kind, filename=file.name, content_disposition_type="inline",
+                            headers={"X-Content-Type-Options": "nosniff"})
+
+    @app.put("/api/resources/{slug}/file")
+    def put_resource_file(slug: str, file: UploadFile):
+        """Keep a PDF or .md file with a resource; the one it had goes to the trash."""
+        resources.attach(slug, file.filename or "", file.file)
+        return resources.view(slug)
+
+    @app.delete("/api/resources/{slug}/file")
+    def delete_resource_file(slug: str):
+        resources.detach(slug)
+        return resources.view(slug)
+
+    @app.delete("/api/resources/{slug}")
+    def delete_resource(slug: str):
+        return {"deleted": slug, "moved_to": str(resources.delete(slug))}
 
     # ---------------------------------------------------------------- library
     @app.get("/api/library")

@@ -8,7 +8,9 @@ from typing import Awaitable, Callable
 from . import local_llm
 from .config import Settings
 from .gemini import GeminiService
+from .graph import written_by_user
 from .prompts import SYNTHESIS_SYSTEM, SYNTHESIS_TASK
+from .resources import Resources, keep_links, unlinked
 from .schemas import ProfileUpdate
 from .store import Person, SourceRecord, Store, split_frontmatter, split_references, strip_source_log
 
@@ -84,8 +86,15 @@ def apply_update(
     if not body.lstrip().startswith("#"):
         body = f"# {person.name}\n\n{body}"
     body, _ = split_references(body)  # save_profile keeps the stored References section
+    # Links the model dropped: those the profile had, and those in the user's notes that lead somewhere. Notes from
+    # Obsidian link to many things that aren't here, and the profile may use the same words.
+    notes = "\n\n".join(written_by_user(store, person))
+    known = {link["target"] for link in Resources(store).links(notes) if link["to"]}
+    body = keep_links(notes, keep_links(person.body, body), known)
 
-    meta: dict = {"summary": (update.summary or "").strip() or person.summary}
+    # The summary and the list of changes are shown as plain text.
+    update.changes = [unlinked(change) for change in update.changes]
+    meta: dict = {"summary": unlinked(update.summary or "").strip() or person.summary}
     if not person.relationship and (update.relationship or "").strip():
         meta["relationship"] = update.relationship.strip()
     name_key = person.name.strip().lower()
