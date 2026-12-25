@@ -50,7 +50,7 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
 ./scripts/ubuntu-rehearsal.sh          # part of that check: on Canonical's clean Ubuntu in memory, install the package and let
                                        # it update itself, with the real apt, polkit and pkexec
 ./scripts/publish-ubuntu.sh --dry-run  # add the Ubuntu package and its signed update-ubuntu.json to release v<VERSION>, which
-                                       # publish-release.sh made; never a release with the Ubuntu package alone
+                                       # publish-release.sh made; --alone: a release without a Mac app, never marked latest
 ./scripts/share-model.sh               # share the local model's files with apps that can't reach Hugging Face; they find
                                        # this computer through SHOGAI_LOCAL_LLM_FALLBACK (set at build time or at start)
 ./scripts/privacy-check.sh             # offline session against build/macos/Shogai.app: no outbound connection,

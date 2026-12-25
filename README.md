@@ -502,8 +502,11 @@ git checkout v<VERSION>              # the commit the release was made from
 ```
 
 It signs with the update key, which the Mac has in its keychain: copy it over once with `./scripts/update-key.sh export
-FILE` there and `./scripts/update-key.sh import FILE` here (it goes into the login keyring), then delete the file. Never
-publish a release that has only the Ubuntu package: Mac apps look for their `update.json` in the latest release.
+FILE` there and `./scripts/update-key.sh import FILE` here (it goes into the login keyring), then delete the file.
+
+A version without a Mac app gets a release of its own with `./scripts/publish-ubuntu.sh --alone --notes FILE`, which needs
+no key. GitHub must not call it the latest release, and the script sees to that: Mac apps look for their `update.json` in
+the latest one, and the website for the Mac app. So installed Ubuntu apps are not offered it either; people download it.
 
 ## Run with Docker
 
