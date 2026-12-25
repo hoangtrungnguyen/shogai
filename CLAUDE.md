@@ -21,7 +21,10 @@ Gemini turns each input into a cited source note and merges them into one Markdo
   in the keychain; the local model is downloaded on first launch (setup screen, retry on the Models page) into
   `…/Shogai/models` via `scripts/local-llm.sh download`. Updates itself from GitHub Releases: the backend finds and
   checks the new version (`shogai/updates.py`), the shell swaps the apps (`desktop/src/update.rs`). Built by
-  `scripts/macos-native.sh`; see docs/macos-packaging.md.
+  `scripts/macos-native.sh`; see docs/macos-packaging.md. On Ubuntu the same program, from a .deb (`scripts/ubuntu-app.sh`,
+  installed in `/opt/shogai`): `src/gtk.rs` in place of `src/appkit.rs`, `src/update_ubuntu.rs` in place of `src/update.rs`
+  (updates: `shogai/updates_ubuntu.py`; `shogai/install_update.py` runs as root through pkexec and trusts nothing), data
+  in `~/.local/share/shogai/data`, the Gemini key in the login keyring (`secret-tool`).
 - `data/` — the Markdown database. Port 8000 has no login and holds all personal data; only 8001 (public page) may be exposed.
   With `SHOGAI_PUBLIC_ASK=on` (off by default) visitors there can ask an AI: `backend/shogai/public_ask.py` gives the
   model `data/public/` and no tools, within daily limits (counted in `data/public-ask.json`). Never give it anything else.
@@ -42,6 +45,14 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
                                        # Python, heic2png, llama-server and Tauri window (scripts/macos-native.sh),
                                        # then run a copy with an empty environment and check it
 ./scripts/macos-app.sh dmg             # ... and build/macos/Shogai-<version>-arm64.dmg, checked from the DMG
+./scripts/ubuntu-app.sh check          # Ubuntu app: build build/ubuntu/shogai_<version>_amd64.deb (Zig builds the C++ parts, from
+                                       # the pins in scripts/macos-*.sh), then run it from the package on an Xvfb screen
+./scripts/ubuntu-rehearsal.sh          # part of that check: on Canonical's clean Ubuntu in memory, install the package and let
+                                       # it update itself, with the real apt, polkit and pkexec
+./scripts/publish-ubuntu.sh --dry-run  # add the Ubuntu package and its signed update-ubuntu.json to release v<VERSION>, which
+                                       # publish-release.sh made; never a release with the Ubuntu package alone
+./scripts/share-model.sh               # share the local model's files with apps that can't reach Hugging Face; they find
+                                       # this computer through SHOGAI_LOCAL_LLM_FALLBACK (set at build time or at start)
 ./scripts/privacy-check.sh             # offline session against build/macos/Shogai.app: no outbound connection,
                                        # 127.0.0.1 only, no planted personal detail in logs/caches (part of check)
 ./scripts/release.sh                   # release gate: every test suite below, then the DMG built and checked with
@@ -63,5 +74,5 @@ cd backend && uv run pytest   # offline, Gemini faked
 cd frontend && npm test
 cd feedback && uv run pytest  # the feedback service, against the Firestore emulator (gcloud starts it)
 cd heic2png && cargo test
-cd desktop && cargo test      # the macOS app's link policy (builds Tauri: minutes the first time)
+cd desktop && cargo test      # the app's link policy, on a Mac or Ubuntu (builds Tauri: minutes the first time)
 ```

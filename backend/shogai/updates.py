@@ -1,4 +1,5 @@
-"""Updates of the macOS app: find a newer version, download it, check it, and put it ready to install.
+"""Updates of the macOS app: find a newer version, download it, check it, and put it ready to install. The Ubuntu app's
+are the same up to the install: shogai/updates_ubuntu.py says what differs.
 
 A new version comes out about once a week, as a DMG on GitHub Releases (scripts/publish-release.sh). Installed by hand,
 each one means a download, a drag to Applications and macOS's Open Anyway; so the app offers the new version itself.
@@ -73,23 +74,29 @@ class _Stopped(Exception):
     """The user, or the end of the server, stopped the download."""
 
 
-class Release(BaseModel):
-    """What update.json says about a release. Written by scripts/update-feed.py; a later one may say more."""
+class Announced(BaseModel):
+    """What the app's signed file says about a release. Written by scripts/update-feed.py; a later one may say more."""
 
     model_config = ConfigDict(frozen=True, strict=True, extra="ignore")
     app: Literal["app.shogai.Shogai"]
     version: str = Field(pattern=VERSION_PATTERN, max_length=60)
     commit: str = Field(max_length=60)
     published: str = Field(max_length=40)  # ISO 8601
-    arch: Literal["arm64"]
-    min_macos: str = Field(pattern=r"^\d{1,3}(\.\d{1,3}){0,2}$")
-    file: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*\.dmg$", max_length=120)
+    file: str
     url: str = Field(pattern=r"^(https://|http://127\.0\.0\.1:)", max_length=2000)
     size: int = Field(gt=0, le=4 * 1024**3)
     unpacked_size: int = Field(gt=0, le=16 * 1024**3)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     notes: str = Field(default="", max_length=50_000)  # Markdown
     page: str = Field(pattern=r"^https://", max_length=2000)
+
+
+class Release(Announced):
+    """update.json: the Mac app's."""
+
+    arch: Literal["arm64"]
+    min_macos: str = Field(pattern=r"^\d{1,3}(\.\d{1,3}){0,2}$")
+    file: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*\.dmg$", max_length=120)
 
 
 def version_key(version: str) -> tuple:
@@ -122,15 +129,15 @@ def read_keys(path: Path = KEYS_FILE) -> list[Ed25519PublicKey]:
             for line in lines if line and not line.startswith("#")]
 
 
-def sign_feed(release: Release, key: Ed25519PrivateKey) -> str:
+def sign_feed(release: Announced, key: Ed25519PrivateKey) -> str:
     """The update.json that announces `release` (for scripts/update-feed.py and the tests; the app only reads them)."""
     signed = release.model_dump_json()
     signature = base64.b64encode(key.sign(SIGNED_AS + signed.encode())).decode()
     return json.dumps({"signed": signed, "signature": signature}, indent=2) + "\n"
 
 
-def read_feed(text: str, keys: list[Ed25519PublicKey]) -> Release:
-    """The release an update.json announces. UpdateError unless one of `keys` signed it."""
+def read_feed(text: str, keys: list[Ed25519PublicKey], kind: type[Announced] = Release) -> Any:
+    """The release, of this `kind`, that an update.json announces. UpdateError unless one of `keys` signed it."""
     try:
         envelope = json.loads(text)
         signed, signature = envelope["signed"].encode(), base64.b64decode(envelope["signature"], validate=True)
@@ -139,7 +146,7 @@ def read_feed(text: str, keys: list[Ed25519PublicKey]) -> Release:
     if not any(_signed_by(key, signature, signed) for key in keys):
         raise UpdateError("The update information on GitHub is not signed by Shōgai's developer, so it was ignored.")
     try:
-        return Release.model_validate_json(signed)
+        return kind.model_validate_json(signed)
     except ValidationError as exc:
         raise UpdateError("This version of Shōgai can't read the update information. Download the newest version from "
                           "Shōgai's page.") from exc
@@ -166,6 +173,9 @@ def _explain(exc: httpx.HTTPError) -> str:
 
 
 class Updates:
+    kind: type[Announced] = Release  # what the app's file announces
+    ready_name = APP_NAME  # in ready/
+
     def __init__(self, settings: Settings, *, keys: list[Ed25519PublicKey] | None = None,
                  app: Path | None = None, transport: httpx.BaseTransport | None = None,
                  clock: Callable[[], datetime] | None = None, macos: str | None = None, retry_wait: Any = None,
@@ -210,7 +220,7 @@ class Updates:
             state.update({key: saved[key] for key in state if key in saved})
         state["auto"] = state["auto"] is not False
         try:
-            self._latest = read_feed(state["feed"], self.keys) if state["feed"] else None
+            self._latest = read_feed(state["feed"], self.keys, self.kind) if state["feed"] else None
         except UpdateError:  # signed with a key this version no longer trusts
             state["feed"] = None
         return state
@@ -275,7 +285,11 @@ class Updates:
     def _is_ready(self, release: Release) -> bool:
         if self.by_hand():
             return self._dmg(release).is_file()  # it has this name only once it is complete and checked
-        return self._state["ready"] == release.version and (self.dir / "ready" / APP_NAME).is_dir()
+        return self._state["ready"] == release.version and (self.dir / "ready" / self.ready_name).exists()
+
+    def command(self) -> str | None:
+        """What to type to install the download by hand, where that is how it is done."""
+        return None
 
     def busy(self) -> bool:
         return self._worker is not None and self._worker.is_alive()
@@ -306,6 +320,7 @@ class Updates:
                 "done_bytes": self._fetched(offer) if offer else 0,
                 "error": self._error if phase == "failed" else None,
                 "by_hand": self.by_hand() if offer else None,
+                "command": self.command(),
                 "updated_from": self._state["updated_from"],  # until the user has seen it
                 "notes": current.notes if current else None,  # of the version that runs
                 "page": current.page if current else None,
@@ -336,7 +351,7 @@ class Updates:
             if self.busy():  # a new offer must not replace the one being downloaded
                 return
             text = self._ask()
-            latest = read_feed(text, self.keys)
+            latest = read_feed(text, self.keys, self.kind)
             with self._lock:
                 self._latest, self._error = latest, None
                 self._state.update(feed=text, checked_at=self._clock().isoformat(timespec="seconds"))

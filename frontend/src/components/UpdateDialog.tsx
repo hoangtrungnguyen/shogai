@@ -1,10 +1,12 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useState } from "react";
 import { api } from "../api";
+import { IS_MAC } from "../platform";
 import { useJobs } from "../state";
 import type { UpdateInfo, UpdateOffer } from "../types";
 import { downloadLabel, inProgress, progressLabel, updatePercent } from "../updates";
 import { useUpdate } from "../updateState";
+import { copyText } from "../util";
 import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
 
@@ -35,6 +37,16 @@ function Ok() {
         </button>
       </Dialog.Close>
     </div>
+  );
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => setCopied(await copyText(text));
+  return (
+    <button type="button" className="btn primary" onClick={() => void copy()}>
+      <Icon name={copied ? "check" : "copy"} size={16} /> {copied ? "Copied" : "Copy"}
+    </button>
   );
 }
 
@@ -86,6 +98,26 @@ function Steps({ info, offer }: { info: UpdateInfo; offer: UpdateOffer }) {
       </>
     );
   }
+  if (info.phase === "ready" && info.command) {
+    return (
+      <>
+        <p>{info.by_hand} You can install the new version yourself. Quit Shōgai, then run this in a terminal:</p>
+        <pre className="update-command">{info.command}</pre>
+        <div className="update-actions">
+          <CopyButton text={info.command} />
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => void act(() => api.openUpdateInstaller(offer.version))}
+          >
+            <Icon name="open" size={16} /> Show the package
+          </button>
+          {later}
+        </div>
+      </>
+    );
+  }
   if (info.phase === "ready" && info.by_hand) {
     return (
       <>
@@ -116,8 +148,11 @@ function Steps({ info, offer }: { info: UpdateInfo; offer: UpdateOffer }) {
         <p>
           {running > 0
             ? `Ready to install once Shōgai has finished ${running === 1 ? "the job" : `the ${running} jobs`} it is working on.`
-            : "Ready to install: Shōgai closes, and opens again as the new version. Save what you are writing first. " +
-              "If you choose Later, it is installed when you quit."}
+            : IS_MAC
+              ? "Ready to install: Shōgai closes, and opens again as the new version. Save what you are writing first. " +
+                "If you choose Later, it is installed when you quit."
+              : "Ready to install: Ubuntu asks for your password, then Shōgai closes and opens again as the new version. " +
+                "Save what you are writing first. If you choose Later, nothing is installed until you come back here."}
         </p>
         <div className="update-actions">
           <button

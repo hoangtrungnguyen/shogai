@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
+import { IS_MAC } from "../platform";
 import { recentPeople, rememberPerson } from "../recent";
 import { buildIndex, fold, foldWords, searchPeople, type PersonHit } from "../search";
 import { usePeople } from "../state";
@@ -10,7 +11,6 @@ import { Icon } from "./Icon";
 import { NoteResult } from "./NoteResult";
 import { asHit, PersonResult } from "./PersonResult";
 
-const IS_MAC = /Mac|iPhone|iPad/.test(navigator.userAgent);
 const MOD = IS_MAC ? "⌘" : "Ctrl";
 const SHORTCUT = IS_MAC ? "⌘K" : "Ctrl+K";
 const LIMIT = 8;

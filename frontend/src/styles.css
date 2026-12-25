@@ -6032,6 +6032,18 @@ mark.hl {
   margin-top: 4px;
 }
 
+.update-command {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--paper);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 .update-actions {
   display: flex;
   flex-wrap: wrap;

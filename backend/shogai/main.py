@@ -58,6 +58,7 @@ from .resources import Resources
 from .store import InvalidValue, NotFound, Person, Store, StoreError, atomic_write, now_iso, safe_filename, slugify
 from .synthesis import Synthesizer
 from .updates import UpdateError, Updates
+from .updates_ubuntu import updates_for
 
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"}
 MAX_TEXT_FILE_BYTES = 8 * 1024 * 1024
@@ -249,7 +250,7 @@ def create_app(
     feedback = feedback or Feedback(settings)
     usage.on_record(settings.usage_log_path, feedback.count_model_call)
     jobs = JobManager(on_finish=feedback.count_job)
-    updates = updates or Updates(settings)  # the macOS app's own updates (updates.py)
+    updates = updates or updates_for(settings)  # the app's own updates (updates.py, updates_ubuntu.py)
     pipeline = IngestPipeline(store, gem, settings, analyzers=analyzers, synthesizer=synthesizer)
     advisor = Advisor(store, gem, settings)
     corrector = Corrector(store, gem, settings)
@@ -367,7 +368,7 @@ def create_app(
             "offline": settings.offline,
             "public_profile": settings.public_profile,  # About me and the public page (SHOGAI_PUBLIC_PROFILE)
             "feedback": feedback.enabled,  # the quick form and usage counts (SHOGAI_FEEDBACK_URL; off offline)
-            "updates": updates.enabled,  # the macOS app updates itself (SHOGAI_UPDATE_URL; off offline)
+            "updates": updates.enabled,  # the app updates itself (SHOGAI_UPDATE_URL; off offline)
             "models": {
                 "analyze": settings.model_analyze,  # video, audio and papers: always Gemini
                 "notes": settings.local_model if settings.uses_local("text") else settings.model_analyze,
@@ -433,12 +434,12 @@ def create_app(
             raise HTTPException(502, str(exc))
 
     # ---------------------------------------------------------------- updates
-    # The macOS app's own updates (updates.py). Everywhere else every route answers 404 and the UI shows none of it.
+    # The app's own updates (updates.py). Everywhere else every route answers 404 and the UI shows none of it.
     # Downloading and restarting take a JSON body, so a website open in the user's browser can't trigger them: the
     # browser asks this server first (CORS), and it says no.
     def updates_on() -> Updates:
         if not updates.enabled:
-            raise HTTPException(404, "Only the Mac app updates itself, and not in offline mode or with "
+            raise HTTPException(404, "Only the installed app updates itself, and not in offline mode or with "
                                      "SHOGAI_UPDATE_URL=off.")
         return updates
 
@@ -484,7 +485,7 @@ def create_app(
             raise HTTPException(409, str(exc)) from exc
         return await run_in_threadpool(up.snapshot)
 
-    @app.post("/api/update/installer", summary="Open the downloaded DMG, where the app can't replace itself")
+    @app.post("/api/update/installer", summary="Show the downloaded installer, where the app can't replace itself")
     async def open_update_installer(body: UpdateVersion, up: Updates = Depends(updates_on)):
         try:
             await run_in_threadpool(up.open_installer, body.version)

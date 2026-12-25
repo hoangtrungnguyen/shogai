@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field, replace
 from typing import Any
 from pathlib import Path
@@ -97,9 +98,11 @@ def _read_version() -> str:
 DEFAULT_FEEDBACK_URL = "https://shogai-feedback-858028414121.asia-southeast1.run.app"
 
 
-# Where the macOS app looks for a newer version (shogai/updates.py): a file signed by the developer, beside the DMG of
-# the latest GitHub release (scripts/publish-release.sh). SHOGAI_UPDATE_URL overrides it; "off" removes the feature.
-DEFAULT_UPDATE_URL = "https://github.com/hoangtrungnguyen/shogai/releases/latest/download/update.json"
+# Where the app looks for a newer version (shogai/updates.py): a file signed by the developer, beside the DMG and the
+# Ubuntu package of the latest GitHub release (scripts/publish-release.sh, scripts/publish-ubuntu.sh). SHOGAI_UPDATE_URL
+# overrides it; "off" removes the feature.
+DEFAULT_UPDATE_URL = ("https://github.com/hoangtrungnguyen/shogai/releases/latest/download/"
+                      + ("update-ubuntu.json" if sys.platform == "linux" else "update.json"))
 
 
 def _service_url(name: str, default: str) -> str | None:
@@ -181,7 +184,7 @@ class Settings:
     backup_dir: Path | None = None  # SHOGAI_BACKUP_PATH; None means backups/ beside the data folder's project
     # SHOGAI_FEEDBACK_URL: the feedback service; None (or offline mode) turns the quick form and usage counts off.
     feedback_url: str | None = None
-    # SHOGAI_UPDATE_URL: where the macOS app looks for a newer version; None turns updates off. SHOGAI_UPDATES_DIR (set
+    # SHOGAI_UPDATE_URL: where the macOS or Ubuntu app looks for a newer version; None turns updates off. SHOGAI_UPDATES_DIR (set
     # by the app): where it keeps the download; None means updates/ beside the data folder.
     update_url: str | None = None
     updates_dir: Path | None = None
