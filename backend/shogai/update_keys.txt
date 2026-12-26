@@ -1,0 +1,4 @@
+# The keys whose signature the Mac app trusts on an update (shogai/updates.py): Ed25519 public keys, one per line, made
+# by ./scripts/update-key.sh create. An installed app knows only the keys it came with. So to change keys, first publish
+# a version that lists both, signed with the old key; the ones after it can be signed with the new key.
+-RfNTDJ37TUJhY41B74qj-WcSnean_sb4_oIC_JqXVA

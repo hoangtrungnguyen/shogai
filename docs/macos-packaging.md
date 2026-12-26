@@ -84,7 +84,10 @@ window hidden with `SHOGAI_APP_HIDDEN=1`, so a check does not take the screen). 
    starts the model with vision. Every other app in the check gets a mirror where nothing listens;
 9. no file in the app changed; the bundled HEIC decoders work (below);
 10. an offline session makes no outbound connection and leaves no planted personal detail in a log, a cache or a
-    crash report (`scripts/privacy-check.sh`, see "Privacy and offline").
+    crash report (`scripts/privacy-check.sh`, see "Privacy and offline");
+11. the app updates itself to a version 99.0.0 of the same build, from a stand-in for GitHub on this Mac, with Restart
+    to update and by quitting, and goes back when the new version can't start (see "Updates"). Every other app in the
+    check has updates off.
 
 `./scripts/macos-app.sh dmg` runs the same check on the app copied out of the DMG, after checking that the DMG holds
 exactly the built app (`diff -r`) and a link to `/Applications`. A check this Mac cannot run (no downloaded model to
@@ -308,11 +311,13 @@ it:
   - an app whose version disagrees with `VERSION`;
   - an app built with uncommitted changes;
   - an app built from a commit that isn't on GitHub's `main`, where the tag `v<VERSION>` will point;
+  - an app that doesn't trust this Mac's update key, or a Mac without the key (see "Updates");
   - a version that already has a release.
 
   `--dry-run` checks all of that and shows the release and its notes; `--draft` saves it unpublished;
-  `--prerelease` marks it (a version with a hyphen, such as `1.0.0-beta.1`, always is); `--notes FILE` adds your
-  own text above the install notes. Needs `gh`, signed in with write access to the repository.
+  `--prerelease` marks it (a version with a hyphen, such as `1.0.0-beta.1`, always is); `--notes FILE` adds what's
+  new above the install notes, and the app shows it before it updates. Needs `gh`, signed in with write access to
+  the repository.
 - **Python pinned.** The app's Python is python-build-standalone `20260510`, CPython 3.13.13
   (`install_only_stripped`), downloaded once into `build/python` and checked against the SHA256 from that release's
   `SHA256SUMS`, whatever uv has installed (before: whichever 3.13 uv had, 3.13.5 on this Mac). This build's
@@ -332,8 +337,72 @@ refuses to open the app until they allow it in System Settings ▸ Privacy & Sec
 signing and notarization remove that step. The DMG itself must then be unsigned: v0.3.1's DMG was signed ad hoc, and
 macOS 15 assessed it when a downloaded copy was opened, refused it ("Apple could not verify…", Done / Move to Trash)
 and offered no Open Anyway for it; one click on Move to Trash deleted the download (TSK-009.9). An unsigned DMG
-opens without a prompt and leaves the check to the app, which Open Anyway allows. Each fresh copy of the app (a
-reinstall) needs Open Anyway again.
+opens without a prompt and leaves the check to the app, which Open Anyway allows. Each copy of the app installed from
+a browser's download needs Open Anyway again; one the app installs itself (below) doesn't.
+
+## Updates
+
+A new version comes out about once a week. By hand each one costs a download, a drag to Applications and Open Anyway,
+so the app offers it, downloads it and puts it in place itself. The first version that can do that still has to be
+installed by hand.
+
+**For the user.** The sidebar shows *Update to 0.4.0*. It opens what's new and *Download the update*; once that is
+done, *Restart now*, or *Later*: then the new version goes in when they quit. *Settings ▸ Updates* has the switch for
+the daily look and *Check now*; so does the menu, Shōgai ▸ Check for Updates…. Nothing is downloaded, and the app never
+restarts, unless they ask. After an update the sidebar has *What's new in 0.4.0* until they open it.
+
+**How it works.**
+
+1. `scripts/publish-release.sh` puts a third file on the release, `update.json`: version, notes, and the DMG's address,
+   size and SHA256, signed with the developer's Ed25519 key. GitHub serves the newest release's at
+   `releases/latest/download/update.json`; drafts and pre-releases are never "latest", so no app offers them.
+2. The backend (`backend/shogai/updates.py`) reads that address 20 s after launch if the last look was a day ago or
+   more, then once a day. It ignores a file that none of the keys in `update_keys.txt` signed, and a version that isn't
+   newer than its own. The app is signed ad hoc, which says nothing about who made it, so this signature is what tells
+   a real update from a fake one, also if the GitHub account were taken over.
+3. On *Download* it fetches the DMG into `~/Library/Application Support/Shogai/updates` (a cut or stopped download
+   continues where it was), compares its SHA256, copies the app out and checks its bundle id, version and code
+   signature. A download by the app carries no quarantine flag, so macOS doesn't ask for Open Anyway.
+4. The shell (`desktop/src/update.rs`) stops the server as a quit does (running jobs finish first), checks the
+   signature once more and exchanges the two apps in one step (`renamex_np` with `RENAME_SWAP`): there is a whole app
+   in place at every moment. It opens the new version with the settings the old one had. The data folder isn't touched.
+5. The old version stays in `updates/previous` until the new one's server has answered. If it doesn't, the window
+   offers *Go Back*, and that version isn't offered again.
+
+| When | Then |
+|---|---|
+| GitHub can't be reached | the daily look tries again 15 minutes later, silently; *Check now* and a download say so |
+| The download doesn't match, or isn't what was announced | it is deleted, and the user can try again |
+| The app can't replace itself: another user installed it, it runs from the DMG or a temporary copy (App Translocation), it is on another disk, or macOS refuses | the same dialog opens the checked DMG and says how to drag it to Applications |
+| The new version needs a later macOS (`LSMinimumSystemVersion`) | *Settings* says which; the sidebar doesn't nag |
+| A release is withdrawn (deleted, or an older one marked latest) before the user restarts | the downloaded version is deleted at the next look |
+
+**The key.** `./scripts/update-key.sh create` makes it once: the private half goes into the developer's login keychain,
+the public half into `backend/shogai/update_keys.txt`, to be committed. Whoever has the private half can put code on
+every user's Mac. If it is lost, installed apps can't be updated any more, only reinstalled by hand, so keep a copy
+somewhere safe (`export`). To change keys, first publish a version that lists both, signed with the old one. A build
+without a key has updates off; `release.sh` and `publish-release.sh` refuse it.
+
+**A release, each week:** raise `VERSION`, write what's new in a Markdown file, merge to `main`, `./scripts/release.sh`,
+then `./scripts/publish-release.sh --notes FILE`.
+
+**What later versions must keep**, because older ones read it: `update.json` at that address, in this envelope, and
+signed with a key they know; `Shogai.app` at the top of the DMG; the bundle id `app.shogai.Shogai`; the version in both
+`Info.plist` and `Contents/Resources/app/VERSION`. A new version should also leave data the one before it can read, or
+*Go Back* ends in a broken app: no backup is made before an update, as with a reinstall by hand.
+
+**Checked** (2026-12-24, macOS 15.3): `macos-app.sh check` runs the whole way, with the app opened as the Finder opens
+it, a DMG made as the release's is, and a throwaway key: *Restart now*, quitting, and a version that can't start (it
+goes back without asking there, as nobody can answer). macOS logged no permission request for the disk image or for the
+exchange of the apps. The refusals (wrong key, altered file, wrong version, broken signature, cut connection) are in
+`backend/tests/test_updates.py`. The same day the release gate's app was also updated in its own window, with the real
+key and a stand-in for GitHub: stopping and continuing the download, losing the connection, jobs that still run, *What's
+new*, and *Go Back* ([e2e-checklist.md](e2e-checklist.md), section R).
+**Not checked yet:** a copy downloaded in a browser, allowed with Open Anyway and updated in `/Applications`, from one
+real GitHub release to the next (R11).
+
+**Known limit:** macOS remembers the microphone permission for one exact build of an app signed ad hoc, so it asks
+again after each update, when the user next records. A Developer ID ends that.
 
 ## Privacy and offline (TSK-009.8)
 
@@ -362,6 +431,9 @@ link, a photo with GPS, a broken HEIC photo, a voice memo and an advisor questio
   - crash reports (a crash during the session fails the check).
 
   None were found. A build from before the fixes below fails this check: it logs the broken photo's name.
+
+Once a day the app asks GitHub for the newest version (see "Updates"; *Settings* turns it off). That request holds the
+app's own version and nothing about the user. Offline mode turns updates off.
 
 Feedback (TSK-009.10) is the one thing the app sends by itself, and only once the user allows it: quick-form answers
 and weekly counts of pages by route template, AI jobs and model calls, to the developer's feedback service on Google

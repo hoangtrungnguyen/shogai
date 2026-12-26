@@ -52,10 +52,13 @@ from .public import (
     draft_reply,
     public_router,
 )
+from .public_ask import PublicAsk
 from .relay import Relay, RelayError
 from .resources import Resources
 from .store import InvalidValue, NotFound, Person, Store, StoreError, atomic_write, now_iso, safe_filename, slugify
 from .synthesis import Synthesizer
+from .updates import UpdateError, Updates
+from .updates_ubuntu import updates_for
 
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"}
 MAX_TEXT_FILE_BYTES = 8 * 1024 * 1024
@@ -161,10 +164,12 @@ class PublicFileWrite(BaseModel):
 class ReplyBody(BaseModel):
     message: str = Field(min_length=1, max_length=20_000)
     publish: bool = False  # also append the question and this reply to faq.md (public)
+    ai: bool = False  # AI drafted this reply; the sender sees that too
 
 
 class DeclineBody(BaseModel):
     message: str = Field(default="", max_length=20_000)
+    ai: bool = False
 
 
 class DraftBody(BaseModel):
@@ -193,6 +198,16 @@ class FeedbackPage(BaseModel):
     template: str = Field(max_length=40)  # a route template such as "person", never a path
 
 
+class UpdateAuto(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    auto: bool  # look for a new version once a day
+
+
+class UpdateVersion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: str = Field(max_length=60)  # the version the user was shown
+
+
 class RelayKeyCreate(BaseModel):
     label: str = Field(default="", max_length=80)  # whom the key is for; stays in this app
 
@@ -214,6 +229,7 @@ def create_app(
     synthesizer: Synthesizer | None = None,
     relay_transport: Any = None,  # tests: an httpx transport that reaches a relay app in-process
     feedback: Feedback | None = None,  # tests: one with a fake transport and clock
+    updates: Updates | None = None,  # tests: likewise, with a key of their own
 ) -> FastAPI:
     settings = settings or load_settings()
     if settings.choices is None:  # the Models page's choices; every component shares this settings object
@@ -234,6 +250,7 @@ def create_app(
     feedback = feedback or Feedback(settings)
     usage.on_record(settings.usage_log_path, feedback.count_model_call)
     jobs = JobManager(on_finish=feedback.count_job)
+    updates = updates or updates_for(settings)  # the app's own updates (updates.py, updates_ubuntu.py)
     pipeline = IngestPipeline(store, gem, settings, analyzers=analyzers, synthesizer=synthesizer)
     advisor = Advisor(store, gem, settings)
     corrector = Corrector(store, gem, settings)
@@ -256,9 +273,11 @@ def create_app(
 
     # The public listener: your public notes, read-only, on a port of its own. Requests come through the relay.
     # With the public profile off (SHOGAI_PUBLIC_PROFILE=off, as the Mac app sets it) it never starts.
+    # `ask` lets visitors ask an AI that reads those notes and nothing else (SHOGAI_PUBLIC_ASK, off by default).
+    ask = PublicAsk(settings, folder, gem) if settings.public_profile and settings.public_ask else None
     public_server = None
     if settings.public_profile and settings.public_port:
-        public_app = create_public_app(settings, folder=folder, relay_url=relay_url)
+        public_app = create_public_app(settings, folder=folder, relay_url=relay_url, ask=ask)
         public_server = PublicServer(public_app, settings.public_host, settings.public_port, settings.public_url)
 
     @asynccontextmanager
@@ -267,6 +286,7 @@ def create_app(
             await public_server.start()
         relay.start()
         feedback.start()  # sends only what the user allowed; without consent it does nothing
+        await run_in_threadpool(updates.start)
         if settings.desktop:  # the macOS app: the local model starts and stops with it
             outcome = await run_in_threadpool(runner.autostart)
             logging.getLogger("shogai").warning("Local model: %s", outcome)
@@ -274,6 +294,7 @@ def create_app(
         threading.Thread(target=store.index_notes, name="index-notes", daemon=True).start()
         yield
         feedback.stop()
+        await run_in_threadpool(updates.stop)  # a download resumes at the next Download
         await relay.stop()
         if public_server:
             await public_server.stop()
@@ -291,6 +312,7 @@ def create_app(
     app.state.public_server = public_server
     app.state.relay = relay
     app.state.feedback = feedback
+    app.state.updates = updates
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -325,8 +347,9 @@ def create_app(
         return JSONResponse({"detail": str(exc)}, status_code=400 if exc.status and exc.status < 500 else 502)
 
     def require_gemini(*jobs: str) -> None:
-        """503 unless Gemini is set up, or one of these jobs runs on the local model (it reports its own errors)."""
-        if any(settings.uses_local(job) for job in jobs):
+        """503 unless Gemini is set up, or one of these jobs runs on the local model or your own server (they report
+        their own errors)."""
+        if any(settings.uses_local(job) for job in jobs) or ("reply" in jobs and settings.outbound_client):
             return
         if settings.offline:
             raise HTTPException(503, offline_message("Gemini"))
@@ -345,6 +368,7 @@ def create_app(
             "offline": settings.offline,
             "public_profile": settings.public_profile,  # About me and the public page (SHOGAI_PUBLIC_PROFILE)
             "feedback": feedback.enabled,  # the quick form and usage counts (SHOGAI_FEEDBACK_URL; off offline)
+            "updates": updates.enabled,  # the app updates itself (SHOGAI_UPDATE_URL; off offline)
             "models": {
                 "analyze": settings.model_analyze,  # video, audio and papers: always Gemini
                 "notes": settings.local_model if settings.uses_local("text") else settings.model_analyze,
@@ -408,6 +432,71 @@ def create_app(
             return {"deleted": await fb.delete_sent()}
         except FeedbackUnavailable as exc:
             raise HTTPException(502, str(exc))
+
+    # ---------------------------------------------------------------- updates
+    # The app's own updates (updates.py). Everywhere else every route answers 404 and the UI shows none of it.
+    # Downloading and restarting take a JSON body, so a website open in the user's browser can't trigger them: the
+    # browser asks this server first (CORS), and it says no.
+    def updates_on() -> Updates:
+        if not updates.enabled:
+            raise HTTPException(404, "Only the installed app updates itself, and not in offline mode or with "
+                                     "SHOGAI_UPDATE_URL=off.")
+        return updates
+
+    @app.get("/api/update", summary="Whether a newer version is out, and how far its download is")
+    async def get_update(up: Updates = Depends(updates_on)):
+        return await run_in_threadpool(up.snapshot)
+
+    @app.put("/api/update/auto", summary="Turn the daily check for a new version on or off")
+    async def put_update_auto(body: UpdateAuto, up: Updates = Depends(updates_on)):
+        await run_in_threadpool(up.set_auto, body.auto)
+        return await run_in_threadpool(up.snapshot)
+
+    @app.post("/api/update/check", summary="Look for a new version now")
+    async def check_for_update(up: Updates = Depends(updates_on)):
+        try:
+            await run_in_threadpool(up.check)
+        except UpdateError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        return await run_in_threadpool(up.snapshot)
+
+    @app.post("/api/update/download", summary="Download this version (continues a stopped download) and check it")
+    async def download_update(body: UpdateVersion, up: Updates = Depends(updates_on)):
+        try:
+            await run_in_threadpool(up.start_download, body.version)
+        except UpdateError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return await run_in_threadpool(up.snapshot)
+
+    @app.delete("/api/update/download", summary="Stop the download; the next one continues where it stopped")
+    async def stop_update_download(up: Updates = Depends(updates_on)):
+        await run_in_threadpool(up.stop_download)
+        return await run_in_threadpool(up.snapshot)
+
+    @app.post("/api/update/restart", summary="Close the app, install the downloaded version and open it")
+    async def restart_to_update(body: UpdateVersion, up: Updates = Depends(updates_on)):
+        running = sum(not job.finished for job in jobs.list())
+        if running:
+            raise HTTPException(409, f"Shōgai is still working on {running} job{'s' if running > 1 else ''}. Update "
+                                     "when it is done.")
+        try:
+            await run_in_threadpool(up.restart, body.version)
+        except UpdateError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return await run_in_threadpool(up.snapshot)
+
+    @app.post("/api/update/installer", summary="Show the downloaded installer, where the app can't replace itself")
+    async def open_update_installer(body: UpdateVersion, up: Updates = Depends(updates_on)):
+        try:
+            await run_in_threadpool(up.open_installer, body.version)
+        except UpdateError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return await run_in_threadpool(up.snapshot)
+
+    @app.post("/api/update/seen", summary="The user has seen that the app was updated")
+    async def update_seen(up: Updates = Depends(updates_on)):
+        await run_in_threadpool(up.seen)
+        return await run_in_threadpool(up.snapshot)
 
     # ----------------------------------------------------------------- models
     @app.get("/api/models", summary="Which model runs each AI job, and whether Gemini and the local model are ready")
@@ -863,7 +952,7 @@ def create_app(
     public_only = [Depends(public_profile_on)]
 
     # The public routes also live here, so the public page can be tried on localhost (/ask.html).
-    app.include_router(public_router(folder, relay_url), dependencies=public_only)
+    app.include_router(public_router(folder, relay_url, ask), dependencies=public_only)
 
     @app.get("/llms.txt", include_in_schema=False, dependencies=public_only)
     def llms_txt():
@@ -879,6 +968,7 @@ def create_app(
             "folder": str(folder.root),
             "files": [f.summary() for f in folder.files(include_drafts=True)],
             "public": public,
+            "ask": ask.status() if ask else None,  # questions visitors asked the AI today
         }
 
     @app.get("/api/me/files/{path:path}", dependencies=public_only)
@@ -918,16 +1008,16 @@ def create_app(
     async def reply_request(request_id: str, body: ReplyBody):
         if body.publish and not settings.public_profile:  # refused before anything is saved or sent
             raise HTTPException(409, f"{PUBLIC_PROFILE_OFF} There are no public notes to add this reply to.")
-        record = await run_in_threadpool(queue.reply, request_id, body.message)
+        record = await run_in_threadpool(queue.reply, request_id, body.message, body.ai)
         published = None
         if body.publish:
-            published = (await run_in_threadpool(folder.add_faq, record.question, record.reply)).path
+            published = (await run_in_threadpool(folder.add_faq, record.question, record.reply, record.ai)).path
         relay_error = await relay.send_answer(record.id)  # the next sync retries when this fails
         return {**queue.get(record.id).to_owner(), "published": published, "relay_error": relay_error}
 
     @app.post("/api/requests/{request_id}/decline")
     async def decline_request(request_id: str, body: DeclineBody | None = None):
-        record = await run_in_threadpool(queue.decline, request_id, body.message if body else "")
+        record = await run_in_threadpool(queue.decline, request_id, body.message if body else "", bool(body and body.ai))
         relay_error = await relay.send_answer(record.id)
         return {**queue.get(record.id).to_owner(), "relay_error": relay_error}
 

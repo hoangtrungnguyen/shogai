@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- What Ubuntu asks before it installs an update of Shōgai: an administrator's password, every time. The program it
+     then runs installs only a newer Shōgai signed by its developer (backend/shogai/install_update.py). -->
+<policyconfig>
+  <vendor>Shōgai</vendor>
+  <vendor_url>https://github.com/hoangtrungnguyen/shogai</vendor_url>
+  <icon_name>app.shogai.Shogai</icon_name>
+  <action id="app.shogai.Shogai.update">
+    <description>Install a new version of Shōgai</description>
+    <description xml:lang="vi">Cài đặt phiên bản mới của Shōgai</description>
+    <message>Enter your password to install the new version of Shōgai</message>
+    <message xml:lang="vi">Nhập mật khẩu của bạn để cài đặt phiên bản mới của Shōgai</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/opt/shogai/install-update</annotate>
+  </action>
+</policyconfig>

@@ -1,0 +1,3 @@
+#!/bin/sh
+# /opt/shogai/install-update: what Shōgai runs through pkexec to install its own update (app.shogai.Shogai.policy).
+exec /opt/shogai/python/bin/python3 -I -B -m shogai.install_update "$@"

@@ -14,6 +14,8 @@
   --shu-wash: #f7e2da;
   --matcha: #5f7d45;
   --matcha-wash: #e7eddc;
+  --kincha: #a87b2a;
+  --kincha-wash: #f4ead3;
   --ok: #4f7a3a;
   --bad: #b23a2a;
   --radius: 14px;
@@ -39,6 +41,8 @@
     --shu-wash: #3b231c;
     --matcha: #a3c184;
     --matcha-wash: #222b1b;
+    --kincha: #dcb062;
+    --kincha-wash: #2f2716;
     --ok: #8fc074;
     --bad: #f07b69;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 28px rgba(0, 0, 0, 0.25);
@@ -304,6 +308,13 @@ textarea:focus {
 .pill.replied {
   background: var(--matcha-wash);
   color: var(--matcha);
+}
+
+.pill.ai {
+  display: inline-block;
+  margin-top: 6px;
+  background: var(--kincha-wash);
+  color: var(--kincha);
 }
 
 .pill.muted,

@@ -124,7 +124,8 @@ def secret_from(request: Request) -> str:
 
 def sender_view(row: dict[str, Any]) -> dict[str, Any]:
     """A request as the person who sent it sees it."""
-    return {k: row[k] for k in ("id", "status", "name", "question", "reply", "created", "delivered", "answered")}
+    view = {k: row[k] for k in ("id", "status", "name", "question", "reply", "created", "delivered", "answered")}
+    return {**view, "ai": bool(row["ai"])}
 
 
 # ------------------------------------------------------------------ bodies
@@ -150,6 +151,7 @@ class NewKey(BaseModel):
 class Answer(BaseModel):
     status: Literal["replied", "declined"]
     reply: str = Field(default="", max_length=20_000)
+    ai: bool = Field(default=False, description="AI drafted the reply. Whoever asked is told.")
 
 
 LLMS_TXT = """\
@@ -164,7 +166,8 @@ Send the key as `Authorization: Bearer <key>` on every call:
 - `POST /api/requests` with JSON `{"question": "...", "name": "who is asking (optional)"}` → `id` and `token`.
   Keep both: the reply is only shown to whoever has the key and the request's token.
 - `GET /api/requests/{id}` with the header `X-Request-Token: <token>` → `status` (pending, replied or
-  declined), `delivered` (when their app picked the question up) and `reply`
+  declined), `delivered` (when their app picked the question up), `reply`, and `ai` (true: AI drafted the
+  reply, and the person sent it)
 
 Full API description: /docs
 """
@@ -300,7 +303,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/owner/requests/{request_id}/answer", tags=["owner"], summary="Send the reply (or a decline)")
     def answer(request_id: str, body: Answer, owner: dict = Depends(owner_auth)):
-        if not store.answer(owner["id"], request_id, body.status, clean(body.reply)):
+        if not store.answer(owner["id"], request_id, body.status, clean(body.reply), body.ai):
             raise HTTPException(404, "No such request.")
         return {"id": request_id, "status": body.status}
 

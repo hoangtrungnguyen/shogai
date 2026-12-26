@@ -120,7 +120,15 @@ def test_keys_requests_and_replies_end_to_end(client, requester, relay_app, sett
     replied = client.post(f"/api/requests/{request['id']}/reply", json={"message": "Genmaicha."}).json()
     assert replied["synced"] is True and replied["relay_error"] is None
     answer = seen(requester, key["key"], tea).json()
-    assert answer["status"] == "replied" and answer["reply"] == "Genmaicha."
+    assert answer["status"] == "replied" and answer["reply"] == "Genmaicha." and answer["ai"] is False
+
+    # A reply that AI drafted says so: here, to whoever asked, and in faq.md when it is published.
+    drafted = client.post(f"/api/requests/{request['id']}/reply", json={"message": "Sencha.", "ai": True, "publish": True})
+    assert drafted.json()["ai"] is True and seen(requester, key["key"], tea).json()["ai"] is True
+    assert "Sencha.\n\n_Drafted by AI._" in (settings.public_root / "faq.md").read_text(encoding="utf-8")
+    assert next(r for r in client.get("/api/requests").json()["requests"] if r["id"] == request["id"])["ai"] is True
+    client.post(f"/api/requests/{request['id']}/reply", json={"message": "Genmaicha, I wrote this."})
+    assert seen(requester, key["key"], tea).json()["ai"] is False
 
     other = next(r for r in listing["requests"] if r["question"] == "Where do you live?")
     client.post(f"/api/requests/{other['id']}/decline", json={"message": "I keep that private."})

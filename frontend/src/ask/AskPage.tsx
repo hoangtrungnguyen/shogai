@@ -3,8 +3,10 @@ import { publicApi } from "../api";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import type { PublicInfo } from "../types";
+import { AskBox } from "./AskBox";
 
-/** The public page: the owner's public notes, read-only. Questions go through their relay, with a key. */
+/** The public page: the owner's public notes, read-only. If the owner turned it on, an AI answers questions about
+ * them; questions for the owner go through their relay, with a key. */
 export function AskPage() {
   const [info, setInfo] = useState<PublicInfo>();
   const [error, setError] = useState<string>();
@@ -66,13 +68,14 @@ export function AskPage() {
         </main>
 
         {info && (
-          <aside className="visitor-side">
+          <aside className={`visitor-side ${info.ask ? "with-ask" : ""}`}>
+            {info.ask && info.files.length > 0 && <AskBox who={who} limits={info.ask} />}
             <section className="card ask-card">
-              <h2>Ask {name ?? "a question"}</h2>
+              <h2>{info.ask ? `Ask ${who} personally` : `Ask ${name ?? "a question"}`}</h2>
               <p className="muted small">
                 To ask {who} something that isn’t here, you need a key from them: only people {who} gave a key can
                 send a question. {who.charAt(0).toUpperCase() + who.slice(1)} answers it personally; nothing is
-                answered automatically.
+                answered automatically{info.ask ? " there" : ""}.
               </p>
               {info.relay ? (
                 <a className="btn primary wide" href={info.relay} target="_blank" rel="noreferrer">

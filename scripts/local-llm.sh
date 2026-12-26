@@ -19,6 +19,8 @@
 #   SHOGAI_MODELS_DIR         where GGUF files live (default ~/.cache/shogai/models; never in data/)
 #   SHOGAI_LOCAL_LLM_MIRROR   download from this Hugging Face mirror instead of https://huggingface.co (same paths);
 #                             the files are still checked against the pinned sizes and SHA256
+#   SHOGAI_LOCAL_LLM_FALLBACK  another such address, e.g. a computer that runs scripts/share-model.sh, for when the
+#                             first one can't be reached or refuses; it continues where that one stopped
 #   SHOGAI_LOCAL_LLM_VISION   on | off (default on: also load the 205 MB vision projector so photos work)
 #   SHOGAI_LOCAL_LLM_MODEL    path to another GGUF to serve instead (no download, no vision), e.g. benchmarks
 #   SHOGAI_LOCAL_LLM_PORT     port (default 8095); the server listens on 127.0.0.1 only
@@ -35,7 +37,7 @@ MODE="${1:-serve}"
 [ $# -gt 0 ] && shift
 case "$MODE" in
   serve | download | ensure | files) ;;
-  -h | --help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h | --help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) die "Unknown mode '$MODE' (use: serve, download, ensure, files)" ;;
 esac
 
@@ -46,7 +48,8 @@ MODEL_FILE=(Qwen3.5-0.8B-Q4_K_M.gguf 532517120 bd258782e35f7f458f8aced1adc053e6e
 MMPROJ_FILE=(mmproj-F16.gguf 204987232 56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453
   Qwen3.5-0.8B-mmproj-F16.gguf)
 MODELS_DIR="${SHOGAI_MODELS_DIR:-$HOME/.cache/shogai/models}"
-MIRROR="${SHOGAI_LOCAL_LLM_MIRROR:-https://huggingface.co}"
+SOURCES=("${SHOGAI_LOCAL_LLM_MIRROR:-https://huggingface.co}")
+[ -z "${SHOGAI_LOCAL_LLM_FALLBACK:-}" ] || SOURCES+=("$SHOGAI_LOCAL_LLM_FALLBACK")
 VISION="${SHOGAI_LOCAL_LLM_VISION:-on}"
 PORT="${SHOGAI_LOCAL_LLM_PORT:-8095}"
 CTX="${SHOGAI_LOCAL_LLM_CTX:-8192}"
@@ -123,27 +126,41 @@ if [ "$MODE" = ensure ]; then
   exit 0
 fi
 
-file_size() { stat -f %z "$1" 2>/dev/null || stat -c %s "$1"; }
+# GNU stat first: it takes BSD's -f for "file system" and prints that, while BSD stat refuses -c and prints nothing.
+file_size() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1"; }
 sha256() { { shasum -a 256 "$1" 2>/dev/null || sha256sum "$1"; } | cut -d' ' -f1; }
 
 # local_name FILE SIZE SHA256 [SAVED_AS]: the name a file gets in MODELS_DIR.
 local_name() { echo "${4:-$1}"; }
 
-# fetch FILE SIZE SHA256 [SAVED_AS]: download into MODELS_DIR unless already there; resume a partial download.
+# fetch FILE SIZE SHA256 [SAVED_AS]: download into MODELS_DIR unless already there; resume a partial download. Asks
+# each of SOURCES in turn: the bytes are the same everywhere, so one continues where the one before stopped. Exits with
+# curl's status when none of them has it (backend/shogai/model_download.py puts that in words).
 fetch() {
-  local file="$1" size="$2" sum="$3" path="$MODELS_DIR/$(local_name "$@")"
+  local file="$1" size="$2" sum="$3" path="$MODELS_DIR/$(local_name "$@")" source code=1
   [ -f "$path" ] && [ "$(file_size "$path")" = "$size" ] && return 0
   mkdir -p "$MODELS_DIR"
-  echo "Downloading $file ($((size / 1000000)) MB) from ${MIRROR#https://}/$REPO ..."
   local progress=(--progress-bar)
   [ -t 2 ] || progress=(--silent --show-error)  # a log (the app) gets errors only; it follows the .part file's size
-  curl -fL "${progress[@]}" --retry 3 -C - -o "$path.part" "${MIRROR%/}/$REPO/resolve/$REVISION/$file"
-  [ "$(file_size "$path.part")" = "$size" ] || die "Download incomplete: $path.part (run again to resume)"
-  if [ "$(sha256 "$path.part")" != "$sum" ]; then
+  for source in "${SOURCES[@]}"; do
+    echo "Downloading $file ($((size / 1000000)) MB) from ${source#https://}/$REPO ..."
+    code=0
+    if [ ! -f "$path.part" ] || [ "$(file_size "$path.part")" != "$size" ]; then
+      # A server that does not answer, or stalls, must not hold up the next one for long.
+      curl -fL "${progress[@]}" --connect-timeout 20 --speed-limit 1000 --speed-time 30 --retry 3 -C - \
+        -o "$path.part" "${source%/}/$REPO/resolve/$REVISION/$file" || code=$?
+    fi
+    [ "$code" != 23 ] || exit 23  # the disk is full: for every source
+    [ "$code" = 0 ] || continue
+    if [ "$(file_size "$path.part")" = "$size" ] && [ "$(sha256 "$path.part")" = "$sum" ]; then
+      mv "$path.part" "$path"
+      return 0
+    fi
     rm -f "$path.part"
-    die "Downloaded $file has the wrong SHA256 and was deleted; run again"
-  fi
-  mv "$path.part" "$path"
+    code=1
+    echo "Downloaded $file has the wrong SHA256 and was deleted; run again" >&2
+  done
+  exit "$code"
 }
 
 if [ "$MODE" = files ]; then

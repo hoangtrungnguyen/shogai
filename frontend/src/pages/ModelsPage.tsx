@@ -3,6 +3,7 @@ import { api } from "../api";
 import { Icon } from "../components/Icon";
 import { DownloadBar } from "../components/ModelSetup";
 import { downloadAction, downloadPercent } from "../download";
+import { KEY_STORE } from "../platform";
 import { usePeople } from "../state";
 import type { ContextOption, LocalModelStatus, ModelJob, ModelsInfo, Provider } from "../types";
 
@@ -172,14 +173,14 @@ function LocalCard({
       )}
       <p className="muted">
         Private and works offline, but finds about a third of what Gemini finds in a note. A bigger context fits more
-        of your circle and longer notes, and takes more memory; restarting takes a few seconds. The Mac app stops it
+        of your circle and longer notes, and takes more memory; restarting takes a few seconds. The app stops it
         when you quit (run from source, it keeps running); use Stop to free its memory sooner.
       </p>
     </div>
   );
 }
 
-/** The Mac app's key field: the key goes to the keychain, and only its last four characters come back. */
+/** The app's key field: the key goes to the keychain (on Ubuntu, the keyring), and only its last four characters come back. */
 function KeyForm({ busy, onSave, label }: { busy: boolean; onSave: (key: string) => void; label: string }) {
   const [key, setKey] = useState("");
   return (
@@ -221,7 +222,7 @@ function GeminiCard({
   const { gemini } = info;
   const hint = gemini.key_hint ? ` (ending ${gemini.key_hint})` : "";
   let status = "No API key: set GEMINI_API_KEY in backend/.env and restart.";
-  if (gemini.key_source === "app") status = `API key saved in this Mac's keychain${hint}.`;
+  if (gemini.key_source === "app") status = `API key saved in ${KEY_STORE}${hint}.`;
   else if (gemini.key_source === "env") status = `API key from GEMINI_API_KEY${hint}.`;
   else if (gemini.key_editable) status = "No API key yet.";
   return (
@@ -245,7 +246,7 @@ function GeminiCard({
               className="btn small ghost"
               disabled={busy}
               onClick={() => {
-                if (window.confirm("Remove the Gemini API key from this Mac's keychain? Jobs set to Cloud stop working."))
+                if (window.confirm(`Remove the Gemini API key from ${KEY_STORE}? Jobs set to Cloud stop working.`))
                   onRemoveKey();
               }}
             >
@@ -260,7 +261,7 @@ function GeminiCard({
               <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
                 Google AI Studio
               </a>
-              . It is kept in this Mac's keychain, not in your data folder or its backups.
+              . It is kept in {KEY_STORE}, not in your data folder or its backups.
             </p>
           </>
         ))}

@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
-import type { MeInfo, PublicFileDetail, PublicListener } from "../types";
+import type { MeInfo, PublicAskStatus, PublicFileDetail, PublicListener } from "../types";
 import { formatBytes, timeAgo } from "../util";
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -25,7 +25,7 @@ A few sentences about who you are.
 ## How to reach me
 `;
 
-function ListenerCard({ listener }: { listener: PublicListener }) {
+function ListenerCard({ listener, ask }: { listener: PublicListener; ask: PublicAskStatus | null }) {
   if (!listener.enabled) {
     return (
       <div className="banner info">
@@ -57,6 +57,20 @@ function ListenerCard({ listener }: { listener: PublicListener }) {
           <Link to="/requests">Requests</Link>). To share the notes, expose only this address, e.g.{" "}
           <code>cloudflared tunnel --url {listener.local_url}</code>, and set <code>SHOGAI_PUBLIC_URL</code> to the
           address you get. Never expose port 8000: it holds your whole circle.
+        </p>
+        <p className="muted small">
+          {ask ? (
+            <>
+              Visitors can ask an AI about you. It reads these notes and nothing else. Today: {ask.questions}{" "}
+              {ask.questions === 1 ? "question" : "questions"}, {ask.tokens.toLocaleString("en")} of{" "}
+              {ask.token_limit.toLocaleString("en")} tokens.
+            </>
+          ) : (
+            <>
+              To let visitors ask an AI about you, answering from these notes only, set{" "}
+              <code>SHOGAI_PUBLIC_ASK=on</code> in <code>backend/.env</code> and restart.
+            </>
+          )}
         </p>
       </div>
     </section>
@@ -195,7 +209,7 @@ export function MePage() {
         </div>
       </header>
 
-      {me && <ListenerCard listener={me.public} />}
+      {me && <ListenerCard listener={me.public} ask={me.ask} />}
       {error && <div className="banner error">{error}</div>}
       {!me && !error && <p className="muted">Loading…</p>}
 

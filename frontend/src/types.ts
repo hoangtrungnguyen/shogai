@@ -167,6 +167,7 @@ export interface Health {
   desktop?: boolean; // the macOS app (SHOGAI_DESKTOP): it shows a setup screen while the local model is missing
   local_model?: DownloadState;
   feedback?: boolean; // the quick form and opt-in usage counts (SHOGAI_FEEDBACK_URL; off in offline mode)
+  updates?: boolean; // the macOS app updates itself (SHOGAI_UPDATE_URL; off in offline mode)
 }
 
 /** A ready-made comment on the quick form. */
@@ -185,6 +186,32 @@ export interface FeedbackInfo {
   waiting: number; // ratings and weeks not sent yet
   last_sent: string | null;
   service: string | null; // the feedback service's address
+}
+
+/** A version newer than the one that runs. */
+export interface UpdateOffer {
+  version: string;
+  published: string;
+  notes: string; // Markdown
+  page: string; // the release on GitHub
+  size: number;
+  problem: string | null; // why this Mac can't have it
+}
+
+/** GET /api/update, in the installed app: the newest version, if it is newer, and how far installing it is. */
+export interface UpdateInfo {
+  version: string; // the one that runs
+  auto: boolean; // looks for a new version once a day
+  checked_at: string | null;
+  phase: "none" | "available" | "downloading" | "preparing" | "ready" | "failed";
+  offer: UpdateOffer | null;
+  done_bytes: number;
+  error: string | null;
+  by_hand: string | null; // why the app can't replace itself here: the user installs the download
+  command: string | null; // Ubuntu: what to type to install the download by hand
+  updated_from: string | null; // the version before this one, until the user has seen what's new
+  notes: string | null; // what's new in the version that runs
+  page: string | null;
 }
 
 export type Provider = "gemini" | "local";
@@ -512,6 +539,21 @@ export interface PublicInfo {
   files: PublicFileDetail[];
   /** The owner's Shōgai Relay: with a key from them, ask them there. */
   relay: string | null;
+  /** What a visitor may ask the AI about these notes; null when the owner hasn't turned it on. */
+  ask: PublicAskInfo | null;
+}
+
+export interface PublicAskInfo {
+  per_visitor: number;
+  max_chars: number;
+}
+
+/** What visitors asked the AI today, for the owner. */
+export interface PublicAskStatus {
+  questions: number;
+  tokens: number;
+  token_limit: number;
+  per_visitor: number;
 }
 
 export interface PublicListener {
@@ -529,6 +571,7 @@ export interface MeInfo {
   folder: string;
   files: PublicFileSummary[];
   public: PublicListener;
+  ask: PublicAskStatus | null;
 }
 
 export type RequestStatus = "pending" | "replied" | "declined";
@@ -541,6 +584,8 @@ export interface InfoRequest {
   question: string;
   /** Your reply, or the message sent with a decline. */
   reply: string;
+  /** AI drafted that text. The sender is told. */
+  ai: boolean;
   created: string;
   updated: string;
   answered: string | null;

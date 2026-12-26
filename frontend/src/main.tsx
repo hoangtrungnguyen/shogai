@@ -4,6 +4,7 @@ import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
 import { ConsentDialog } from "./components/ConsentDialog";
 import { ModelSetup } from "./components/ModelSetup";
 import { QuickFeedback } from "./components/QuickFeedback";
+import { UpdateDialog } from "./components/UpdateDialog";
 import { FeedbackProvider } from "./feedbackState";
 import { publicProfile } from "./features";
 import { Sidebar } from "./components/Sidebar";
@@ -21,6 +22,7 @@ import { ReviewPage } from "./pages/ReviewPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { UsagePage } from "./pages/UsagePage";
 import { AppProvider, usePeople } from "./state";
+import { UpdateProvider } from "./updateState";
 import "./styles.css";
 
 function NotFound() {
@@ -47,32 +49,35 @@ function App() {
   const [setupOpen, setSetupOpen] = useState<boolean>();
   return (
     <AppProvider>
-      <FeedbackProvider>
-        <div className="app">
-          <Sidebar />
-          <main className="main">
-            <Routes>
-              <Route path="/" element={<PeoplePage />} />
-              <Route path="/people/:slug" element={<PersonPage />} />
-              <Route path="/people/:slug/review" element={<ReviewPage />} />
-              <Route path="/circle" element={<CirclePage />} />
-              <Route path="/consume" element={<ConsumePage />} />
-              <Route path="/advisor" element={<AdvisorPage />} />
-              <Route path="/resources" element={<ResourcesPage />} />
-              <Route path="/resources/:slug" element={<ResourcePage />} />
-              <Route path="/me" element={<MeRoute />} />
-              <Route path="/requests" element={<RequestsPage />} />
-              <Route path="/usage" element={<UsagePage />} />
-              <Route path="/models" element={<ModelsPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="*" element={<NotFound />} />
-            </Routes>
-          </main>
-        </div>
-        <ModelSetup onVisibleChange={setSetupOpen} />
-        <ConsentDialog blocked={setupOpen !== false} />
-        <QuickFeedback />
-      </FeedbackProvider>
+      <UpdateProvider>
+        <FeedbackProvider>
+          <div className="app">
+            <Sidebar />
+            <main className="main">
+              <Routes>
+                <Route path="/" element={<PeoplePage />} />
+                <Route path="/people/:slug" element={<PersonPage />} />
+                <Route path="/people/:slug/review" element={<ReviewPage />} />
+                <Route path="/circle" element={<CirclePage />} />
+                <Route path="/consume" element={<ConsumePage />} />
+                <Route path="/advisor" element={<AdvisorPage />} />
+                <Route path="/resources" element={<ResourcesPage />} />
+                <Route path="/resources/:slug" element={<ResourcePage />} />
+                <Route path="/me" element={<MeRoute />} />
+                <Route path="/requests" element={<RequestsPage />} />
+                <Route path="/usage" element={<UsagePage />} />
+                <Route path="/models" element={<ModelsPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+            </main>
+          </div>
+          <ModelSetup onVisibleChange={setSetupOpen} />
+          <ConsentDialog blocked={setupOpen !== false} />
+          <QuickFeedback />
+          <UpdateDialog />
+        </FeedbackProvider>
+      </UpdateProvider>
     </AppProvider>
   );
 }

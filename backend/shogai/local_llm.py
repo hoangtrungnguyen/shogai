@@ -444,10 +444,12 @@ async def text(settings: Settings, *, prompt: str | None = None, system: str, ta
 async def stream_text(settings: Settings, *, prompt: str | None = None, system: str, task: str,
                       messages: list[dict[str, Any]] | None = None, client: AsyncOpenAI | None = None,
                       max_tokens: int | None = MAX_TOKENS, temperature: float = 0.3,
-                      endpoint: Endpoint | None = None) -> AsyncIterator[str]:
+                      endpoint: Endpoint | None = None,
+                      on_usage: Callable[[dict[str, int | None]], Any] | None = None) -> AsyncIterator[str]:
     """Like ``text``, but yields the answer piece by piece as the model writes it.
 
-    The call is logged once the stream ends, stops with an error, or the caller stops reading.
+    The call is logged once the stream ends, stops with an error, or the caller stops reading; ``on_usage`` then gets
+    its token counts (``usage.openai_tokens``; empty when the model didn't get to say).
     """
     endpoint = endpoint or local_endpoint(settings)
     client = client or client_for(endpoint)
@@ -468,6 +470,8 @@ async def stream_text(settings: Settings, *, prompt: str | None = None, system: 
         raise endpoint.error(_describe(endpoint, settings, exc)) from exc
     finally:
         _log(settings, task, started, last, error=failure, endpoint=endpoint)
+        if on_usage is not None:
+            on_usage(usage.openai_tokens(getattr(last, "usage", None)))
 
 
 # ------------------------------------------------------------------ streaming tool chat (advisor, review)

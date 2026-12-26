@@ -239,9 +239,18 @@ function DeliveryNote({ request }: { request: InfoRequest }) {
   );
 }
 
+function AiLabel() {
+  return (
+    <span className="ai-label">
+      <Icon name="sparkle" size={11} /> Drafted by AI
+    </span>
+  );
+}
+
 function RequestCard({ request, onChanged }: { request: InfoRequest; onChanged: (note?: string) => void }) {
   const [editing, setEditing] = useState(request.status === "pending");
   const [text, setText] = useState(request.status === "replied" ? request.reply : "");
+  const [ai, setAi] = useState(request.ai); // AI drafted what is in the box; stays while you edit it
   const [instructions, setInstructions] = useState("");
   const [publish, setPublish] = useState(false);
   const publicNotes = publicProfile(usePeople().health); // off: no About me, so no public notes to draft from or add to
@@ -262,17 +271,24 @@ function RequestCard({ request, onChanged }: { request: InfoRequest; onChanged: 
     }
   }
 
-  const send = () => run("send", async () => (await api.reply(request.id, text, publish && !!publicNotes)).relay_error);
+  const send = () => run("send", async () => (await api.reply(request.id, text, publish && !!publicNotes, ai)).relay_error);
 
   function draft() {
     if (text.trim() && !confirm("Replace what you wrote with a draft?")) return;
-    void run("draft", async () => setText((await api.draftReply(request.id, instructions)).draft), false);
+    void run(
+      "draft",
+      async () => {
+        setText((await api.draftReply(request.id, instructions)).draft);
+        setAi(true);
+      },
+      false,
+    );
   }
 
   function decline() {
     const note = text.trim() ? " They will see your message." : "";
     if (!confirm(`Decline ${who}’s question?${note}`)) return;
-    void run("decline", async () => (await api.decline(request.id, text)).relay_error);
+    void run("decline", async () => (await api.decline(request.id, text, ai)).relay_error);
   }
 
   async function remove() {
@@ -327,6 +343,7 @@ function RequestCard({ request, onChanged }: { request: InfoRequest; onChanged: 
           <span className="muted small">
             {request.status === "replied" ? "You replied" : "You declined"}
             {request.answered ? ` ${timeAgo(request.answered)}` : ""}
+            {request.ai && <AiLabel />}
           </span>
           {request.reply ? <Markdown text={request.reply} /> : <p className="muted small">No message.</p>}
           <button
@@ -334,6 +351,7 @@ function RequestCard({ request, onChanged }: { request: InfoRequest; onChanged: 
             className="btn small ghost"
             onClick={() => {
               setText(request.reply);
+              setAi(request.ai);
               setEditing(true);
             }}
           >
@@ -365,8 +383,16 @@ function RequestCard({ request, onChanged }: { request: InfoRequest; onChanged: 
             maxLength={20000}
             placeholder={`Your reply to ${who}…`}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              if (!e.target.value.trim()) setAi(false); // emptied: what comes next is yours
+            }}
           />
+          {ai && (
+            <p className="muted small ai-note">
+              <AiLabel /> {who} will see this label too. Empty the box to write your own reply without it.
+            </p>
+          )}
           {publicNotes && (
             <label className="check">
               <input type="checkbox" checked={publish} onChange={(e) => setPublish(e.target.checked)} />

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { downloadAction, downloadLabel, downloadPercent, readSetupChoice, SETUP_KEY, setupPlan } from "../download";
 import type { SetupChoice } from "../download";
+import { THIS_COMPUTER } from "../platform";
 import { usePeople } from "../state";
 import type { DownloadStatus } from "../types";
 import { Icon } from "./Icon";
@@ -118,7 +119,7 @@ export function ModelSetup({ onVisibleChange }: { onVisibleChange?: (visible: bo
         <h2 id="setup-title">{state === "ready" ? "The local model is ready" : "Setting up the local model"}</h2>
         <p>
           Shōgai downloads its AI model once from Hugging Face: Qwen3.5-0.8B, which also reads photos (738 MB). It runs
-          on this Mac, so what you give it stays here. Gemini, in the cloud, finds more but needs your key: add it on
+          on {THIS_COMPUTER}, so what you give it stays here. Gemini, in the cloud, finds more but needs your key: add it on
           the Models page.
         </p>
         {download && <DownloadBar download={download} />}

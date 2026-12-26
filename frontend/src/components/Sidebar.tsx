@@ -2,6 +2,8 @@ import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useInbox, useJobs, usePeople, type TrackedJob } from "../state";
 import { publicProfile } from "../features";
 import type { Health } from "../types";
+import { updateButton } from "../updates";
+import { useUpdate } from "../updateState";
 import { Icon } from "./Icon";
 import { QuickSearch } from "./QuickSearch";
 
@@ -51,6 +53,8 @@ export function Sidebar() {
   const { people, health } = usePeople();
   const { jobs, dismiss } = useJobs();
   const { pending } = useInbox();
+  const { info, show } = useUpdate();
+  const update = updateButton(info);
 
   // Without a Gemini key the app still works when every switchable job runs on the local model.
   const allLocal = !!health?.providers && Object.values(health.providers).every((p) => p === "local");
@@ -113,7 +117,7 @@ export function Sidebar() {
         <NavLink to="/models" title="Switch each AI job between Gemini and the local model">
           <Icon name="sparkle" /> Models
         </NavLink>
-        <NavLink to="/settings" title="Feedback and other choices about this app">
+        <NavLink to="/settings" title="Updates, feedback and other choices about this app">
           <Icon name="settings" /> Settings
         </NavLink>
       </nav>
@@ -134,6 +138,12 @@ export function Sidebar() {
             <JobRow key={job.id} job={job} onDismiss={() => dismiss(job.id)} />
           ))}
         </div>
+      )}
+
+      {update && (
+        <button type="button" className="update-btn" onClick={() => show(update.dialog)}>
+          <Icon name={update.dialog === "news" ? "check" : "refresh"} /> <span className="truncate">{update.label}</span>
+        </button>
       )}
 
       <div className="side-foot" title={health?.data_dir}>

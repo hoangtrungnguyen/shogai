@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 import shogai_relay.app as relay_app
 from shogai_relay.app import Settings, create_app
+from shogai_relay.store import RelayStore
 
 
 def sha(secret):
@@ -98,6 +99,10 @@ def test_ask_deliver_and_answer(relay):
                       headers=bearer(token)).status_code == 200
     seen = relay.get(status_url, params={"token": sent["token"]}, headers=bearer(key)).json()
     assert seen["status"] == "replied" and seen["reply"] == "Genmaicha." and seen["answered"]
+    assert seen["ai"] is False  # an app that doesn't say leaves it at that
+    relay.post(f"/api/owner/requests/{sent['id']}/answer", json={"status": "replied", "reply": "Sencha.", "ai": True},
+               headers=bearer(token))
+    assert relay.get(status_url, params={"token": sent["token"]}, headers=bearer(key)).json()["ai"] is True
 
     other = ask(relay, key, question="Where do you live?").json()
     relay.post(f"/api/owner/requests/{other['id']}/answer", json={"status": "declined"}, headers=bearer(token))
@@ -105,6 +110,20 @@ def test_ask_deliver_and_answer(relay):
     assert seen.json()["status"] == "declined" and seen.json()["reply"] == ""
     assert relay.post(f"/api/owner/requests/{other['id']}/answer", json={"status": "maybe"},
                       headers=bearer(token)).status_code == 422
+
+
+def test_a_database_from_before_the_ai_label_is_upgraded(tmp_path):
+    store = RelayStore(tmp_path / "relay.db")
+    owner, _ = store.create_owner()
+    row, token = store.add_request(owner, store.add_key(owner, "0" * 64), "Linh", "Tea?")
+    store.answer(owner, row["id"], "replied", "Sencha.")
+    store._run("ALTER TABLE requests DROP COLUMN ai")
+    store.close()
+    for _ in range(2):  # and opening it again changes nothing
+        store = RelayStore(tmp_path / "relay.db")
+        old = store.request(row["id"])
+        assert old["reply"] == "Sencha." and old["ai"] == 0
+        store.close()
 
 
 def test_only_whoever_sent_a_request_sees_its_reply(relay):
