@@ -324,7 +324,9 @@ it:
 - **Release gate.** `./scripts/release.sh` refuses uncommitted changes (`--allow-dirty` to try it anyway), then runs
   the backend's pytest, the UI's `npm test`, heic2png's and the app window's `cargo test`, and
   `SHOGAI_CHECK_ALL=1 ./scripts/macos-app.sh dmg`. Only if every step passes does it copy the DMG and its SHA256 to
-  `build/release`. It uploads, tags and pushes nothing. Needs Node 22.18 or later (the UI tests run `.ts` files),
+  `build/release`. It publishes nothing, but saves the commit on GitHub as the tag `v<VERSION>`, from which the Ubuntu
+  package of that version is built too; if Ubuntu was first, it builds Ubuntu's commit
+  ([README](../README.md#one-version-one-commit)). Needs Node 22.18 or later (the UI tests run `.ts` files),
   the local model downloaded (the check serves it to the app) and about 1.5 GB of free disk. A build counts as
   uncommitted ("-dirty" in the app) when a tracked file changed, or an untracked one sits where the build reads
   (`backend`, `frontend`, `desktop`, `heic2png`, `scripts`, `VERSION`); other untracked files, such as notes, don't.
@@ -335,7 +337,7 @@ it:
   - a DMG that doesn't match its SHA256;
   - an app whose version disagrees with `VERSION`;
   - an app built with uncommitted changes;
-  - an app built from a commit that isn't on GitHub's `main`, where the tag `v<VERSION>` will point;
+  - an app built from a commit that isn't on GitHub's `main`, or isn't the one the tag `v<VERSION>` is at;
   - an app that doesn't trust this Mac's update key, or a Mac without the key (see "Updates");
   - a version that already has a release.
 
@@ -409,7 +411,8 @@ somewhere safe (`export`). To change keys, first publish a version that lists bo
 without a key has updates off; `release.sh` and `publish-release.sh` refuse it.
 
 **A release, each week:** raise `VERSION`, write what's new in a Markdown file, merge to `main`, `./scripts/release.sh`,
-then `./scripts/publish-release.sh --notes FILE`.
+then `./scripts/publish-release.sh --notes FILE`. For Ubuntu: `./scripts/release.sh` there, then
+`./scripts/publish-ubuntu.sh`.
 
 **What later versions must keep**, because older ones read it: `update.json` at that address, in this envelope, and
 signed with a key they know; `Shogai.app` at the top of the DMG; the bundle id `app.shogai.Shogai`; the version in both

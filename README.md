@@ -496,10 +496,13 @@ There is no going back to the version before; install its package from GitHub if
 To publish one, after `./scripts/publish-release.sh` has made the release on the Mac:
 
 ```bash
-git checkout v<VERSION>              # the commit the release was made from
-./scripts/ubuntu-app.sh check
+./scripts/release.sh                 # every test, then the package, from the commit the Mac app was built from
 ./scripts/publish-ubuntu.sh --dry-run   # then without --dry-run: adds the package and update-ubuntu.json to the release
 ```
+
+The package can also be built first: then the Mac app is built from its commit ([how](#one-version-one-commit)).
+`release.sh` needs every check to run; `SHOGAI_CHECK_ALL=0` lets one that this computer can't run be skipped with a note,
+such as the install on a clean Ubuntu, which knows only Ubuntu 26.04.
 
 It signs with the update key, which the Mac has in its keychain: copy it over once with `./scripts/update-key.sh export
 FILE` there and `./scripts/update-key.sh import FILE` here (it goes into the login keyring), then delete the file.
@@ -577,7 +580,7 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 - `SHOGAI_IMAGE` renames the image (default `shogai`), e.g. `ghcr.io/you/shogai` before `./scripts/docker.sh push`.
 - Plain `docker compose up -d --build` works too, but takes no backup and tags the build `shogai:latest` only,
   without commit or build time.
-- **macOS app (beta, in progress):** `./scripts/release.sh` runs every test suite, builds
+- **macOS app (beta, in progress):** `./scripts/release.sh` on the Mac runs every test suite, builds
   `Shogai-<VERSION>-arm64.dmg` and checks the app copied out of it, then puts the DMG and its SHA256 in
   `build/release`. It is signed ad hoc until there is an Apple Developer account, so a downloaded copy opens only
   after System Settings ▸ Privacy & Security ▸ Open Anyway ([details](docs/macos-packaging.md#dmg-and-release-gate-tsk-0096)).
@@ -586,7 +589,21 @@ time. The running version shows in the sidebar footer (hover it for commit and b
   until you press Publish). Installed apps offer it to their users within a day, if it is signed with the update key:
   `./scripts/update-key.sh create` makes that key once, before the first release that can update itself
   ([details](docs/macos-packaging.md#updates)).
-- **Ubuntu app:** `./scripts/publish-ubuntu.sh` adds its package to that release ([details](#updates-of-the-ubuntu-app)).
+- **Ubuntu app:** `./scripts/release.sh` on Ubuntu does the same for the `.deb`, and `./scripts/publish-ubuntu.sh` adds it
+  to that release ([details](#updates-of-the-ubuntu-app)).
+
+#### One version, one commit
+
+The Mac app and the Ubuntu app of the same version are built from the same commit, whichever comes first:
+
+1. The first `./scripts/release.sh` that passes, on either computer, saves its commit on GitHub as the tag `v<VERSION>`.
+2. On the other computer, the same command builds that commit, even if its checkout has moved on. It does so in
+   `build/release-source`, so your branch and files stay as they are.
+
+The two apps can be at different versions: raise `VERSION` and build it on one computer only. A published version is not
+built again. If a fault shows up once the commit is saved, fix it and raise `VERSION`. Only builds of `release.sh` count:
+`macos-app.sh` and `ubuntu-app.sh` build whatever is in the checkout, and the publish scripts refuse a package that is not
+from the version's commit.
 
 ## Configuration (`backend/.env`)
 
