@@ -3,13 +3,14 @@
 # and update-ubuntu.json, signed with the update key (scripts/update-key.sh). Installed Ubuntu apps read the latest
 # release's once a day and offer that version to their users.
 #
-#   ./scripts/publish-ubuntu.sh             add build/ubuntu/shogai_<VERSION>_amd64.deb to release v<VERSION>
+#   ./scripts/publish-ubuntu.sh             add build/release/shogai_<VERSION>_amd64.deb to release v<VERSION>
 #   ./scripts/publish-ubuntu.sh --alone --notes FILE   make release v<VERSION> with the Ubuntu package only
 #   ./scripts/publish-ubuntu.sh --dry-run   check everything, show what would be published, change nothing
 #   Other options: --notes FILE (what's new, in Markdown; default: what the Mac app's update says),
 #                  --key FILE (the signing key from a file, instead of this computer's keyring)
 #
-# Run it on the Ubuntu computer that built the package, after the Mac's release: the same version, from the same commit.
+# Run it on the Ubuntu computer that built the package with scripts/release.sh, after the Mac's release. Which of the two
+# computers built the version first doesn't matter: release.sh has the second one build the commit of the first.
 #
 # --alone is for a version that has no Mac app. Mac apps and the website look for the Mac app in the release that GitHub
 # calls the latest, so that stays the one before. Installed Ubuntu apps look there too, so they do not offer this version:
@@ -50,8 +51,8 @@ VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION")"
 TAG="v$VERSION"
 
 # --- The package: whole, this version, from a commit.
-DEB="$ROOT/build/ubuntu/shogai_${VERSION}_amd64.deb"
-[ -f "$DEB" ] && [ -f "$DEB.sha256" ] || die "No $DEB with its .sha256: ./scripts/ubuntu-app.sh check makes them."
+DEB="$ROOT/build/release/shogai_${VERSION}_amd64.deb"
+[ -f "$DEB" ] && [ -f "$DEB.sha256" ] || die "No $DEB with its .sha256: ./scripts/release.sh makes them, once every check passes."
 (cd "$(dirname "$DEB")" && sha256sum --check --status "$(basename "$DEB").sha256") || die "$DEB does not match its .sha256."
 [ "$(dpkg-deb --field "$DEB" Version)" = "${VERSION/-/\~}" ] || die "The package is not version $VERSION."
 build="$(dpkg-deb --fsys-tarfile "$DEB" | tar -xO ./opt/shogai/app/build-info.env)"
@@ -59,13 +60,13 @@ commit="$(sed -n 's/^SHOGAI_COMMIT=//p' <<< "$build")"
 fallback="$(sed -n 's/^SHOGAI_LOCAL_LLM_FALLBACK=//p' <<< "$build")"
 case "$commit" in
   "" | unknown) die "The package does not say which commit it was built from." ;;
-  *-dirty) die "The package was built with uncommitted changes ($commit): commit, then ./scripts/ubuntu-app.sh check." ;;
+  *-dirty) die "The package was built with uncommitted changes ($commit): commit, then ./scripts/release.sh." ;;
 esac
 
 glibc="$(dpkg-deb --field "$DEB" Depends | sed -n 's/.*libc6 (>= \([0-9.]*\)).*/\1/p')"
 mirror=""
 [ -z "$fallback" ] || mirror="  It holds the address $fallback, for when Hugging Face can't be reached: everyone who has the package can read it."
-git -C "$ROOT" fetch -q --tags origin
+git -C "$ROOT" fetch -q origin  # without --tags, which fails if the version's tag was deleted and saved anew
 sha="$(git -C "$ROOT" rev-parse -q --verify "$commit^{commit}")" || die "Commit $commit, which the package was built from, is not in this checkout."
 tagged="$(git -C "$ROOT" ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | tail -1 | cut -f1)"
 work="$(mktemp -d)"
@@ -133,7 +134,7 @@ field() { python3 -c 'import json, sys; print(eval(sys.argv[1], {"r": json.load(
 [ "$(field 'any(a["name"].endswith(".deb") or a["name"] == "update-ubuntu.json" for a in r["assets"])')" = False ] \
   || die "Release $TAG has an Ubuntu package already. Raise VERSION for a new one."
 [ "$(field 'any(a["name"] == "update.json" for a in r["assets"])')" = True ] || die "Release $TAG has no update.json, which Mac apps need."
-[ "$tagged" = "$sha" ] || die "The package was built from $commit, but release $TAG is ${tagged:0:7}: check out $TAG, then ./scripts/ubuntu-app.sh check."
+[ "$tagged" = "$sha" ] || die "The package was built from $commit, but release $TAG is ${tagged:0:7}: ./scripts/release.sh builds that commit."
 
 # --- update-ubuntu.json, signed. Installed apps take the package at this address only if it has the SHA256 signed here.
 feed="$work/update-ubuntu.json"

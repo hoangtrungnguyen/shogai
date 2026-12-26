@@ -56,8 +56,10 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
                                        # this computer through SHOGAI_LOCAL_LLM_FALLBACK (set at build time or at start)
 ./scripts/privacy-check.sh             # offline session against build/macos/Shogai.app: no outbound connection,
                                        # 127.0.0.1 only, no planted personal detail in logs/caches (part of check)
-./scripts/release.sh                   # release gate: every test suite below, then the DMG built and checked with
-                                       # every check; copies it to build/release (ad hoc signed: no Apple account yet)
+./scripts/release.sh                   # release gate, on the Mac (DMG) and on Ubuntu (.deb): every test suite below, then the
+                                       # app built and checked with every check; copies it to build/release (Mac: ad hoc
+                                       # signed, no Apple account yet). One version = one commit: the first to pass saves its
+                                       # commit as tag v<VERSION>, the other computer builds that one; versions may differ
 ./feedback/deploy-gcp.sh --dry-run    # the feedback service on Google Cloud (prints every command); without
                                        # --dry-run it creates/updates it (project, billing link, budget need the owner's OK)
 ./feedback/admin.sh                    # its private admin page through `gcloud run services proxy` (localhost:8092)
