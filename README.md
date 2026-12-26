@@ -427,7 +427,12 @@ The data lives on the host, never in the image or the container, so new images, 
 leaves half a file. The data folder is never created automatically: a wrong path stops the start instead of opening
 an empty database.
 
-- **Data outside the repo:** set `SHOGAI_DATA_PATH` and `SHOGAI_BACKUP_PATH` in your shell (e.g. `~/Shogai/data`,
+- **Another data folder in the Mac app:** File ▸ Change Data Folder… copies your data to an empty folder you pick (or
+  uses a Shōgai data folder as it is) and keeps using it. The old folder stays until you delete it
+  ([details](docs/macos-packaging.md#data-folder-import-and-gemini-key-tsk-0094)).
+- **Another data folder from source:** stop Shōgai, run `cd backend && uv run python -m shogai copy ~/Shogai/data`, then
+  set `SHOGAI_DATA_DIR=~/Shogai/data` in `backend/.env`.
+- **Data outside the repo (Docker):** set `SHOGAI_DATA_PATH` and `SHOGAI_BACKUP_PATH` in your shell (e.g. `~/Shogai/data`,
   `~/Shogai/backups`), so a re-clone or `git clean -X` can't take them along.
 - **Backups:** `./scripts/docker.sh backup` makes one now. The newest 20 are kept (`SHOGAI_BACKUP_KEEP`, `0` keeps
   all). `backups/` is gitignored and never sent to the Docker build.
@@ -480,7 +485,7 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `SHOGAI_USAGE_LOG` | `data/logs/token_usage.csv` | One row per model call (tokens, time); shown on the *Token usage* page |
 | `SHOGAI_*_THINKING` | `low` / `medium` / `medium` | Gemini thinking level per stage |
 | `SHOGAI_LANGUAGE` | `English` | Language profiles and source notes are written in |
-| `SHOGAI_DATA_DIR` | `data` | Database folder (relative to repo root; the Mac app: `~/Library/Application Support/Shogai/data`) |
+| `SHOGAI_DATA_DIR` | `data` | Database folder (relative to repo root; the Mac app: `~/Library/Application Support/Shogai/data`, or the folder chosen with File ▸ Change Data Folder…) |
 | `SHOGAI_BACKUP_PATH` | `backups` | Where `python -m shogai backup` / `import` and `scripts/docker.sh` put archives |
 | `SHOGAI_KEEP_MEDIA` | `true` | Keep original uploads next to the profile |
 | `SHOGAI_GEMINI_API_VERSION` | `v1beta` | Gemini API version (keys in the `AQ.` format need `v1beta`) |

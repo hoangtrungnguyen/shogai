@@ -1,13 +1,14 @@
 """`python -m shogai`: start the server, as the `shogai` command does (the macOS app starts it this way).
 
-`python -m shogai import FOLDER` replaces the data folder with a copy of FOLDER after backing it up, and
-`python -m shogai backup` backs it up now (shogai.datafolder); neither starts the server.
+`python -m shogai import FOLDER` replaces the data folder with a copy of FOLDER after backing it up,
+`python -m shogai copy FOLDER` copies it into a new folder and `python -m shogai backup` backs it up now
+(shogai.datafolder); none of them starts the server.
 """
 
 import os
 import sys
 
-if sys.argv[1:2] in (["import"], ["backup"], ["-h"], ["--help"]):
+if sys.argv[1:2] in (["import"], ["copy"], ["backup"], ["-h"], ["--help"]):
     from .datafolder import cli
 
     sys.exit(cli(sys.argv[1:]))

@@ -108,7 +108,7 @@ tagged="$(git -C "$ROOT" ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TA
   echo "   Face. It can go on in the background, or be skipped and started later on the Models page, where you can"
   echo "   also add a Gemini API key."
   echo
-  echo "What you add stays on this Mac, in ~/Library/Application Support/Shogai."
+  echo "What you add stays on this Mac, in ~/Library/Application Support/Shogai (File ▸ Change Data Folder… moves it)."
   echo
   echo "To check the download, put both files in one folder and run there:"
   echo "\`shasum -a 256 -c Shogai-$app_version-arm64.dmg.sha256\` (SHA256 \`$SHA256\`)."

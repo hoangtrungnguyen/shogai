@@ -75,7 +75,8 @@ window hidden with `SHOGAI_APP_HIDDEN=1`, so a check does not take the screen). 
    readable only by you; an import is refused while the server runs;
 7. an import of a small source checkout (two people, a 2 MB photo, a cache) through the bundled Python backs up the
    app's data first (archive mode 600, holding the old profile), leaves a copy `diff -r` finds identical, without the
-   cache, and the app then lists the two people;
+   cache, and the app then lists the two people; copied to another folder, those people show once that folder is the
+   chosen one, and the app does not start (nor create the folder) when it is gone;
 8. the window's setup screen downloads the local model by itself into `~/Library/Application Support/Shogai/models`,
    from `scripts/model-mirror.py` serving the files already downloaded on this Mac at Hugging Face's paths (no
    738 MB download per check; skipped when they aren't there). The mirror cuts the connection after 100 MB: the app
@@ -147,8 +148,8 @@ pass, on the build and on the copied app. `SHOGAI_SIGN_IDENTITY` chooses the ide
 - **Starts the backend** with the bundled Python on 127.0.0.1 (always; `SHOGAI_HOST` is not taken from outside),
   the public page off unless `SHOGAI_PUBLIC_PORT` is set, and `SHOGAI_DESKTOP=1`. Port **47800**, fixed: WebKit keeps
   the UI's saved Advisor and Review chats per origin, so a new port each launch would hide them. If another program
-  holds 47800, a free port is used for that run and the log says so. Data: `SHOGAI_DATA_DIR`, else
-  `~/Library/Application Support/Shogai/data` (TSK-009.4, below). Log: `~/Library/Logs/Shogai/shogai.log`, the
+  holds 47800, a free port is used for that run and the log says so. Data: `SHOGAI_DATA_DIR`, else the folder chosen
+  in the app, else `~/Library/Application Support/Shogai/data` (TSK-009.4, below). Log: `~/Library/Logs/Shogai/shogai.log`, the
   previous run's kept as `shogai.previous.log`.
 - **Shows the UI** in a window: a start page from the binary until `/api/health` answers, then the backend's own
   page, so the UI is the same as in a browser. If the server does not start or stops, the window says so and names
@@ -194,7 +195,8 @@ The app is now 199 MB (the executable 10.5 MB).
 
 ```
 ~/Library/Application Support/Shogai/     mode 700, created by the app
-  data/        the Markdown database (SHOGAI_DATA_DIR overrides), mode 700
+  data/        the Markdown database, mode 700, unless another folder is chosen (SHOGAI_DATA_DIR overrides both)
+  data-folder.txt   the path of the folder chosen with File ▸ Change Data Folder…, only once one is
   backups/     <UTC time>-before-import.tar.gz, mode 600 (SHOGAI_BACKUP_PATH overrides)
 ```
 
@@ -219,6 +221,24 @@ The app is now 199 MB (the executable 10.5 MB).
   `./scripts/docker.sh restore` reads them. With this repository's `data/` (223 people, 1,713 files, 350 MB) the
   import took 4 s; a backup of a folder that size takes 13 s (342 MB: photos and videos do not compress).
   `python -m shogai backup` makes one by hand. **File ▸ Show Data in Finder** opens the folder.
+- **File ▸ Change Data Folder…** keeps the data somewhere else (`desktop/src/data_folder.rs`). What it does depends on
+  the folder picked, and the sheet says which before anything happens:
+
+  | Picked | Result |
+  |---|---|
+  | an empty folder | the data is copied into it |
+  | a folder with other things in it | the data is copied into a new folder `Shogai` in it |
+  | a Shōgai data folder (or the folder with its `data/` or `Shogai/` in it) | it is used as it is; nothing is copied |
+
+  The copy (`python -m shogai copy FOLDER`) runs with the server stopped, checks free space, and compares every file
+  with its original, as the import does. The old folder is never changed or deleted: it still holds personal data, so
+  delete it by hand once the new one is checked. Backups and the model stay in Application Support.
+  - **A chosen folder that is not there** (its disk is not connected, it was moved) stops the start with a message.
+    The app neither creates an empty database there nor goes back to the old folder.
+  - **Going back:** the picker opens at `Application Support/Shogai` once a folder is chosen; pick `data` there. It
+    holds the data from before the change: to bring the newer data back too, then import the other folder.
+  - A folder that iCloud Drive or Dropbox syncs gets a copy of everything; the sheet says so.
+  - From source, `cd backend && uv run python -m shogai copy FOLDER`, then set `SHOGAI_DATA_DIR`.
 - **Gemini key.** From source it stays `GEMINI_API_KEY` in `backend/.env`. The app has no `.env`, and the data folder
   is the wrong place for a key (backups and imports copy it), so the Models page shows a key field in the app, and the
   key goes to the login keychain (service `Shogai`, account `GEMINI_API_KEY`, label "Shōgai: Gemini API key"). It
@@ -235,7 +255,7 @@ The app is now 199 MB (the executable 10.5 MB).
     `security`.
   - Messages that pointed at `backend/.env` point at the Models page in the app.
 
-Not yet tried by hand: the menu, the folder picker and the sheets around the import, and saving a real key from the
+Not yet tried by hand: the menu, the folder picker and the sheets around the import and the change of folder, and saving a real key from the
 Models page into the keychain (the parts above them are covered by the check and the tests). Belongs with the
 TSK-009.3 items in the TSK-009.9 checklist.
 
@@ -368,7 +388,7 @@ Checked, nothing to change:
   that saving and removing it never logs it.
 - **Other logs:** `llama-server` logs timings and token counts, not prompts. `token_usage.csv` holds counts and
   error messages; the import report gives counts and folders.
-- **Preferences:** the app's preference file holds only where the Import Data Folder panel last opened.
+- **Preferences:** the app's preference file holds only where the folder panel last opened.
 
 Left as they are:
 - **Saved chats** are in WebKit's storage, `~/Library/WebKit/app.shogai.Shogai`, outside the data folder (below).

@@ -5,31 +5,33 @@
 //!
 //! The window shows the backend's own page, http://127.0.0.1:47800/, so the UI is the same as in a browser. The port
 //! is fixed because WebKit keeps the UI's saved chats per origin; if another program holds it, a free port is used
-//! for that run. Links to other sites open in the default browser. Data: SHOGAI_DATA_DIR, else
-//! ~/Library/Application Support/Shogai/data, outside the app, so updates and reinstalls leave it alone; backups
-//! beside it in backups/ (SHOGAI_BACKUP_PATH). File > Import Data Folder… replaces the data with a copy of another
-//! data folder, after a backup (backend/shogai/datafolder.py). The local model is downloaded into models/ beside it
-//! (SHOGAI_MODELS_DIR) from the setup screen the UI shows while it is missing. Log: ~/Library/Logs/Shogai/shogai.log
-//! (the previous run's is kept as shogai.previous.log).
+//! for that run. Links to other sites open in the default browser. Data: SHOGAI_DATA_DIR, else the folder chosen with
+//! File > Change Data Folder… (data_folder.rs), else ~/Library/Application Support/Shogai/data, outside the app, so
+//! updates and reinstalls leave it alone; backups in backups/ there (SHOGAI_BACKUP_PATH). File > Import Data Folder…
+//! replaces the data with a copy of another data folder, after a backup (backend/shogai/datafolder.py). The local
+//! model is downloaded into models/ there (SHOGAI_MODELS_DIR) from the setup screen the UI shows while it is missing.
+//! Log: ~/Library/Logs/Shogai/shogai.log (the previous run's is kept as shogai.previous.log).
 
 mod appkit;
+mod data_folder;
 
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry};
+
+use data_folder::{Choice, DataFolder, data_in};
 
 const APP_PORT: u16 = 47800;
 const START_TIMEOUT: Duration = Duration::from_secs(90);
@@ -74,7 +76,7 @@ struct Paths {
     version: String,
     python: PathBuf,
     llama_server: PathBuf,
-    data: PathBuf,
+    data: Arc<DataFolder>,
     backups: PathBuf,
     models: PathBuf,
     log: PathBuf,
@@ -92,14 +94,14 @@ impl Paths {
             .ok_or("Resources/python is missing: run the built app (./scripts/macos-app.sh), not this binary alone")?;
         let home = PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?);
         let own = home.join("Library/Application Support/Shogai");
-        let chosen = |name: &str, default: PathBuf| env::var_os(name).filter(|d| !d.is_empty()).map_or(default, PathBuf::from);
+        let set = |name: &str| env::var_os(name).filter(|d| !d.is_empty()).map(PathBuf::from);
         Ok(Paths {
             version: fs::read_to_string(resources.join("app/VERSION")).unwrap_or_default().trim().to_string(),
             python: resources.join("python/bin/python3"),
             llama_server: resources.join("app/bin/llama-server"),
-            data: chosen("SHOGAI_DATA_DIR", own.join("data")),
-            backups: chosen("SHOGAI_BACKUP_PATH", own.join("backups")),
-            models: chosen("SHOGAI_MODELS_DIR", own.join("models")),
+            data: Arc::new(DataFolder::find(&own, set("SHOGAI_DATA_DIR"))),
+            backups: set("SHOGAI_BACKUP_PATH").unwrap_or_else(|| own.join("backups")),
+            models: set("SHOGAI_MODELS_DIR").unwrap_or_else(|| own.join("models")),
             log: home.join("Library/Logs/Shogai/shogai.log"),
         })
     }
@@ -129,22 +131,18 @@ fn pick_port() -> u16 {
     port
 }
 
-/// `python3 -m shogai <args>` from the bundle, for the app's data folder. Creates that folder (and the app's folder
-/// in Application Support) readable only by you: it holds personal data.
+/// `python3 -m shogai <args>` from the bundle, for the app's data folder. Creates the default folder (and the app's
+/// folder in Application Support); fails if a chosen one is not there.
 fn python(paths: &Paths, args: &[&str]) -> Result<Command, String> {
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&paths.data)
-        .map_err(|e| format!("cannot create {}: {e}", paths.data.display()))?;
+    let data = paths.data.ready()?;
     let mut command = Command::new(&paths.python);
     // -I: ignore PYTHON* variables and the user's site-packages; -B: never write into the signed bundle;
     // -u: log lines reach the log file at once.
     command
         .args(["-I", "-B", "-u", "-m", "shogai"])
         .args(args)
-        .current_dir(&paths.data)
-        .env("SHOGAI_DATA_DIR", &paths.data)
+        .current_dir(&data)
+        .env("SHOGAI_DATA_DIR", &data)
         .env("SHOGAI_BACKUP_PATH", &paths.backups)
         .env("SHOGAI_MODELS_DIR", &paths.models) // the local model, downloaded on first launch (TSK-009.5)
         .env("SHOGAI_DESKTOP", "1")
@@ -169,27 +167,44 @@ fn start_backend(paths: &Paths, port: u16, log_file: &File) -> Result<Child, Str
     command.spawn().map_err(|e| format!("cannot start {}: {e}", paths.python.display()))
 }
 
-/// Replaces the data folder with a copy of `folder` after backing it up (`python -m shogai import`; the server must
-/// be stopped). Returns whether it worked and what to tell the user.
-fn import_data(paths: &Paths, folder: &Path) -> (bool, String) {
-    log("Importing a data folder.");
+/// `python -m shogai import FOLDER` (replaces the data folder with a copy of FOLDER after backing it up) or `copy
+/// FOLDER` (copies the data folder there). The server must be stopped. Returns what to tell the user.
+fn data_command(paths: &Paths, name: &str, folder: &Path) -> Result<String, String> {
+    log(format!("Data folder: {name} starting."));
     let started = Instant::now();
-    let output = python(paths, &["import"]).and_then(|mut command| {
+    let output = python(paths, &[name]).and_then(|mut command| {
         command.arg(folder).output().map_err(|e| format!("cannot start {}: {e}", paths.python.display()))
     });
-    let (ok, message) = match output {
-        Ok(out) if out.status.success() => (true, String::from_utf8_lossy(&out.stdout).trim().to_string()),
+    let result = match output {
+        Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).trim().to_string()),
         Ok(out) => {
             let error = String::from_utf8_lossy(&out.stderr);
             let last = error.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("");
-            (false, if last.is_empty() { format!("Import failed ({}).", out.status) } else { last.to_string() })
+            Err(if last.is_empty() { format!("The {name} failed ({}).", out.status) } else { last.to_string() })
         }
-        Err(e) => (false, format!("Import failed: {e}")),
+        Err(e) => Err(format!("The {name} failed: {e}")),
     };
     // Its messages give counts and folders, never a file or person's name.
-    log(format!("{} after {:.1} s: {}", if ok { "Imported" } else { "Not imported" }, started.elapsed().as_secs_f64(),
+    let (outcome, message) = match &result {
+        Ok(message) => ("done", message),
+        Err(message) => ("failed", message),
+    };
+    log(format!("Data folder: {name} {outcome} after {:.1} s: {}", started.elapsed().as_secs_f64(),
                 message.replace('\n', " ")));
-    (ok, message)
+    result
+}
+
+/// Uses `folder` as the data folder from now on, with a copy of the data in it first if `copy`. The server must be
+/// stopped. The old folder is left as it is. Returns what to tell the user.
+fn change_data_folder(paths: &Paths, folder: &Path, copy: bool) -> Result<String, String> {
+    let report = if copy {
+        data_command(paths, "copy", folder)?
+    } else {
+        format!("Shōgai now uses {}.\nThe old folder {} is unchanged.", folder.display(), paths.data.path().display())
+    };
+    paths.data.change(folder).inspect_err(|e| log(e))?;
+    log(format!("Data folder changed; data in {}.", folder.display()));
+    Ok(report)
 }
 
 /// Whether the backend on `port` answers /api/health.
@@ -235,13 +250,15 @@ fn encode(text: &str) -> String {
 enum Request {
     Quit,
     Import(PathBuf),
+    ChangeFolder { folder: PathBuf, copy: bool },
 }
 
-static IMPORTING: AtomicBool = AtomicBool::new(false);
+/// While the supervisor imports data or changes the data folder.
+static BUSY: AtomicBool = AtomicBool::new(false);
 
 /// Runs the backend until a quit: shows its UI once it answers, a failure page if it does not start or stops, and on
-/// quit stops it (and any llama-server of this app left behind), then lets AppKit quit. An import stops the backend,
-/// runs, and starts it again.
+/// quit stops it (and any llama-server of this app left behind), then lets AppKit quit. An import or a change of data
+/// folder stops the backend, runs, and starts it again.
 fn supervise(app: AppHandle, paths: Paths, port: u16, log_file: File, requests: mpsc::Receiver<Request>) {
     let launch = |app: &AppHandle| match start_backend(&paths, port, &log_file) {
         Ok(child) => {
@@ -260,19 +277,33 @@ fn supervise(app: AppHandle, paths: Paths, port: u16, log_file: File, requests: 
     loop {
         match requests.recv_timeout(Duration::from_millis(if shown { 500 } else { 100 })) {
             Ok(Request::Quit) | Err(RecvTimeoutError::Disconnected) => break,
-            Ok(Request::Import(folder)) => {
-                show_busy(&app, "Importing your data…");
+            Ok(request) => {
+                show_busy(&app, match request {
+                    Request::ChangeFolder { copy: true, .. } => "Copying your data…",
+                    Request::ChangeFolder { .. } => "Changing the data folder…",
+                    _ => "Importing your data…",
+                });
                 if let Some(child) = backend.as_mut() {
                     if exited.is_none() {
                         stop_backend(child);
                     }
                     stop_leftovers(child.id() as i32, &paths.llama_server);
                 }
-                let (ok, message) = import_data(&paths, &folder);
+                let (title, message) = match request {
+                    Request::Quit => unreachable!("handled above"),
+                    Request::Import(folder) => match data_command(&paths, "import", &folder) {
+                        Ok(report) => ("Import finished", report),
+                        Err(e) => ("Nothing was imported", e),
+                    },
+                    Request::ChangeFolder { folder, copy } => match change_data_folder(&paths, &folder, copy) {
+                        Ok(report) => ("Data folder changed", report),
+                        Err(e) => ("The data folder was not changed", e),
+                    },
+                };
                 backend = launch(&app);
                 (started, shown, exited) = (Instant::now(), backend.is_none(), None);
-                IMPORTING.store(false, Ordering::SeqCst);
-                appkit::tell((if ok { "Import finished" } else { "Nothing was imported" }).into(), message);
+                BUSY.store(false, Ordering::SeqCst);
+                appkit::tell(title.into(), message);
                 continue;
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -459,6 +490,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     ])?;
     let file = Submenu::with_items(app, "File", true, &[
         &MenuItem::with_id(app, "import", "Import Data Folder…", true, None::<&str>)?,
+        &MenuItem::with_id(app, "change-folder", "Change Data Folder…", true, None::<&str>)?,
         &MenuItem::with_id(app, "show-data", "Show Data in Finder", true, None::<&str>)?,
         &sep()?,
         &PredefinedMenuItem::close_window(app, None)?,
@@ -480,12 +512,6 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     Menu::with_items(app, &[&shogai, &file, &edit, &view, &window])
 }
 
-/// The data folder someone means by `folder`: itself, or its data/ when they picked a source checkout (as
-/// backend/shogai/datafolder.py's find_data).
-fn data_folder(folder: &Path) -> Option<PathBuf> {
-    [folder.to_path_buf(), folder.join("data")].into_iter().find(|f| f.join("people").is_dir())
-}
-
 fn people_in(folder: &Path) -> usize {
     let Ok(entries) = fs::read_dir(folder.join("people")) else { return 0 };
     entries.flatten().filter(|e| e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.')).count()
@@ -495,22 +521,31 @@ fn people(n: usize) -> String {
     if n == 1 { "1 person".into() } else { format!("{n} people") }
 }
 
+/// Whether an import or a change of data folder is under way (and says so).
+fn busy() -> bool {
+    let busy = BUSY.load(Ordering::SeqCst);
+    if busy {
+        appkit::tell("Shōgai is working on your data folder".into(), "It opens again when that is done.".into());
+    }
+    busy
+}
+
 /// File > Import Data Folder…: pick a folder and confirm; the supervisor then stops the server, imports, starts it.
 fn ask_import(paths: &Paths, requests: &Sender<Request>) {
-    if IMPORTING.load(Ordering::SeqCst) {
-        appkit::tell("An import is running".into(), "Shōgai opens again when it is done.".into());
+    if busy() {
         return;
     }
     let (paths, requests) = (paths.clone(), requests.clone());
     let pick = "Choose a Shōgai data folder: the one with people/ in it (data/ in a source checkout or a Docker install).";
-    appkit::choose_folder(pick, "Import", move |folder| {
+    appkit::choose_folder(pick, "Import", false, None, move |folder| {
         let Some(folder) = folder else { return };
-        let Some(source) = data_folder(&folder) else {
+        let Some(source) = data_in(&folder) else {
             let details = format!("{} has no people folder. Choose the folder with people/ in it.", folder.display());
             appkit::tell("Not a Shōgai data folder".into(), details);
             return;
         };
-        let own = paths.data.canonicalize().unwrap_or_else(|_| paths.data.clone());
+        let data = paths.data.path();
+        let own = data.canonicalize().unwrap_or_else(|_| data.clone());
         let source = source.canonicalize().unwrap_or(source);
         if source.starts_with(&own) || own.starts_with(&source) {
             appkit::tell("That is Shōgai's own data folder".into(), "Choose the data folder to bring in.".into());
@@ -518,7 +553,7 @@ fn ask_import(paths: &Paths, requests: &Sender<Request>) {
         }
         let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let message = format!("Import {} from “{name}”?", people(people_in(&source)));
-        let now = people_in(&paths.data);
+        let now = people_in(&data);
         let replaced = if now == 0 {
             "Shōgai has nobody yet, so nothing is replaced.".to_string()
         } else {
@@ -534,8 +569,84 @@ fn ask_import(paths: &Paths, requests: &Sender<Request>) {
              complete. Shōgai stops while it copies, and opens again when it is done."
         );
         appkit::ask(&message, &details, "Import", move |yes| {
-            if yes && !IMPORTING.swap(true, Ordering::SeqCst) {
+            if yes && !BUSY.swap(true, Ordering::SeqCst) {
                 let _ = requests.send(Request::Import(source));
+            }
+        });
+    });
+}
+
+/// File > Change Data Folder…: pick a folder and confirm. An empty folder (or a new one in a folder that holds other
+/// things) gets a copy of the data; a Shōgai data folder is used as it is. The supervisor does it, with the server
+/// stopped.
+fn ask_change_folder(paths: &Paths, requests: &Sender<Request>) {
+    if busy() {
+        return;
+    }
+    if paths.data.is_fixed() {
+        let details = "Open Shōgai without that variable to choose a folder here.";
+        appkit::tell("SHOGAI_DATA_DIR sets the data folder".into(), details.into());
+        return;
+    }
+    let (paths, requests) = (paths.clone(), requests.clone());
+    let pick = format!(
+        "Your data is in {}. Choose an empty folder to keep it there, or a Shōgai data folder to use as it is.",
+        paths.data.path().display()
+    );
+    // Once a folder was chosen, start at the default one: Finder hides ~/Library, so it is hard to find again.
+    let start = paths.data.is_chosen().then(|| paths.data.default_path().parent()).flatten().map(Path::to_path_buf);
+    appkit::choose_folder(&pick, "Choose", true, start.as_deref(), move |folder| {
+        let Some(folder) = folder else { return };
+        let current = paths.data.path();
+        let old = people(people_in(&current));
+        let synced = "If iCloud Drive, Dropbox or another service syncs that folder, it gets a copy of everything in it.";
+        let (folder, copy, message, details, yes) = match data_folder::understand(&folder, &current) {
+            Choice::Current => {
+                appkit::tell("Shōgai uses that folder already".into(), current.display().to_string());
+                return;
+            }
+            Choice::Nested => {
+                let details = format!("Choose a folder outside {}.", current.display());
+                appkit::tell("That folder overlaps the data folder in use".into(), details);
+                return;
+            }
+            Choice::Taken(target) => {
+                let details = format!("{} holds other things. Choose or make an empty folder.", target.display());
+                appkit::tell("That folder is not empty".into(), details);
+                return;
+            }
+            Choice::Copy(_) if !current.is_dir() => {
+                let details = format!(
+                    "{} is not there, so there is nothing to copy. Connect its disk, or choose a folder that is \
+                     already a Shōgai data folder (with people/ in it).",
+                    current.display()
+                );
+                appkit::tell("Your data folder can't be found".into(), details);
+                return;
+            }
+            Choice::Copy(target) => {
+                let details = format!(
+                    "Shōgai copies the data of {old} there, checks every file, then uses the new folder. The old one, \
+                     {}, stays as it is: delete it once you have checked the new one.\n\n{synced}\n\nShōgai stops while \
+                     it copies, and opens again when it is done.",
+                    current.display()
+                );
+                let message = format!("Keep your data in {}?", target.display());
+                (target, true, message, details, "Copy and Use")
+            }
+            Choice::Use(found) => {
+                let details = format!(
+                    "Nothing is copied. The data of {old} Shōgai shows now stays in {}.\n\nQuit any other Shōgai that \
+                     uses the new folder (from source or Docker) first. {synced}",
+                    current.display()
+                );
+                let message = format!("Use the data of {} in {}?", people(people_in(&found)), found.display());
+                (found, false, message, details, "Use Folder")
+            }
+        };
+        appkit::ask(&message, &details, yes, move |yes| {
+            if yes && !BUSY.swap(true, Ordering::SeqCst) {
+                let _ = requests.send(Request::ChangeFolder { folder, copy });
             }
         });
     });
@@ -565,7 +676,7 @@ fn main() {
         }
     };
     let _ = LOG.set(Mutex::new(log_file));
-    log(format!("Shōgai {} starting; data in {}.", paths.version, paths.data.display()));
+    log(format!("Shōgai {} starting; data in {}.", paths.version, paths.data.path().display()));
 
     let port = pick_port();
     let (requests, inbox) = mpsc::channel::<Request>();
@@ -577,8 +688,9 @@ fn main() {
         .menu(app_menu)
         .on_menu_event(move |_app, event| match event.id().as_ref() {
             "import" => ask_import(&menu_paths, &menu_requests),
+            "change-folder" => ask_change_folder(&menu_paths, &menu_requests),
             "show-data" => {
-                let _ = Command::new("/usr/bin/open").arg(&menu_paths.data).spawn();
+                let _ = Command::new("/usr/bin/open").arg(menu_paths.data.path()).spawn();
             }
             _ => {}
         })

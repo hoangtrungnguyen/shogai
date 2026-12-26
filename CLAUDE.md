@@ -10,7 +10,8 @@ Gemini turns each input into a cited source note and merges them into one Markdo
 - `heic2png/` — Rust CLI (libheif) that turns HEIC photos into PNG before they go to the AI model; the scripts build
   it when Rust is installed (needs `brew install libheif`), the Dockerfile always does.
 - `desktop/` — the macOS app's executable (Tauri): starts the bundled backend on 127.0.0.1:47800 (`SHOGAI_DESKTOP=1`),
-  shows its UI in a WebKit window, stops it on quit. Data in `~/Library/Application Support/Shogai/data`; File ▸
+  shows its UI in a WebKit window, stops it on quit. Data in `~/Library/Application Support/Shogai/data`, or the folder
+  chosen with File ▸ Change Data Folder… (`python -m shogai copy`; saved in `…/Shogai/data-folder.txt`); File ▸
   Import Data Folder… runs `python -m shogai import` (backup first); the Gemini key is set on the Models page and kept
   in the keychain; the local model is downloaded on first launch (setup screen, retry on the Models page) into
   `…/Shogai/models` via `scripts/local-llm.sh download`. Built by `scripts/macos-native.sh`; see docs/macos-packaging.md.
@@ -46,5 +47,5 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
 cd backend && uv run pytest   # offline, Gemini faked
 cd frontend && npm test
 cd heic2png && cargo test
-cd desktop && cargo test      # the macOS app's link policy (builds Tauri: minutes the first time)
+cd desktop && cargo test      # the macOS app's link policy and data folder choice (builds Tauri: minutes the first time)
 ```

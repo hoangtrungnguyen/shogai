@@ -64,9 +64,10 @@ fi
 
 # ---------------------------------------------------------------- ensure
 # Does any job run on the local model (the Models page's choice, else backend/.env)? Prints "yes"/"no", the
-# context size picked on the Models page ("-" if none) and SHOGAI_LOCAL_LLM_AUTOSTART (backend/.env, else the shell).
+# context size picked on the Models page ("-" if none), SHOGAI_LOCAL_LLM_AUTOSTART (backend/.env, else the shell) and
+# the data folder (SHOGAI_DATA_DIR from the shell, which docker.sh sets to the host's folder, else backend/.env).
 wanted() {
-  python3 - "$ROOT/backend/.env" "$1/settings/models.json" <<'PY'
+  python3 - "$ROOT/backend/.env" "$ROOT" <<'PY'
 import json, os, sys
 
 JOBS = ("text", "image", "synthesize", "advisor", "review", "library", "reply")
@@ -79,8 +80,10 @@ try:  # backend/.env wins over the shell, as in the backend (load_dotenv with ov
             env[key.strip().removeprefix("export ").strip()] = value.split(" #")[0].strip().strip("'\"")
 except OSError:
     pass
+data = os.environ.get("SHOGAI_DATA_DIR") or env.get("SHOGAI_DATA_DIR") or "data"
+data = os.path.join(sys.argv[2], os.path.expanduser(data))
 try:
-    saved = json.load(open(sys.argv[2], encoding="utf-8"))
+    saved = json.load(open(os.path.join(data, "settings", "models.json"), encoding="utf-8"))
 except (OSError, ValueError):
     saved = {}
 providers = saved.get("providers") or {}
@@ -88,18 +91,17 @@ default = (env.get("SHOGAI_PROVIDER") or "gemini").lower()
 local = any((providers.get(j) or env.get(f"SHOGAI_PROVIDER_{j.upper()}") or default).lower() == "local" for j in JOBS)
 context = (saved.get("local") or {}).get("context")
 print("yes" if local else "no", context if isinstance(context, int) else "-",
-      (env.get("SHOGAI_LOCAL_LLM_AUTOSTART") or "auto").lower())
+      (env.get("SHOGAI_LOCAL_LLM_AUTOSTART") or "auto").lower(), data)
 PY
 }
 
 ensure() {
-  local data="${SHOGAI_DATA_DIR:-data}" want context autostart log
-  case "$data" in /*) ;; *) data="$ROOT/$data" ;; esac
+  local data want context autostart log
   if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t > /dev/null 2>&1; then
     echo "Local model: already running on :$PORT"
     return 0
   fi
-  read -r want context autostart < <(wanted "$data")
+  read -r want context autostart data < <(wanted)
   case "$autostart" in auto | on) ;; off) return 0 ;; *) die "SHOGAI_LOCAL_LLM_AUTOSTART must be auto, on or off" ;; esac
   if [ "$autostart" = auto ] && [ "$want" != yes ]; then
     return 0  # no job uses it: don't take 1 GB of RAM
