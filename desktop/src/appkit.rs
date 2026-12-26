@@ -8,12 +8,12 @@
 //!   request, which tao does not answer: the app would vanish with the server still running. Here the app answers
 //!   "later", hides its window, lets `on_quit` stop the server (running jobs get to finish), and quits once
 //!   `finish_quit` is called.
-//! - Native sheets for File > Import Data Folder… and updates: a folder picker, a question and a message
-//!   (`choose_folder`, `ask`, `tell`).
+//! - Native sheets for the data folder's items in the File menu and for updates: a folder picker, a question and a
+//!   message (`choose_folder`, `ask`, `tell`).
 
 use std::cell::Cell;
 use std::ffi::{CStr, c_void};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -26,7 +26,7 @@ use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationTerminateReply, NSModalResponse, NSOpenPanel,
     NSTextField, NSWindow,
 };
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL};
 
 /// Adds `sel` to `class` unless the class already has it. Returns whether it was added.
 unsafe fn add_method(class: &AnyClass, sel: Sel, imp: Imp, types: &CStr) -> bool {
@@ -156,14 +156,24 @@ fn visible_window(mtm: MainThreadMarker) -> Option<Retained<NSWindow>> {
     NSApplication::sharedApplication(mtm).windows().iter().find(|window| window.isVisible())
 }
 
-/// Asks for one folder, as a sheet on the window. `then` gets it, or None if cancelled. On the main thread.
-pub fn choose_folder(message: &str, prompt: &str, then: impl FnOnce(Option<PathBuf>) + 'static) {
+/// Asks for one folder, as a sheet on the window, with a New Folder button if `create`, opened at `start` or where the
+/// last one was left. `then` gets the folder, or None if cancelled. On the main thread.
+pub fn choose_folder(
+    message: &str,
+    prompt: &str,
+    create: bool,
+    start: Option<&Path>,
+    then: impl FnOnce(Option<PathBuf>) + 'static,
+) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     let panel = NSOpenPanel::openPanel(mtm);
     panel.setCanChooseFiles(false);
     panel.setCanChooseDirectories(true);
     panel.setAllowsMultipleSelection(false);
-    panel.setCanCreateDirectories(false);
+    panel.setCanCreateDirectories(create);
+    if let Some(start) = start {
+        panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&NSString::from_str(&start.to_string_lossy()))));
+    }
     panel.setMessage(Some(&NSString::from_str(message)));
     panel.setPrompt(Some(&NSString::from_str(prompt)));
     let then = Cell::new(Some(then));

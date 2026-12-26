@@ -96,8 +96,8 @@ this release: the newest one is in [$latest](https://github.com/$REPO/releases/t
    from Hugging Face. That can go on in the background, or be skipped and started later on the Models page, where you can
    also add a Gemini API key.
 
-What you add is kept on this computer, in \`~/.local/share/shogai\`; removing the app (\`sudo apt remove shogai\`) leaves it
-there. Jobs you run on Gemini send their input to Google with your own key, the local model may look things up on the web
+What you add is kept on this computer, in \`~/.local/share/shogai\` (File ▸ Change Data Folder… picks another folder);
+removing the app (\`sudo apt remove shogai\`) leaves it there. Jobs you run on Gemini send their input to Google with your own key, the local model may look things up on the web
 while you are online, and replies you send through a relay go to that relay. Once a day Shōgai asks GitHub for a newer
 version (Settings ▸ Updates turns that off). If you allow it, ratings and weekly usage counts (never your notes or the
 people in them) go to the developer's feedback service on Google Cloud.

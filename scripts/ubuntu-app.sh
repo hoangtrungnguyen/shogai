@@ -7,7 +7,7 @@
 #   ./scripts/ubuntu-app.sh check      build, then unpack the package elsewhere, run the app from there with an empty
 #                                      environment on a screen of its own (Xvfb), and check it: its window loads the
 #                                      UI, it listens on 127.0.0.1 only, quits cleanly, opens once, keeps its data
-#                                      private, imports a data folder, converts HEIC photos, keeps the Gemini key in
+#                                      private, imports a data folder, keeps it in another folder, converts HEIC photos, keeps the Gemini key in
 #                                      the keyring; and, if the local model is downloaded, runs it and downloads it
 #                                      from this computer in place of Hugging Face. Then, on a clean Ubuntu in memory
 #                                      (scripts/ubuntu-rehearsal.sh), install it and let it update itself
@@ -425,14 +425,19 @@ wait_until() {
   done
 }
 
-# start_app [VAR=value ...]: start the app on a free port (sets app_pid, port, base); wait until it serves. Its setup
-# screen would download the local model: from a mirror where nothing listens (`clean`). Nor does it look for
-# updates on GitHub: scripts/ubuntu-rehearsal.sh has a stand-in.
-start_app() {
+# launch_app [VAR=value ...]: start the app on a free port (sets app_pid, port, base). Its setup screen would download
+# the local model: from a mirror where nothing listens (`clean`). Nor does it look for updates on GitHub:
+# scripts/ubuntu-rehearsal.sh has a stand-in.
+launch_app() {
   port="$(free_port)"
   base="http://127.0.0.1:$port"
   "${clean[@]}" SHOGAI_PORT="$port" "$@" "$app/shogai" > "$tmp/app-output.log" 2>&1 &
   app_pid=$!
+}
+
+# start_app [VAR=value ...]: launch_app, then wait until it serves.
+start_app() {
+  launch_app "$@"
   local start=$SECONDS
   until answers "$base/api/health"; do
     kill -0 "$app_pid" 2> /dev/null || { app_log >&2; cat "$tmp/app-output.log" >&2; die "The app exited."; }
@@ -557,6 +562,7 @@ check() {
   echo "Feedback: nothing was sent, as nobody allowed it."
 
   check_data
+  check_folder
   check_download "$models"
   check_heic
   check_keyring
@@ -609,6 +615,31 @@ check_data() {
   curl -fsS "$base/api/health" | grep -q '"people":2' || die "The app does not show the 2 imported people."
   quit_app
   echo "Import: refused while the server runs; then the old data is backed up and the copy is exact."
+}
+
+# File > Change Data Folder…, without its dialogs: the data (the 2 people check_data left) is copied to another folder,
+# the app uses the folder named in data-folder.txt, and when that folder is gone the app says so instead of starting an
+# empty database there or going back to the old one.
+check_folder() {
+  local own="$tmp/home/.local/share/shogai" chosen="$tmp/home/Other disk/Shogai" log="$tmp/home/.local/state/shogai/shogai.log" report
+  report="$("${clean[@]}" SHOGAI_DESKTOP=1 SHOGAI_DATA_DIR="$own/data" "$app/python/bin/python3" -I -B -u -m shogai copy "$chosen")" \
+    || die "The copy failed: $report"
+  case "$report" in "Copied 2 people"*) ;; *) die "Unexpected copy report: $report" ;; esac
+  diff -r -x .cache -x .tmp -x .shogai.lock "$own/data" "$chosen" > /dev/null || die "The copied data differs from its source."
+  [ "$(mode_of "$chosen")" = 700 ] || die "The copied folder is readable by others."
+  echo "$chosen" > "$own/data-folder.txt"
+  start_app
+  curl -fsS "$base/api/health" | grep -qF "\"data_dir\":\"$chosen\"" || die "The app does not use the chosen folder."
+  curl -fsS "$base/api/health" | grep -q '"people":2' || die "The chosen folder shows other than 2 people."
+  quit_app
+
+  mv "$chosen" "$tmp/unplugged"
+  launch_app
+  wait_until 30 "the app reports the missing data folder" grep -q "server did not start: your data folder.*is not there" "$log"
+  [ ! -e "$chosen" ] && [ -z "$(listening "$port")" ] || die "The app started without its chosen data folder."
+  quit_app
+  rm "$own/data-folder.txt"
+  echo "Chosen data folder: the copy is exact, the app uses it, and does not start without it."
 }
 
 # download_is STATE: the local model's download is in STATE (ready, downloading, failed, ...), as the app reports it.
