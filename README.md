@@ -44,11 +44,32 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 
 **Advisor** (`/advisor`)
 - Streaming chat. Focus on one or more people (their full profiles go into context), or ask
-  open questions — the agent calls tools to list people, read profiles, search all notes, and open
-  the source behind a citation.
+  open questions — the agent calls tools to list people, read profiles, search all notes, open
+  the source behind a citation, and read your resources (your notes and their PDF or `.md` files).
 - Conversations are kept in your browser (localStorage) under *History*.
 
-**Academic resources** (`/resources`)
+**Resources** (`/resources`)
+- Your own collection: books, articles, tools, places, each with a name, an optional link and a Markdown note you write
+  or fill from a `.md` file (its other frontmatter, such as tags, is kept). No AI model rewrites them.
+- A resource can hold the thing itself: a PDF (up to 100 MB, opens in a browser tab) or a `.md` file (up to 5 MB, shown
+  on the resource's page). Replacing or removing it moves the old one to the trash.
+- The advisor reads them, so you can ask "what did Khoa recommend?" or "which of my books would suit Linh?". It sees the
+  list of your resources and, with a person's profile, the notes that link to that person; it opens and searches the
+  notes as it needs. They then go to the model that runs the advisor chat: Gemini, or the local model.
+- It reads and searches the files too, and says which page something is on. The text of a PDF is taken out on this
+  computer; only the pages the advisor opens and the passages its search finds go to the model. A scanned PDF without a
+  text layer, or one with a password, can be opened by you but not read by the advisor.
+- Link to a person or another resource from a note with `[[Name]]`, `[[Name|shown text]]` or `[[Name#Heading]]`. Typing
+  `[[` lists the matches (accents optional). Nicknames work too; `[[people/<slug>]]` and `[[resources/<file name>]]` tell
+  apart two that share a name, and the list writes those for you.
+- The same links work in what you write about a person: your thoughts on the *Consume* page, their profile (the
+  *Markdown* tab), your intention, and an observation you correct. Gemini is told to keep them when it turns a note into
+  the profile; one it writes as plain text becomes a link again, and one it leaves out goes to `## References`.
+- A link to a name nothing has yet is dashed; click it to add that resource. A resource shows which resources and people
+  link to it, and renaming it updates their links. Renaming a person doesn't: fix those links by hand.
+- Each one is a file in `data/resources/`. A `.md` file you put there yourself shows up as a resource too.
+
+**Academic resources** (`/resources?tab=mentioned`, the *Mentioned in notes* tab)
 - Lists the papers, books, textbooks, courses and reports **mentioned in your notes** — nothing else.
   *Scan notes* has Gemini read your original text notes (imported `.md`/`.txt` files and typed
   thoughts) in batches. Every entry must quote its note word for word; the backend checks each quote
@@ -65,9 +86,9 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 
 **Your circle** (`/circle`, the sidebar button)
 - A graph of the people in your circle. Two people are linked when one profile lists the other under
-  `## References`. Drag to pan, scroll to zoom, drag people around; hover to light up someone's links, click for
-  a card with their links, double-click to open the profile. People without links are hidden until you tick
-  *Show unlinked*.
+  `## References` or has a `[[link]]` to them. Drag to pan, scroll to zoom, drag people around; hover to light up
+  someone's links, click for a card with their links, double-click to open the profile. People without links are
+  hidden until you tick *Show unlinked*.
 - *Find links in notes* adds links the notes already make: Obsidian wiki links (`[[Name]]`) in a person's notes
   and other people's full names written in their profile. A one-word name only counts when no one else's name
   has that word, and a name inside a longer capitalised name ("Vạn Xuân" for "Xuân") is skipped. It also runs
@@ -82,6 +103,16 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
   its own, **8001**, and is read-only: it serves `data/public/` and nothing else. Port 8000 has no login and holds your
   whole circle, so 8001 is the only port you may expose, e.g. `cloudflared tunnel --url http://127.0.0.1:8001`; then set
   `SHOGAI_PUBLIC_URL` to the address you get.
+- `SHOGAI_PUBLIC_ASK=on` adds a question box to the public page: an **AI answers visitors' questions** about you from
+  your public notes, and nothing else. It is off by default, because nobody needs a key and every answer uses your
+  Gemini key, or your local model when *Reply drafts* is set to Local on the *Models* page. Each visitor may ask 3
+  questions of up to 500 characters a day, and all visitors together may use 10,000 tokens a day. The notes sent along
+  with a question count too: that is about 20 questions a day with a few lines of notes and about 8 with long ones (at
+  most 3,000 characters are sent: the beginning and the parts closest to the question), fewer if the model thinks first. Questions and answers are not saved;
+  *About me* shows how much was used today.
+- `SHOGAI_PUBLIC_PROFILE=off` turns all of this off: *About me* leaves the sidebar, port 8001 never opens (whatever
+  `SHOGAI_PUBLIC_PORT` says), and `/api/me`, `/api/public`, `/llms.txt` and `/ask.html` answer 404. *Requests* and the
+  relay keep working; their replies can't be added to `faq.md` then. The Mac app sets it off for now.
 
 **Requests** (`/requests`): questions from people you gave a key
 - Questions reach you through a **Shōgai Relay** ([relay/](relay/README.md)): a small server you run, or one run by
@@ -99,6 +130,32 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
   gaps for what they don't say; you edit it before sending. *Also add to faq.md* publishes the question and your reply.
 - When a sender's typed name matches someone in your circle, the question shows that person, marked *not verified*:
   the key tells you more about who sent it.
+- With an outbound-router server of your own, people who are registered there can
+  ask you too, without holding a relay key. Make one key for the server here (*Copy link*, then `outbound-server
+  connect-shogai`). Their questions carry the name they are registered under.
+- *Draft…* can use your own AI instead of Gemini: register this computer with that server (`outbound-client register`) and
+  set `SHOGAI_OUTBOUND_CLIENT` to the path of `outbound-client`. The AI gets the question and the parts of your public
+  notes closest to it, as it reads less at once than Gemini. You still edit every draft before it is sent.
+- A reply that AI drafted is labelled *Drafted by AI*: here, for whoever asked, and in `faq.md` if you publish it. The label
+  stays when you edit the draft. Empty the box to write your own reply without it.
+
+**Settings** (`/settings`): updates of the installed app, and feedback, opt-in
+- **Updates** (the Mac and Ubuntu apps): once a day the app asks GitHub for the newest version; a switch turns that off, *Check now*
+  or Shōgai ▸ Check for Updates… (on Ubuntu, Help ▸) asks right away. When there is one, *Update to …* in the sidebar shows what's new and
+  downloads it; *Restart now* installs it, or it goes in when you quit. Your data stays as it is. If the new version
+  does not start, the app offers to go back ([details](docs/macos-packaging.md#updates)). On Ubuntu the install asks for
+  your password, and nothing goes in when you quit ([details](#updates-of-the-ubuntu-app)).
+- On first use the app asks whether it may send feedback to its developer, with **Allow** and **Don't allow** as equal
+  choices; nothing is counted or sent until you allow it. The switch on *Settings* changes your choice later.
+- With it on, a quick form (1-5 stars, a few ready-made comments, optional words) pops up in the bottom-right corner
+  now and then: at most twice a week, never twice in a day. *Give feedback now* opens it any time.
+- Once a week the app also sends counts: pages opened by kind (`person`, `advisor`…, never which person), AI jobs by
+  kind and outcome, and model calls by task and provider. Never your notes, the people in them, names, photos, files,
+  questions, answers or keys.
+- They go, with a random install id shown on *Settings*, to the developer's feedback service ([feedback/](feedback/README.md):
+  Cloud Run and Firestore on Google Cloud). The backend sends them, not the browser; what can't be sent waits in
+  `data/settings/feedback.json` for the next try. *Delete what I've sent* asks the service to delete everything from
+  your install id. `SHOGAI_FEEDBACK_URL=off` removes the feature, and offline mode turns it off.
 
 **Profiles** (`/people/<slug>`): rendered profile with clickable citations → source drill-down,
 media gallery, raw Markdown editor, *Rebuild profile* (re-merge all sources), delete (moves to `data/.trash`).
@@ -150,14 +207,19 @@ data/people/linh-tran/
   media/                # original uploads and typed thoughts (SHOGAI_KEEP_MEDIA=true)
   history/              # last 20 versions of profile.md (written before every change)
   follow-ups.md         # check-ins and promises, a Markdown task list (Gemini never reads or rewrites it)
+data/resources/
+  deep-work.md          # one of your resources: name and url in the frontmatter, then your note
+  .history/             # the last 20 versions of each
+  files/deep-work.pdf   # its PDF or .md file, as you added it (.text/ holds the text read from PDFs)
 data/library/
   resources.md          # academic resources mentioned in the notes (regenerated on every scan)
   .index.json           # per-note scan cache (content hash → mentions)
 data/public/            # Markdown about you, for anyone to read (SHOGAI_PUBLIC_DIR)
   about.md              # frontmatter `name` + `headline` introduce you on the public page
 data/requests/          # one .md per question fetched from your relay (private)
+data/public-ask.json    # how much visitors asked the AI today (only with SHOGAI_PUBLIC_ASK; addresses are hashed)
 data/relay.json         # your relay's address, this app's account token there, and your keys (readable by you only)
-data/.trash/            # deleted people / sources
+data/.trash/            # deleted people / sources / resources
 ```
 
 Every `profile.md` frontmatter carries these properties (Obsidian shows them as typed fields):
@@ -212,6 +274,7 @@ Links to other people live in a `## References` section at the end of the profil
 - Trương Bảo Ngọc — cousin                           # so does a plain name
 ```
 
+Resources that the notes link to are listed there too (`- [[Deep Work]]`) when the profile doesn't link to them itself.
 Gemini never sees or rewrites this section, so rebuilding a profile keeps its links.
 
 Plain Markdown with relative links — the `data/` folder opens fine in Obsidian or any editor.
@@ -323,7 +386,7 @@ is set: they go to that vision model.
 | `ADVISOR` | The Advisor chat, with the app's tools plus the internet tools below while online. Small models rarely look things up on their own, so the app first reads the profiles of the people a question names and runs the searches the model plans (translated into the notes' language, e.g. *xe máy* → *motorcycle*). A question about someone's note or quote opens the source it cites (`[s3]`), else their newest source about them |
 | `REVIEW` | The review chat that corrects a profile after a consume. An edit still applies when the model copies a passage without its `**` or `` ` `` marks; the marks around the change are kept |
 | `LIBRARY` | Finds papers and books mentioned in your notes |
-| `REPLY` | Drafts replies to questions from your public page |
+| `REPLY` | Drafts replies to the questions people send you through your relay |
 
 Video, audio, papers and PDF/Word documents always go to Gemini: the local model reads only text and images.
 Source notes record which model wrote them (`model: qwen3.5-0.8b`), the *Token usage* page lists local calls under
@@ -386,6 +449,65 @@ that come back in code fences, wrapped in prose, with trailing commas or cut off
 first; a cut-off list keeps only its finished items. An answer that still doesn't fit the schema goes back to the
 model once with the error.
 
+### When Hugging Face can't be reached
+
+A computer that has the model can share it with other Shōgai apps. On that computer:
+
+```bash
+./scripts/share-model.sh     # prints its address, e.g. http://192.168.1.20:8097, and runs until Ctrl-C
+```
+
+An app that knows the address (`SHOGAI_LOCAL_LLM_FALLBACK`) still asks Hugging Face first. If that can't be reached,
+stalls or refuses, it continues the same download from the other computer, and checks the files against the same
+pinned SHA256, so a wrong or changed copy is refused. Put the address into the app when you build it
+(`SHOGAI_LOCAL_LLM_FALLBACK=http://192.168.1.20:8097 ./scripts/ubuntu-app.sh`), or set it when you start one. The
+computer hands out the two model files and nothing else. Its address works on the same network only, unless you put a
+tunnel or a proxy in front of it (`./scripts/share-model.sh local`).
+
+## Ubuntu app
+
+```bash
+./scripts/ubuntu-app.sh            # build build/ubuntu/shogai_<version>_amd64.deb
+./scripts/ubuntu-app.sh check      # build it, then run it from the package in an empty environment and check it; and
+                                   # install and update it on a clean Ubuntu in memory (scripts/ubuntu-rehearsal.sh)
+sudo apt install ./build/ubuntu/shogai_*_amd64.deb     # add --reinstall for a new build of the same version
+```
+
+One package with everything in it, like the Mac app: its own Python, `heic2png`, `llama-server` (on the processor, not
+the graphics card) and a window. It is built on Ubuntu, for x86-64 PCs with AVX2 (since about 2013), and runs on the
+Ubuntu version it was built on or a later one. `./scripts/ubuntu-app.sh --help` lists what the build needs.
+
+- **Your data** is in `~/.local/share/shogai/data`, readable only by you, with `backups/` and the local model's
+  `models/` beside it. Removing the app leaves it there. File ▸ *Import Data Folder…* copies in another data folder,
+  such as `data/` of a source checkout, after a backup. File ▸ *Change Data Folder…* keeps the data in a folder you pick.
+- **The Gemini key** goes in on the Models page and is kept in the login keyring (GNOME Keyring).
+- **The log** is `~/.local/state/shogai/shogai.log`.
+- **Not in it for now:** *About me* and the public page (off, as in the Mac app).
+
+### Updates of the Ubuntu app
+
+The app finds and downloads a new version as the Mac app does, from `update-ubuntu.json` of the latest GitHub release,
+signed with the same key. *Restart now* then has Ubuntu ask for an administrator's password and runs
+`/opt/shogai/install-update` as root. That program belongs to root, trusts nothing in your folders, and checks everything
+again: it installs only a newer Shōgai that the developer signed, from a copy only root can change. Then the new version
+opens with the same data. Where Ubuntu can't ask for a password, the app shows the same command to run with `sudo`.
+There is no going back to the version before; install its package from GitHub if you need to.
+
+To publish one, after `./scripts/publish-release.sh` has made the release on the Mac:
+
+```bash
+git checkout v<VERSION>              # the commit the release was made from
+./scripts/ubuntu-app.sh check
+./scripts/publish-ubuntu.sh --dry-run   # then without --dry-run: adds the package and update-ubuntu.json to the release
+```
+
+It signs with the update key, which the Mac has in its keychain: copy it over once with `./scripts/update-key.sh export
+FILE` there and `./scripts/update-key.sh import FILE` here (it goes into the login keyring), then delete the file.
+
+A version without a Mac app gets a release of its own with `./scripts/publish-ubuntu.sh --alone --notes FILE`, which needs
+no key. GitHub must not call it the latest release, and the script sees to that: Mac apps look for their `update.json` in
+the latest one, and the website for the Mac app. So installed Ubuntu apps are not offered it either; people download it.
+
 ## Run with Docker
 
 One image holds the built UI and the API (http://127.0.0.1:8000). It reads `backend/.env` and mounts the data
@@ -427,8 +549,8 @@ The data lives on the host, never in the image or the container, so new images, 
 leaves half a file. The data folder is never created automatically: a wrong path stops the start instead of opening
 an empty database.
 
-- **Another data folder in the Mac app:** File ▸ Change Data Folder… copies your data to an empty folder you pick (or
-  uses a Shōgai data folder as it is) and keeps using it. The old folder stays until you delete it
+- **Another data folder in the Mac or Ubuntu app:** File ▸ *Change Data Folder…* copies your data to an empty folder
+  you pick (or uses a Shōgai data folder as it is) and keeps using it. The old folder stays until you delete it
   ([details](docs/macos-packaging.md#data-folder-import-and-gemini-key-tsk-0094)).
 - **Another data folder from source:** stop Shōgai, run `cd backend && uv run python -m shogai copy ~/Shogai/data`, then
   set `SHOGAI_DATA_DIR=~/Shogai/data` in `backend/.env`.
@@ -459,8 +581,12 @@ time. The running version shows in the sidebar footer (hover it for commit and b
   `Shogai-<VERSION>-arm64.dmg` and checks the app copied out of it, then puts the DMG and its SHA256 in
   `build/release`. It is signed ad hoc until there is an Apple Developer account, so a downloaded copy opens only
   after System Settings ▸ Privacy & Security ▸ Open Anyway ([details](docs/macos-packaging.md#dmg-and-release-gate-tsk-0096)).
-  `./scripts/publish-release.sh` then publishes that DMG on the repository's Releases page as `v<VERSION>`, with
-  install notes (`--dry-run` shows what it would publish, `--draft` keeps it unpublished until you press Publish).
+  `./scripts/publish-release.sh --notes FILE` then publishes that DMG on the repository's Releases page as `v<VERSION>`,
+  with what's new from `FILE` and install notes (`--dry-run` shows what it would publish, `--draft` keeps it unpublished
+  until you press Publish). Installed apps offer it to their users within a day, if it is signed with the update key:
+  `./scripts/update-key.sh create` makes that key once, before the first release that can update itself
+  ([details](docs/macos-packaging.md#updates)).
+- **Ubuntu app:** `./scripts/publish-ubuntu.sh` adds its package to that release ([details](#updates-of-the-ubuntu-app)).
 
 ## Configuration (`backend/.env`)
 
@@ -473,8 +599,9 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `SHOGAI_LOCAL_LLM_URL` | `http://127.0.0.1:8095/v1` | The local model's API (`./scripts/local-llm.sh`) |
 | `SHOGAI_LOCAL_LLM_CTX` | `8192` | Its context window; set the same value for the script and the backend |
 | `SHOGAI_LOCAL_LLM_AUTOSTART` | `auto` | Whether `local.sh` / `docker.sh` start the local model: `auto` (when a job uses it), `on`, `off` |
-| `SHOGAI_MODELS_DIR` | `~/.cache/shogai/models` | Where the local model's files are downloaded (the Mac app: `~/Library/Application Support/Shogai/models`) |
+| `SHOGAI_MODELS_DIR` | `~/.cache/shogai/models` | Where the local model's files are downloaded (the Mac app: `~/Library/Application Support/Shogai/models`; the Ubuntu app: `~/.local/share/shogai/models`) |
 | `SHOGAI_LOCAL_LLM_MIRROR` | `https://huggingface.co` | A Hugging Face mirror to download the local model from; the files are still checked against their pinned SHA256 |
+| `SHOGAI_LOCAL_LLM_FALLBACK` | — | Where to download it when that fails: a computer that runs `./scripts/share-model.sh`, e.g. `http://192.168.1.20:8097` |
 | `SHOGAI_MODEL_ANALYZE` | `gemini-flash-latest` | Image / text / video / audio / paper analysis + fact-check |
 | `SHOGAI_MODEL_SYNTHESIZE` | `gemini-flash-latest` | Merging sources into `profile.md` |
 | `SHOGAI_MODEL_ADVISOR` | `gemini-flash-latest` | Chat agent (e.g. `gemini-pro-latest` for deeper answers) |
@@ -485,16 +612,24 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `SHOGAI_USAGE_LOG` | `data/logs/token_usage.csv` | One row per model call (tokens, time); shown on the *Token usage* page |
 | `SHOGAI_*_THINKING` | `low` / `medium` / `medium` | Gemini thinking level per stage |
 | `SHOGAI_LANGUAGE` | `English` | Language profiles and source notes are written in |
-| `SHOGAI_DATA_DIR` | `data` | Database folder (relative to repo root; the Mac app: `~/Library/Application Support/Shogai/data`, or the folder chosen with File ▸ Change Data Folder…) |
+| `SHOGAI_DATA_DIR` | `data` | Database folder (relative to repo root; the Mac app: `~/Library/Application Support/Shogai/data`; the Ubuntu app: `~/.local/share/shogai/data`; in both apps File ▸ *Change Data Folder…* picks another) |
 | `SHOGAI_BACKUP_PATH` | `backups` | Where `python -m shogai backup` / `import` and `scripts/docker.sh` put archives |
 | `SHOGAI_KEEP_MEDIA` | `true` | Keep original uploads next to the profile |
 | `SHOGAI_GEMINI_API_VERSION` | `v1beta` | Gemini API version (keys in the `AQ.` format need `v1beta`) |
 | `SHOGAI_SHUTDOWN_GRACE` | `240` | Seconds running jobs get to finish when the server stops (deploy, Ctrl-C); keep it under Docker's 5-minute stop timeout |
+| `SHOGAI_PUBLIC_PROFILE` | `on` | *About me* and the public page; `off` hides them and keeps port 8001 closed (the Mac and Ubuntu apps set `off`). Requests and the relay stay |
 | `SHOGAI_PUBLIC_DIR` | `data/public` | Your public notes (relative to the repo root) |
 | `SHOGAI_PUBLIC_HOST` | `127.0.0.1` | Where the public page listens (Docker sets `0.0.0.0` inside the container) |
 | `SHOGAI_PUBLIC_PORT` | `8001` | Port of the public page; `0` turns it off |
+| `SHOGAI_PUBLIC_ASK` | `off` | `on` lets visitors of the public page ask an AI about you; it reads your public notes only |
+| `SHOGAI_PUBLIC_ASK_PER_VISITOR` | `3` | Questions one visitor may ask a day. A visitor is an internet address, so people sharing a connection share them |
+| `SHOGAI_PUBLIC_ASK_TOKENS` | `10000` | Tokens all visitors together may use a day, your notes and the instructions sent with each question included. The day starts at midnight, server time (UTC in Docker) |
+| `SHOGAI_OUTBOUND_CLIENT` | — | Path of the `outbound-client` program. Reply drafts are then written by your own AI through your outbound-router server, whatever the *Models* page says |
+| `SHOGAI_OUTBOUND_DIR` | `~/.config/outbound-router/client` | The folder with that program's key, if it isn't the usual one |
 | `SHOGAI_PUBLIC_URL` | — | The address visitors use (your tunnel or proxy), shown on the *About me* page |
 | `SHOGAI_RELAY_POLL` | `60` | Seconds between syncs with your Shōgai Relay; `0` syncs only when you press *Sync now* |
+| `SHOGAI_UPDATE_URL` | the newest GitHub release's `update.json` (on Linux, `update-ubuntu.json`) | The installed app only: where it looks for a new version; `off` removes the feature. Offline mode turns it off |
+| `SHOGAI_FEEDBACK_URL` | the developer's service | The feedback service ([feedback/](feedback/README.md)) the quick form and weekly usage counts go to once you allow it; `off` removes the feature. Offline mode turns it off |
 
 ## API
 
@@ -520,6 +655,9 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `POST /api/ingest` | multipart: `person`, `thoughts`, `files[]`, `manifest` (JSON `[{kind, note}]`), `links` (JSON `[{url, kind, note}]`) → job |
 | `GET /api/graph` | links between people from their References sections (+ entries that match no one) |
 | `POST /api/graph/link` | add the links found in notes and profiles to References sections; returns the new graph |
+| `GET/POST /api/resources` | your resources, last edited first / add one (`{name, url?, markdown?}`) |
+| `GET/PUT/DELETE /api/resources/{slug}` | read (with its `links`, `backlinks` and `file`) / replace / move to trash |
+| `GET/PUT/DELETE /api/resources/{slug}/file` | its PDF or `.md` file: read / add or replace (multipart `file`) / move to trash |
 | `GET /api/library` | academic resources + scan status |
 | `POST /api/library/scan[?force=true]` | scan new/edited notes (or all) for resources → job |
 | `GET /api/jobs/{id}/events` | job progress as Server-Sent Events (replayable, `Last-Event-ID`) |
@@ -532,6 +670,19 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `POST /api/requests/{id}/decline` | `{message?}` |
 | `POST /api/requests/{id}/draft` | `{instructions?}` → a Gemini draft from your public notes (nothing is sent) |
 | `DELETE /api/requests/{id}` | move to trash (and delete it on the relay) |
+| `GET /api/feedback` | feedback on or off, your choice (`consent`: `null` until asked), the install id, whether the quick form is due, its chips (404 when feedback is off) |
+| `PUT /api/feedback/consent` | `{allow}`; turning it off clears the counts and anything not sent yet |
+| `POST /api/feedback` | `{rating, chips, text}` → `{sent}` (`false`: kept and sent later); 409 without consent |
+| `POST /api/feedback/shown` | the quick form was shown (sent or closed) |
+| `POST /api/feedback/page` | `{template}`: count a page by its route template (`person`, never a path); only with consent |
+| `DELETE /api/feedback/sent` | ask the feedback service to delete everything this install sent → `{deleted}` |
+| `GET /api/update` | the installed app's updates: `phase` (`none`, `available`, `downloading`, `preparing`, `ready`, `failed`), the newer version offered, bytes fetched, why it must be installed by hand if so (404 outside the Mac app). The routes below answer the same |
+| `PUT /api/update/auto` | `{auto}`: look for a new version once a day, or not |
+| `POST /api/update/check` | ask GitHub now; 502 when that fails |
+| `POST /api/update/download`, `DELETE …` | `{version}`: download and check it in the background / stop |
+| `POST /api/update/restart` | `{version}`: install it and open it; 409 while jobs run |
+| `POST /api/update/installer` | `{version}`: open its DMG, or the folder with its package, for an app that can't replace itself |
+| `POST /api/update/seen` | the user has seen what the last update brought |
 | `GET /api/relay` | the relay you're connected to, your keys, the last sync and its error |
 | `POST /api/relay/connect` | `{server, code}`: open an account on a relay |
 | `POST /api/relay/disconnect` | delete that account (its keys and questions) and forget the relay |
@@ -539,7 +690,7 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `DELETE /api/relay/keys/{id}` | revoke a key |
 | `POST /api/relay/sync` | sync now |
 
-The public page (port 8001) serves the visitor page at `/`, `/llms.txt`, `/docs` and these read-only routes only
+The public page (port 8001) serves the visitor page at `/`, `/llms.txt`, `/docs` and these routes only
 (port 8000 has them too, for the preview at `/ask.html`):
 
 | Method & path | |
@@ -548,6 +699,7 @@ The public page (port 8001) serves the visitor page at `/`, `/llms.txt`, `/docs`
 | `GET /api/public/files/{path}` | one note |
 | `GET /api/public/all` | every public note in one Markdown document (also `/llms.txt`, with how to use the API) |
 | `GET /api/public/search?q=` | keyword search in the public notes |
+| `POST /api/public/ask` | only with `SHOGAI_PUBLIC_ASK=on`: `{question}` → the AI's answer, streamed as plain text; the `X-Questions-Left` header has the visitor's questions left today (`429` when there are none) |
 
 The relay's own API is in [relay/README.md](relay/README.md).
 
@@ -555,13 +707,22 @@ The relay's own API is in [relay/README.md](relay/README.md).
 
 Everything is stored locally in `data/`. The server listens on `127.0.0.1` only (in Docker, the published ports are
 bound to `127.0.0.1`). The public page (port 8001) serves `data/public/` only, read-only; nothing in your circle is
-reachable from it, and it never calls Gemini. Questions and your replies to them pass through your Shōgai Relay, whose
-operator can read them; the relay never sees your circle, your other notes or the labels of your keys. Drafting a
-reply sends your public notes and the question to Gemini. Content you consume is
-sent to the Gemini API for analysis, except for the jobs you run on the local model, which stay on this computer
+reachable from it, and it never calls Gemini, unless you turn on `SHOGAI_PUBLIC_ASK`: then a visitor's question and
+your public notes go to Gemini, or stay on this computer when *Reply drafts* is set to Local. Questions people send you
+with a key, and your replies to them, pass through your Shōgai Relay, whose operator can read them; the relay never sees
+your circle, your other notes or the labels of your keys. Drafting a reply sends your public notes and the question to
+Gemini, or to your own server when `SHOGAI_OUTBOUND_CLIENT` is set (it can read them, and so can the AI behind it). Content you consume is sent to the Gemini API for analysis, except for the jobs you run on the local model, which stay on this computer
 (links it reads and web searches it makes do leave it) (uploaded video/audio/PDF files are deleted from Gemini right after
 analysis; they would otherwise expire after 48 h). The analyzers are instructed not to infer sensitive
 traits (health, religion, sexuality, politics…) from appearance and not to identify people by their face.
+
+Feedback is off until you allow it. Then the app sends your quick-form answers and weekly counts of pages (by kind),
+AI jobs and model calls, with a random install id, to the developer's feedback service on Google Cloud; never your
+notes or the people in them. *Settings* turns it off and deletes what was sent.
+
+Once a day the Mac or Ubuntu app asks GitHub which version is the newest. The request holds the app's version and nothing about
+you; *Settings* turns it off. Updates are downloaded only when you say so, and installed only if the developer's key
+signed them.
 
 Photo metadata is read on this machine. The place name comes from an offline list (GeoNames), so a photo's GPS
 position is never looked up online. The image model gets the time, device and place name; the source note keeps

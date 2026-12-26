@@ -1,0 +1,8 @@
+// Cloudflare Worker that serves the download page in docs/ as static files.
+// Deploy: npx wrangler deploy  (docs/.assetsignore keeps the internal notes out)
+{
+  "name": "shogai",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./docs", "not_found_handling": "404-page" },
+  "workers_dev": true
+}

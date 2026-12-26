@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field, replace
 from typing import Any
 from pathlib import Path
@@ -91,6 +92,27 @@ def _read_version() -> str:
         return "unknown"
 
 
+# The developer's feedback service (feedback/, on Google Cloud Run): where ratings and weekly usage counts go once the
+# user allows it (shogai/feedback.py). SHOGAI_FEEDBACK_URL overrides it; "off" removes the feature. Its public
+# (ingest) service in project shogai-feedback, asia-southeast1 (feedback/deploy-gcp.sh).
+DEFAULT_FEEDBACK_URL = "https://shogai-feedback-858028414121.asia-southeast1.run.app"
+
+
+# Where the app looks for a newer version (shogai/updates.py): a file signed by the developer, beside the DMG and the
+# Ubuntu package of the latest GitHub release (scripts/publish-release.sh, scripts/publish-ubuntu.sh). SHOGAI_UPDATE_URL
+# overrides it; "off" removes the feature.
+DEFAULT_UPDATE_URL = ("https://github.com/hoangtrungnguyen/shogai/releases/latest/download/"
+                      + ("update-ubuntu.json" if sys.platform == "linux" else "update.json"))
+
+
+def _service_url(name: str, default: str) -> str | None:
+    """The address of a service of the developer's, or None when the variable says "off"."""
+    value = _env(name, default)
+    if value.lower() in {"off", "0", "false", "no", "none"}:
+        return None
+    return value.rstrip("/") or None
+
+
 # Release version: the VERSION file at the repo root (copied into the Docker image).
 # Docker builds also record the git commit and build time (see scripts/docker.sh).
 VERSION = _read_version()
@@ -128,6 +150,18 @@ class Settings:
     local_llm_url: str = "http://127.0.0.1:8095/v1"  # the local model (./scripts/local-llm.sh)
     local_web: str = "auto"  # internet tools for the local model: "auto" = while online, "off" = never
     offline: bool = False  # SHOGAI_OFFLINE: every cloud call (Gemini, vision API, internet tools) fails instead
+    # SHOGAI_PUBLIC_PROFILE: About me and the public page. Off = no public listener (whatever SHOGAI_PUBLIC_PORT
+    # says), their routes, /llms.txt and /ask.html answer 404, and the UI hides them. The relay and Requests stay.
+    public_profile: bool = True
+    # SHOGAI_PUBLIC_ASK: visitors of the public page may ask an AI about you; it reads your public notes only
+    # (public_ask.py). Off unless you turn it on: every answer uses your Gemini key or your local model.
+    public_ask: bool = False
+    # SHOGAI_OUTBOUND_CLIENT: the outbound-client program. When set, reply drafts are written by your own AI, through
+    # your outbound-router server (outbound.py), whatever the Models page says. SHOGAI_OUTBOUND_DIR: its key folder.
+    outbound_client: str | None = None
+    outbound_dir: str | None = None
+    public_ask_per_visitor: int = 3  # questions a visitor may ask per day
+    public_ask_tokens: int = 10_000  # tokens for all visitors together per day, the notes sent along included
     # SHOGAI_DESKTOP: run by the macOS app (desktop/), which owns this process: start the local model when a job uses
     # it, stop it on exit, and log no request URLs (they carry people's names).
     desktop: bool = False
@@ -148,6 +182,12 @@ class Settings:
     # GEMINI_API_KEY. Shared like `choices`, so a new key applies at once. None outside the app.
     app_keys: Any = field(default=None, compare=False, repr=False)
     backup_dir: Path | None = None  # SHOGAI_BACKUP_PATH; None means backups/ beside the data folder's project
+    # SHOGAI_FEEDBACK_URL: the feedback service; None (or offline mode) turns the quick form and usage counts off.
+    feedback_url: str | None = None
+    # SHOGAI_UPDATE_URL: where the macOS or Ubuntu app looks for a newer version; None turns updates off. SHOGAI_UPDATES_DIR (set
+    # by the app): where it keeps the download; None means updates/ beside the data folder.
+    update_url: str | None = None
+    updates_dir: Path | None = None
 
     def with_overrides(self, **kwargs) -> "Settings":
         return replace(self, **kwargs)
@@ -240,9 +280,18 @@ def load_settings() -> Settings:
         local_llm_url=_env("SHOGAI_LOCAL_LLM_URL", "http://127.0.0.1:8095/v1"),
         local_web=_env("SHOGAI_LOCAL_WEB", "auto").lower(),
         offline=_env_bool("SHOGAI_OFFLINE", False),
+        public_profile=_env_bool("SHOGAI_PUBLIC_PROFILE", True),
+        public_ask=_env_bool("SHOGAI_PUBLIC_ASK", False),
+        outbound_client=str(_resolve_dir(client)) if (client := _env("SHOGAI_OUTBOUND_CLIENT", "")) else None,
+        outbound_dir=str(_resolve_dir(folder)) if (folder := _env("SHOGAI_OUTBOUND_DIR", "")) else None,
+        public_ask_per_visitor=int(_env("SHOGAI_PUBLIC_ASK_PER_VISITOR", "3")),
+        public_ask_tokens=int(_env("SHOGAI_PUBLIC_ASK_TOKENS", "10000")),
         desktop=_env_bool("SHOGAI_DESKTOP", False),
         local_autostart=_env("SHOGAI_LOCAL_LLM_AUTOSTART", "auto").lower(),
         backup_dir=_resolve_dir(backups) if (backups := _env("SHOGAI_BACKUP_PATH", "")) else None,
+        feedback_url=_service_url("SHOGAI_FEEDBACK_URL", DEFAULT_FEEDBACK_URL),
+        update_url=_service_url("SHOGAI_UPDATE_URL", DEFAULT_UPDATE_URL),
+        updates_dir=_resolve_dir(updates) if (updates := _env("SHOGAI_UPDATES_DIR", "")) else None,
         brave_search_key=os.environ.get("BRAVE_SEARCH_API_KEY", "").strip() or None,
         tavily_key=os.environ.get("TAVILY_API_KEY", "").strip() or None,
         searxng_url=os.environ.get("SHOGAI_SEARXNG_URL", "").strip() or None,

@@ -9,7 +9,7 @@
       :root { color-scheme: light dark; }
       body {
         margin: 0; height: 100vh; display: grid; place-items: center; background: #fbf6f0; color: #2a211c;
-        font: 15px -apple-system, BlinkMacSystemFont, sans-serif; -webkit-user-select: none; user-select: none;
+        font: 15px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-user-select: none; user-select: none;
       }
       @media (prefers-color-scheme: dark) { body { background: #1b1715; color: #eee3da; } }
       main { max-width: 30rem; padding: 2rem; text-align: center; }
@@ -40,8 +40,9 @@
       } else if (failed) {
         document.getElementById("main").className = "failed";
         document.getElementById("title").textContent = failed;
+        const log = /Mac/.test(navigator.userAgent) ? "~/Library/Logs/Shogai" : "~/.local/state/shogai";
         document.getElementById("detail").innerHTML =
-          "Details are in <code>~/Library/Logs/Shogai/shogai.log</code>. Quit Shōgai and open it again to retry.";
+          `Details are in <code>${log}/shogai.log</code>. Quit Shōgai and open it again to retry.`;
       }
     </script>
   </body>

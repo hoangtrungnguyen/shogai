@@ -1,0 +1,183 @@
+:root {
+  --bg: #faf5ee;
+  --surface: #fffdf9;
+  --ink: #231f1c;
+  --muted: #6f655d;
+  --line: #e8ddd0;
+  --accent: #c4432f;
+  --accent-ink: #a5341f;
+  --code-bg: #f3ebe1;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  line-height: 1.6;
+  padding: 40px 20px 48px;
+}
+.container { max-width: 760px; margin: 0 auto; }
+a { color: var(--accent-ink); }
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.88em;
+  background: var(--code-bg);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.brand { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 56px; }
+.brand img { width: 40px; height: 40px; border-radius: 10px; }
+.brand-name { font-weight: 650; font-size: 1.05rem; letter-spacing: -0.01em; }
+.brand-name span { color: var(--muted); font-weight: 400; margin-left: 4px; }
+.brand-by { margin-left: auto; font-size: 0.85rem; color: var(--muted); }
+.lang {
+  font-size: 0.85rem;
+  color: var(--ink);
+  text-decoration: none;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 999px;
+  padding: 3px 11px;
+}
+.lang:hover { border-color: var(--muted); }
+.lang:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+h1 {
+  font-size: clamp(2rem, 5vw, 2.75rem);
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+  margin-bottom: 18px;
+  max-width: 24ch;
+}
+.subtitle { font-size: 1.125rem; color: var(--muted); margin-bottom: 32px; max-width: 58ch; }
+.subtitle strong { display: block; color: var(--ink); font-weight: 600; margin-bottom: 6px; }
+
+.actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 14px; }
+.btn-primary {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  padding: 13px 24px;
+  border-radius: 10px;
+  text-decoration: none;
+  font-size: 1rem;
+  transition: background 0.15s;
+}
+.btn-primary:hover { background: var(--accent-ink); }
+.btn-primary:focus-visible, .btn-secondary:focus-visible {
+  outline: 2px solid var(--ink); outline-offset: 2px;
+}
+.btn-secondary {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 12px 20px;
+  border-radius: 10px;
+  text-decoration: none;
+  font-size: 0.95rem;
+}
+.btn-secondary:hover { border-color: var(--muted); }
+.release-meta { font-size: 0.85rem; color: var(--muted); margin-bottom: 20px; min-height: 1.4em; }
+
+.trust {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 0.9rem;
+  color: var(--ink);
+  margin-bottom: 28px;
+}
+.trust li::before { content: "✓"; color: var(--accent); font-weight: 700; margin-right: 6px; }
+.section-intro { color: var(--muted); margin: -8px 0 16px; max-width: 58ch; }
+
+.gatekeeper {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  padding: 14px 16px;
+  font-size: 0.9rem;
+  color: var(--muted);
+  margin-bottom: 48px;
+}
+.gatekeeper strong, .gatekeeper em { color: var(--ink); }
+.gatekeeper ol { margin: 8px 0 0 20px; }
+.gatekeeper li { margin-bottom: 4px; }
+.gatekeeper li:last-child { margin-bottom: 0; }
+
+.whats-new { margin-bottom: 28px; }
+.whats-new h2 { margin-bottom: 12px; }
+.whats-new article {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px 18px;
+  margin-bottom: 10px;
+}
+.whats-new h3 { font-size: 0.95rem; margin-bottom: 6px; }
+.whats-new ul { margin-left: 18px; font-size: 0.9rem; color: var(--muted); }
+.whats-new li { margin-bottom: 3px; }
+
+h2 { font-size: 1.25rem; letter-spacing: -0.01em; margin-bottom: 16px; }
+section { margin-bottom: 48px; }
+
+.steps { list-style: none; counter-reset: step; display: grid; gap: 12px; }
+.steps li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  gap: 12px;
+  align-items: start;
+}
+.steps li::before {
+  content: counter(step);
+  width: 28px; height: 28px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 0.85rem;
+  display: grid; place-items: center;
+}
+.steps strong { display: block; }
+.steps p { color: var(--muted); font-size: 0.95rem; }
+
+.specs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 14px;
+}
+.spec-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 18px;
+}
+.spec-card h3 { font-size: 0.98rem; margin-bottom: 6px; }
+.spec-card p { font-size: 0.9rem; color: var(--muted); }
+
+.requirements { font-size: 0.95rem; color: var(--muted); }
+.requirements li { margin-left: 18px; margin-bottom: 4px; }
+.requirements strong { color: var(--ink); }
+
+footer {
+  font-size: 0.85rem;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+footer a { text-decoration: none; }
+footer a:hover { text-decoration: underline; }
+
+/* Phones: drop the "by AOI Tech Lab" tag (the footer says it) so the language switch stays on the brand row. */
+@media (max-width: 480px) {
+  .brand-by { display: none; }
+  .lang { margin-left: auto; }
+}

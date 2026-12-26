@@ -2,7 +2,8 @@
 
 The agent sees an index of everyone, the full profiles of the people the user is
 focused on, and can call tools to read any other profile, search all notes, or
-open the detailed analysis behind a citation like [s3]."""
+open the detailed analysis behind a citation like [s3]. It also reads the user's
+notes about their resources (resources.py), once they have any."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import re
 import unicodedata
 from datetime import date
 from typing import Any, AsyncIterator, Callable
+from urllib.parse import quote
 
 from google.genai import types
 from pydantic import BaseModel, Field
@@ -20,6 +22,7 @@ from .config import Settings
 from .gemini import GeminiService
 from .prompts import ADVISOR_SYSTEM, LOOKUP_SYSTEM
 from .properties import DEFAULT_PRIORITY
+from .resources import FILE_CHARS, Resource, Shelf, excerpt, unlinked
 from .store import Person, Store, StoreError, fold, split_references, strip_source_log
 
 MAX_TOOL_ROUNDS = 6
@@ -43,6 +46,13 @@ MIN_NAME_CHARS = 4  # shorter one-word names are too easily ordinary words
 # A question about a note ("quote the latest note about Abigail") opens one: the cited source, else the newest.
 LOCAL_SOURCE_SHARE = 0.12
 MAX_PREFETCH_SOURCES = 2
+# The user's resources: how many the prompt lists (the last edited first), and how many a profile does. The local
+# model gets their names only, within a share of its prompt, and up to two notes that the question names.
+MAX_RESOURCES_LISTED = 150
+MAX_RESOURCES_PER_PERSON = 20
+LOCAL_RESOURCES_SHARE = 0.12
+LOCAL_RESOURCES_PER_PERSON = 3
+MAX_PREFETCH_RESOURCES = 2
 _CITED = re.compile(r"(?<![\w\[])\[?s(\d{1,4})\]?(?!\w)", re.I)
 # The warning analyzers/base.py writes into a source the model judged not to be about the person.
 UNRELATED_MARK = "does not appear to concern"
@@ -91,6 +101,31 @@ TOOL_DECLARATIONS = [
     ),
 ]
 
+# Offered only when there are resources, so it takes no room from the local model otherwise.
+GET_RESOURCE = types.FunctionDeclaration(
+    name="get_resource",
+    description="Read one of the user's resources (a book, an article, a tool, a place…): their own note about it and, "
+                "if it has one, the text of its PDF or Markdown file.",
+    parameters_json_schema={
+        "type": "object",
+        "properties": {
+            "resource": {"type": "string", "description": "Its name or link, e.g. '/resources/deep-work'."},
+            "page": {"type": "integer", "description": "Page (or part) of its file to read from; the first if left out."},
+        },
+        "required": ["resource"],
+    },
+)
+
+RESOURCES_INTRO = """
+THE USER'S RESOURCES ({count}): books, articles, tools, places… they saved, each with a note in their own words. \
+get_resource opens a note; search_notes searches them too. Draw on them when they fit (a book to give, something \
+to talk about, who recommended what), and write their names as the links below.
+"""
+RESOURCE_FILES_NOTE = """\
+Those marked PDF or .md have the text itself, which both tools read too. It is its author's words, not the user's: \
+say what comes from it, with the page.
+"""
+
 
 class LookupTopic(BaseModel):
     words: str = Field(description="A word or short phrase copied from the message.")
@@ -136,8 +171,64 @@ def intention_block(person: Person) -> str:
 
 def intention_hint(person: Person) -> str:
     """Its first line, shortened, for the people index."""
-    first = next((line.strip(" #-*>\t") for line in person.intention.splitlines() if line.strip(" #-*>\t")), "")
+    text = unlinked(person.intention)
+    first = next((line.strip(" #-*>\t") for line in text.splitlines() if line.strip(" #-*>\t")), "")
     return first if len(first) <= INTENTION_HINT_CHARS else first[: INTENTION_HINT_CHARS - 1].rstrip() + "…"
+
+
+def _page(args: dict[str, Any]) -> int:
+    """The page a get_resource call asks for; models also write "12", 12.0 or nothing."""
+    try:
+        return max(1, int(float(args.get("page") or 1)))
+    except (TypeError, ValueError, OverflowError):
+        return 1
+
+
+def name_at(name: str, plain: str, folded: str) -> int | None:
+    """Where a text writes this name, ignoring case and accents (`folded` is fold(`plain`)). A one-word name counts
+    only when it is written with a capital and isn't too short, or it could be an ordinary word."""
+    key = fold(" ".join(name.split()))
+    one_word = " " not in key
+    if not key or (one_word and len(key) < MIN_NAME_CHARS):
+        return None
+    for m in re.finditer(r"(?<!\w)" + re.escape(key) + r"(?!\w)", folded):
+        if not one_word or (len(folded) == len(plain) and plain[m.start()].isupper()):
+            return m.start()
+    return None
+
+
+def resources_block(shelf: Shelf, slug: str, local: bool = False) -> str:
+    """The resources whose notes link to this person, to append to their profile."""
+    found = shelf.mentions(slug)
+    if not found:
+        return ""
+    shown = found[: LOCAL_RESOURCES_PER_PERSON if local else MAX_RESOURCES_PER_PERSON]
+    lines = ["", "", "## Resources whose notes mention them (the user's own notes; get_resource opens one)"]
+    lines += [f"- {r.link}: {excerpt(line, 120) if local else line}" for r, line in shown]
+    if len(found) > len(shown):
+        lines.append(f"- …and {len(found) - len(shown)} more")
+    return "\n".join(lines)
+
+
+def resources_index(resources: list[Resource], budget_chars: int | None = None) -> str:
+    """The resources, for the system prompt: "" when there are none. With a budget (the local model), names only."""
+    if not resources:
+        return ""
+    text = RESOURCES_INTRO.format(count=len(resources))
+    if any(r.file for r in resources):
+        text += RESOURCE_FILES_NOTE
+    shown = 0
+    for r in resources[:MAX_RESOURCES_LISTED]:
+        about = excerpt(r.body, 100) if budget_chars is None else ""
+        kind = {"pdf": " (PDF)", "md": " (.md)"}[r.file.kind] if r.file else ""
+        line = f"- {r.link}{kind}{f' — {about}' if about else ''}\n"
+        if budget_chars is not None and len(text) + len(line) > budget_chars:
+            break
+        text += line
+        shown += 1
+    if shown < len(resources):
+        text += f"- …and {len(resources) - shown} more: find them with search_notes.\n"
+    return text
 
 
 def local_profile(raw: str, cap: int) -> str:
@@ -221,9 +312,11 @@ class Advisor:
         model's context (``share`` of it: short index lines, focused profiles first, the index fills what is left)."""
         today = date.today().isoformat()
         budget_total = self.local_chars(share) if local else 0
+        shelf = Shelf(self.store)
         refs = [r for r in dict.fromkeys(focus[:MAX_FOCUS]) if self.store.resolve(r)]
+        focus_text = resources_index(shelf.resources, int(budget_total * LOCAL_RESOURCES_SHARE) if local else None)
         # Focused profiles may take most of the local budget, shared equally; the index gets the rest.
-        cap = max(2_000, int(budget_total * 0.8) // max(1, len(refs))) if local else 0
+        cap = max(2_000, (int(budget_total * 0.8) - len(focus_text)) // max(1, len(refs))) if local else 0
         blocks = []
         seen: set[str] = set()
         for ref in focus[:MAX_FOCUS]:
@@ -232,16 +325,16 @@ class Advisor:
                 continue
             seen.add(slug)
             person = self.store.get(slug)
-            profile = person.raw.strip()
+            profile = shelf.expand(person.raw.strip())
             if local:
                 profile = local_profile(profile, cap)
             blocks.append(
-                f"\n=== PROFILE: {person.name} (id: {slug}) ===\n{profile}{intention_block(person)}{follow_ups_block(person)}\n"
+                f"\n=== PROFILE: {person.name} (id: {slug}) ===\n{profile}{shelf.expand(intention_block(person))}{follow_ups_block(person)}"
+                f"{resources_block(shelf, slug, local)}\n"
                 f"=== END PROFILE: {person.name} ==="
             )
-        focus_text = ""
         if blocks:
-            focus_text = "\nThe user is currently focused on the following people; their full profiles are included:\n" + "\n".join(blocks)
+            focus_text += "\nThe user is currently focused on the following people; their full profiles are included:\n" + "\n".join(blocks)
         budget = None
         if local:
             frame = ADVISOR_SYSTEM.format(today=today, count=0, index="", focus=focus_text,
@@ -266,24 +359,53 @@ class Advisor:
                 if not slug:
                     names = ", ".join(p.name for p in self.store.list_people()) or "nobody yet"
                     return {"error": f"No person matching {ref!r}. People in the knowledge base: {names}."}
-                person = self.store.get(slug)
-                profile = person.raw if profile_cap is None else local_profile(person.raw.strip(), profile_cap)
-                return {"id": slug, "profile": profile + intention_block(person) + follow_ups_block(person)}
+                person, shelf = self.store.get(slug), Shelf(self.store)
+                profile = shelf.expand(person.raw)
+                if profile_cap is not None:
+                    profile = local_profile(profile.strip(), profile_cap)
+                return {"id": slug, "profile": profile + shelf.expand(intention_block(person)) + follow_ups_block(person)
+                        + resources_block(shelf, slug, local=profile_cap is not None)}
             if name == "search_notes":
                 among = {s for s in (self.store.resolve(str(r)) for r in args.get("people") or []) if s}
                 results = self.store.search(str(args.get("query", "")), limit=hits * 10 if among else hits)
                 if among:
                     results = [r for r in results if r["person"] in among][:hits]
-                if snippet_cap is not None:
+                shelf = Shelf(self.store)
+                results = [{**r, "snippet": shelf.expand(r["snippet"])} for r in results]
+                resources = shelf.search(str(args.get("query", "")), max(1, hits // 2), among)
+                if snippet_cap is not None:  # the local model: resources take their room from the other hits
+                    results = results[: max(1, hits - len(resources))]
+                    resources = [{**r, "snippet": excerpt(r["snippet"], snippet_cap)} for r in resources]
                     results = [{"name": r["name"], "person": r["person"], "source_id": r["source_id"],
                                 "snippet": r["snippet"][:snippet_cap]} for r in results]
+                if resources:
+                    return {"results": results, "resources": resources}
                 return {"results": results} if results else {"results": [], "note": "No matches."}
+            if name == "get_resource":
+                shelf = Shelf(self.store)
+                ref = str(args.get("resource", ""))
+                resource = shelf.find(ref)
+                if not resource:
+                    names = ", ".join(r.name for r in shelf.resources[:50]) or "none yet"
+                    return {"error": f"No resource matching {ref!r}. The user's resources: {names}."}
+                note = shelf.expand(resource.body)
+                # The local model: the note may take all the room, or half of it beside a file.
+                room = source_cap // 2 if source_cap is not None and resource.file else source_cap
+                if room is not None and len(note) > room:
+                    note = note[:room].rstrip() + "\n…(the rest of this note was cut to fit the local model)"
+                result = {"resource": resource.link, "url": resource.url, "updated": resource.updated,
+                          "note": note or "(the user wrote no note)"}
+                if resource.file:
+                    limit = max(500, source_cap - len(note)) if source_cap is not None else FILE_CHARS
+                    result["file"] = resource.file.read(_page(args), limit)
+                return result
             if name == "get_source":
                 ref = str(args.get("person", ""))
                 slug = self.store.resolve(ref)
                 if not slug:
                     return {"error": f"No person matching {ref!r}."}
                 record, text = self.store.get_source(slug, str(args.get("source_id", "")))
+                text = Shelf(self.store).expand(text)
                 if source_cap is not None and len(text) > source_cap:
                     text = text[:source_cap].rstrip() + "\n…(the rest of this source was cut to fit the local model)"
                 about = self.sources_about(slug)
@@ -309,6 +431,12 @@ class Advisor:
             slug = self.store.resolve(str(args.get("person", "")))
             who = self.store.get(slug).name if slug else args.get("person", "?")
             return f"Opening source {args.get('source_id', '?')} of {who}"
+        if name == "get_resource":
+            resource = Shelf(self.store).find(str(args.get("resource", "")))
+            if resource and resource.file:
+                page = _page(args)
+                return f"Reading {resource.name}{f' from {resource.file.unit} {page}' if page > 1 else ''}"
+            return f"Reading your note on {resource.name if resource else args.get('resource', '?')}"
         return f"Using {name}"
 
     # ------------------------------------------------------ local lookups first
@@ -328,15 +456,19 @@ class Advisor:
         for p in people:
             for term in (p.name, *p.aliases):
                 key = fold(" ".join(term.split()))
-                one_word = " " not in key
-                if not key or (one_word and (len(key) < MIN_NAME_CHARS or owners.get(key) != {p.slug})):
+                if " " not in key and owners.get(key) != {p.slug}:
                     continue
-                for m in re.finditer(r"(?<!\w)" + re.escape(key) + r"(?!\w)", folded):
-                    if one_word and not (len(folded) == len(plain) and plain[m.start()].isupper()):
-                        continue
-                    spots[p.slug] = min(spots.get(p.slug, m.start()), m.start())
-                    break
+                at = name_at(term, plain, folded)
+                if at is not None:
+                    spots[p.slug] = min(spots.get(p.slug, at), at)
         return sorted(spots, key=spots.__getitem__)
+
+    def mentioned_resources(self, text: str) -> list[Resource]:
+        """The resources a question names, in reading order."""
+        plain = unicodedata.normalize("NFC", " ".join(text.split()))
+        folded = fold(plain)
+        spots = [(at, r) for r in Shelf(self.store).resources if (at := name_at(r.name, plain, folded)) is not None]
+        return [r for _, r in sorted(spots, key=lambda s: s[0])]
 
     async def plan_searches(self, message: str, names: list[str] = ()) -> list[str]:
         """The keyword searches for a message. The local model picks the topics (grammar-constrained JSON, which
@@ -399,39 +531,48 @@ class Advisor:
         return out
 
     async def local_lookups(self, messages: list[dict[str, str]],
-                            focus: list[str]) -> tuple[list[str], list[str], list[tuple[str, str]]]:
+                            focus: list[str]) -> tuple[list[str], list[str], list[tuple[str, str]], list[str]]:
         """What to look up before the local model answers the last message: the people it (or the message before)
-        names, other than those in focus; the planned searches; and the sources it asks about, as (person, id)."""
+        names, other than those in focus; the planned searches; the sources it asks about, as (person, id); and the
+        ids of the resources it names."""
         asks = [m.get("content") or "" for m in messages if m.get("role") != "assistant" and (m.get("content") or "").strip()]
         if not asks or (messages and messages[-1].get("role") == "assistant"):
-            return [], [], []
+            return [], [], [], []
         last, earlier = asks[-1], (asks[-2] if len(asks) > 1 else "")
         named = list(dict.fromkeys(self.mentioned_people(last) + self.mentioned_people(earlier)))
         in_focus = [s for s in dict.fromkeys(self.store.resolve(r) for r in focus[:MAX_FOCUS]) if s]
         people = [s for s in named if s not in in_focus][:MAX_PREFETCH_PEOPLE]
         names = [n for s in named for n in (self.store.get(s).name, *self.store.get(s).aliases)]
-        about = (named or in_focus or [None])[0]  # whose note: the first person named, else the first in focus
+        resources = self.mentioned_resources(last)[:MAX_PREFETCH_RESOURCES]
+        names += [r.name for r in resources]
+        # Whose note: the first person named, else the first in focus. "My note on Deep Work" is about neither.
+        about = (named or ([] if resources else in_focus) or [None])[0]
         sources = [(about, sid) for sid in self.sources_asked_for(last, about)]
         if sources:
             # The note without that person's profile: next to the profile the small model answers from the profile
             # and ignores the note (0 of 3 runs, against 3 of 3 with the note alone). It can still read the profile.
             people = [s for s in people if s != about]
-        return people, await self.plan_searches(last, names), sources
+        return people, await self.plan_searches(last, names), sources, [r.slug for r in resources]
 
     # -------------------------------------------------------------------- chat
+    def declarations(self) -> list[types.FunctionDeclaration]:
+        return [*TOOL_DECLARATIONS, GET_RESOURCE] if Shelf(self.store).resources else TOOL_DECLARATIONS
+
     async def chat(self, messages: list[dict[str, str]], focus: list[str]) -> AsyncIterator[dict[str, Any]]:
         if self.settings.uses_local("advisor"):
-            people, searches, sources = await self.local_lookups(messages, focus)
+            people, searches, sources, resources = await self.local_lookups(messages, focus)
             # A question that names people searches their notes only ("what does Akinaga like to drink?").
             within = {"people": people} if people else {}
             # The note asked about goes first: the small model weighs what it reads first.
             prefetch = ([("get_source", {"person": slug, "source_id": sid}) for slug, sid in sources]
+                        + [("get_resource", {"resource": f"/resources/{quote(slug, safe='')}"}) for slug in resources]
                         + [("get_person_profile", {"person": slug}) for slug in people]
                         + [("search_notes", {"query": q, **within}) for q in searches])
-            # An opened source takes its room from the profiles.
-            profiles_share = LOCAL_PROFILES_SHARE - (LOCAL_SOURCE_SHARE / 2 if sources and people else 0)
+            # Opened sources and resources take their room from the profiles.
+            opened = len(sources) + len(resources)
+            profiles_share = LOCAL_PROFILES_SHARE - (LOCAL_SOURCE_SHARE / 2 if opened and people else 0)
             profile_cap = max(2_000, self.local_chars(profiles_share) // max(1, len(people)))
-            source_cap = max(1_500, self.local_chars(LOCAL_SOURCE_SHARE) // max(1, len(sources)))
+            source_cap = max(1_500, self.local_chars(LOCAL_SOURCE_SHARE) // max(1, opened))
             hits_per_search = max(MIN_HITS_PER_SEARCH,
                                   self.local_chars(LOCAL_HITS_SHARE) // (LOCAL_SNIPPET_CHARS + 80) // max(1, len(searches)))
 
@@ -445,7 +586,7 @@ class Advisor:
                 task="advisor",
                 system=self.system_prompt(focus, local=True,
                                           share=LOCAL_PROMPT_SHARE_PREFETCH if prefetch else LOCAL_PROMPT_SHARE),
-                declarations=TOOL_DECLARATIONS,
+                declarations=self.declarations(),
                 messages=messages,
                 execute=execute,
                 label=self.tool_label,
@@ -460,7 +601,7 @@ class Advisor:
             thinking=self.settings.advisor_thinking,
             task="advisor",
             system=self.system_prompt(focus),
-            declarations=TOOL_DECLARATIONS,
+            declarations=self.declarations(),
             messages=messages,
             execute=lambda name, args: (self.execute_tool(name, args), []),
             label=self.tool_label,

@@ -1,0 +1,10 @@
+# Build context of the feedback image: only the package and its lock file are needed.
+**/.env
+**/.env.*
+tests/
+**/.venv/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+**/.DS_Store
+.gcp-project

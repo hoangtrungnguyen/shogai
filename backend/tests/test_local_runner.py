@@ -213,6 +213,25 @@ def test_the_app_starts_and_stops_the_model_with_the_server(settings, fake_scrip
     assert started[0].log_path.is_file()
 
 
+def test_in_the_app_a_job_switched_to_local_starts_the_model(settings, fake_script, monkeypatch):
+    """Switching a job to Local on the Models page starts the model at once, not at the next launch: before, the
+    job failed with "The local model isn't running" until Start was pressed (TSK-009.9)."""
+    monkeypatch.setattr(model_choices, "local_status", offline)
+    monkeypatch.setattr(local_runner, "SCRIPT", fake_script)
+    started = []
+    real_start = LocalRunner.start
+    monkeypatch.setattr(LocalRunner, "start", lambda self, ctx: (started.append(self), real_start(self, ctx))[1])
+    s = settings.with_overrides(local_llm_url=f"http://127.0.0.1:{free_port()}/v1", desktop=True)
+    with TestClient(create_app(settings=s)) as c:
+        assert not started  # no job uses it yet
+        assert c.put("/api/models", json={"providers": {"text": "local"}}).status_code == 200
+        assert len(started) == 1 and started[0].proc.poll() is None
+        proc = started[0].proc
+        assert c.put("/api/models", json={"providers": {"advisor": "local"}}).status_code == 200
+        assert len(started) == 1  # already running: left alone
+    assert proc.poll() is not None  # stopped with the server
+
+
 def test_from_source_the_model_outlives_the_server(settings, fake_script, monkeypatch):
     """Without SHOGAI_DESKTOP nothing starts by itself, and a model started from the Models page keeps running when
     the server stops (hot reload, deploy)."""

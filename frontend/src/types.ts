@@ -89,6 +89,8 @@ export interface Person extends PersonSummary {
   intention_updated: string | null;
   body: string;
   raw: string;
+  /** Where the [[links]] in the profile and the intention lead. */
+  links: NoteLink[];
 }
 
 export interface SourceRecord {
@@ -106,6 +108,7 @@ export interface SourceRecord {
 
 export interface SourceDetail extends SourceRecord {
   markdown: string;
+  links: NoteLink[];
 }
 
 /** A note (a source, or the profile itself) that mentions every word of a search: GET /api/search. */
@@ -154,6 +157,7 @@ export interface Health {
   built_at: string | null;
   gemini_configured: boolean;
   offline?: boolean; // SHOGAI_OFFLINE: every cloud call is blocked
+  public_profile?: boolean; // SHOGAI_PUBLIC_PROFILE: About me and the public page (off in the Mac app)
   models: { analyze: string; notes?: string; image?: string; synthesize: string; advisor: string };
   providers?: Record<string, Provider>;
   language: string;
@@ -162,6 +166,52 @@ export interface Health {
   people: number;
   desktop?: boolean; // the macOS app (SHOGAI_DESKTOP): it shows a setup screen while the local model is missing
   local_model?: DownloadState;
+  feedback?: boolean; // the quick form and opt-in usage counts (SHOGAI_FEEDBACK_URL; off in offline mode)
+  updates?: boolean; // the macOS app updates itself (SHOGAI_UPDATE_URL; off in offline mode)
+}
+
+/** A ready-made comment on the quick form. */
+export interface FeedbackChip {
+  id: string;
+  label: string;
+}
+
+/** GET /api/feedback: the user's choice (null = not asked yet) and whether to show the quick form now. */
+export interface FeedbackInfo {
+  enabled: boolean;
+  consent: boolean | null;
+  install_id: string | null;
+  prompt_due: boolean;
+  chips: FeedbackChip[];
+  waiting: number; // ratings and weeks not sent yet
+  last_sent: string | null;
+  service: string | null; // the feedback service's address
+}
+
+/** A version newer than the one that runs. */
+export interface UpdateOffer {
+  version: string;
+  published: string;
+  notes: string; // Markdown
+  page: string; // the release on GitHub
+  size: number;
+  problem: string | null; // why this Mac can't have it
+}
+
+/** GET /api/update, in the installed app: the newest version, if it is newer, and how far installing it is. */
+export interface UpdateInfo {
+  version: string; // the one that runs
+  auto: boolean; // looks for a new version once a day
+  checked_at: string | null;
+  phase: "none" | "available" | "downloading" | "preparing" | "ready" | "failed";
+  offer: UpdateOffer | null;
+  done_bytes: number;
+  error: string | null;
+  by_hand: string | null; // why the app can't replace itself here: the user installs the download
+  command: string | null; // Ubuntu: what to type to install the download by hand
+  updated_from: string | null; // the version before this one, until the user has seen what's new
+  notes: string | null; // what's new in the version that runs
+  page: string | null;
 }
 
 export type Provider = "gemini" | "local";
@@ -395,6 +445,70 @@ export interface LibraryData {
   resources: LibraryResource[];
 }
 
+/* --------------------------------------------------------------- resources */
+
+/** What a [[link]] in a resource's note points at. */
+export interface LinkTarget {
+  kind: "person" | "resource";
+  slug: string;
+  name: string;
+}
+
+export interface NoteLink {
+  /** As written: the part of [[target|shown text]] before the bar. */
+  target: string;
+  to: LinkTarget | null;
+  /** Nothing to go to because several people or resources share the name. */
+  ambiguous: boolean;
+}
+
+/** One of your own resources (data/resources/<slug>.md). */
+export interface ResourceSummary {
+  slug: string;
+  name: string;
+  url: string | null;
+  created: string;
+  updated: string;
+  /** The start of the note, as plain text. */
+  excerpt: string;
+  file: ResourceFile | null;
+}
+
+/** The PDF or Markdown file kept with a resource. */
+export interface ResourceFile {
+  /** What it was called when it was added. */
+  name: string;
+  kind: "pdf" | "md";
+}
+
+export interface ResourceFileDetail extends ResourceFile {
+  size: number;
+  /** Some text could be read from it; not so for a scan. */
+  readable: boolean;
+  /** Pages of a PDF, when its text could be read. */
+  pages: number | null;
+  /** A Markdown file's text; only its start when `cut`. */
+  markdown: string | null;
+  /** Where the [[links]] of a Markdown file lead. */
+  links: NoteLink[];
+  cut: boolean;
+}
+
+export interface ResourceDetail extends ResourceSummary {
+  file: ResourceFileDetail | null;
+  /** Your note, without the file's frontmatter. */
+  markdown: string;
+  links: NoteLink[];
+  /** What links to this one: the notes of other resources, and people's profiles and intentions. */
+  backlinks: LinkTarget[];
+}
+
+export interface ResourceInput {
+  name: string;
+  url: string;
+  markdown: string;
+}
+
 /* ------------------------------------------------------------ about me (public) */
 
 export interface PublicOwner {
@@ -425,6 +539,21 @@ export interface PublicInfo {
   files: PublicFileDetail[];
   /** The owner's Shōgai Relay: with a key from them, ask them there. */
   relay: string | null;
+  /** What a visitor may ask the AI about these notes; null when the owner hasn't turned it on. */
+  ask: PublicAskInfo | null;
+}
+
+export interface PublicAskInfo {
+  per_visitor: number;
+  max_chars: number;
+}
+
+/** What visitors asked the AI today, for the owner. */
+export interface PublicAskStatus {
+  questions: number;
+  tokens: number;
+  token_limit: number;
+  per_visitor: number;
 }
 
 export interface PublicListener {
@@ -442,6 +571,7 @@ export interface MeInfo {
   folder: string;
   files: PublicFileSummary[];
   public: PublicListener;
+  ask: PublicAskStatus | null;
 }
 
 export type RequestStatus = "pending" | "replied" | "declined";
@@ -454,6 +584,8 @@ export interface InfoRequest {
   question: string;
   /** Your reply, or the message sent with a decline. */
   reply: string;
+  /** AI drafted that text. The sender is told. */
+  ai: boolean;
   created: string;
   updated: string;
   answered: string | null;

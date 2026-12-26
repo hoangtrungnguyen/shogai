@@ -30,6 +30,11 @@ services:
       # The public page listens on all interfaces inside the container; `ports` below decides who reaches it.
       SHOGAI_PUBLIC_HOST: 0.0.0.0
       SHOGAI_PUBLIC_PORT: "8001"
+      # off: no About me and no public page (port 8001 stays closed); ./scripts/docker.sh passes it on.
+      SHOGAI_PUBLIC_PROFILE: ${SHOGAI_PUBLIC_PROFILE:-on}
+      # Visitors reach the public page through a tunnel or proxy on the host, which connects from Docker's own network.
+      # Believe it about who the visitor is: SHOGAI_PUBLIC_ASK counts questions per visitor.
+      FORWARDED_ALLOW_IPS: 127.0.0.1,172.16.0.0/12,192.168.0.0/16
       # The local AI model (./scripts/local-llm.sh) runs on the host, not in the image; the container reaches it
       # through host.docker.internal. Docker Desktop (Mac, Windows) forwards that to the host's 127.0.0.1.
       # On Linux it reaches the host's bridge address, so llama-server must listen there too (not just 127.0.0.1).
@@ -39,7 +44,7 @@ services:
     ports:
       # Localhost only: the app has no login and holds personal data.
       - "127.0.0.1:${SHOGAI_PORT:-8000}:8000"
-      # The public page: your public notes, read-only, nothing else. The only port to expose
+      # The public page: your public notes (and an AI that reads them, with SHOGAI_PUBLIC_ASK). The only port to expose
       # (through a tunnel or reverse proxy) — never 8000.
       - "127.0.0.1:${SHOGAI_PUBLIC_PORT:-8001}:8001"
     volumes:

@@ -1,0 +1,3 @@
+# Internal notes stay on GitHub only; Cloudflare serves just the download page.
+*.md
+.nojekyll

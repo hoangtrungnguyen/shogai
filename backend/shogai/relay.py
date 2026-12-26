@@ -306,7 +306,7 @@ class Relay:
         record = self.queue.get(request_id)
         try:
             await client.call("POST", f"/api/owner/requests/{record.relay_id}/answer",
-                              json={"status": record.status, "reply": record.reply})
+                              json={"status": record.status, "reply": record.reply, "ai": record.ai})
         except RelayError as exc:
             if exc.status == 404:  # deleted on the relay: its key was revoked
                 self.queue.mark_synced(record.id, gone=True)

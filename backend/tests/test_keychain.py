@@ -1,5 +1,5 @@
-"""The Mac app's Gemini key in the keychain (shogai.keychain, TSK-009.4). /usr/bin/security is faked: tests never
-touch a real keychain."""
+"""The app's Gemini key in the keychain (shogai.keychain, TSK-009.4), or in the keyring on Linux. /usr/bin/security and
+secret-tool are faked: tests never touch a real keychain."""
 
 import shlex
 import subprocess
@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from shogai.config import missing_key_message
 from shogai.gemini import GeminiError, GeminiService
-from shogai.keychain import GEMINI, AppKeys, Keychain, KeychainError, clean_key
+from shogai.keychain import GEMINI, AppKeys, Keychain, KeychainError, SecretService, clean_key
 from shogai.main import create_app
 
 KEY = "AIzaSyD-fake_key.for-tests-0123456789"
@@ -40,6 +40,50 @@ class FakeSecurity:
         elif args[0] == "delete-generic-password":
             code = 0 if self.items.pop(item, None) else 44
         return subprocess.CompletedProcess(argv, code, out, "")
+
+
+class FakeSecretTool:
+    """secret-tool over a dict, answering as libsecret 0.21 does: exit 1 without a word for a missing item."""
+
+    def __init__(self, error: str = ""):
+        self.items: dict[tuple[str, ...], str] = {}
+        self.argv: list[list[str]] = []
+        self.error = error
+
+    def __call__(self, argv, input=None, env=None, **_):
+        self.argv.append(argv)
+        assert env["LC_ALL"] == "C.UTF-8"
+        item = tuple(a for a in argv[2:] if not a.startswith("--"))
+        code, out = 0, ""
+        if self.error:
+            code = 1
+        elif argv[1] == "store":
+            self.items[item] = input
+        elif argv[1] == "lookup":
+            code, out = (0, self.items[item]) if item in self.items else (1, "")
+        elif argv[1] == "clear":
+            code = 0 if self.items.pop(item, None) else 1
+        return subprocess.CompletedProcess(argv, code, out, self.error)
+
+
+def test_on_linux_the_key_is_kept_in_the_keyring():
+    tool = FakeSecretTool()
+    keys = AppKeys(SecretService(run=tool))
+    assert keys.gemini is None and keys.error is None  # nothing saved yet is no error
+    keys.set_gemini(KEY)
+    assert tool.items == {("service", "Shogai", "account", GEMINI): KEY}
+    assert all(KEY not in " ".join(argv) for argv in tool.argv)
+    assert AppKeys(SecretService(run=tool)).gemini == KEY
+    keys.remove_gemini()
+    assert keys.gemini is None and not tool.items
+    keys.remove_gemini()  # already gone: fine
+
+
+def test_a_keyring_that_fails_is_reported_not_fatal():
+    keys = AppKeys(SecretService(run=FakeSecretTool(error="secret-tool: Could not connect")))
+    assert keys.gemini is None and "Reading the keyring failed" in keys.error
+    with pytest.raises(KeychainError):
+        keys.set_gemini(KEY)
 
 
 def test_the_key_never_appears_on_a_command_line():

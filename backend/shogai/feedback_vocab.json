@@ -1,0 +1,24 @@
+{
+  "chips": [
+    {"id": "easy", "label": "Easy to use"},
+    {"id": "helpful_advice", "label": "Helpful advice"},
+    {"id": "good_profiles", "label": "Good profiles"},
+    {"id": "too_slow", "label": "Too slow"},
+    {"id": "confusing", "label": "Confusing"},
+    {"id": "something_broke", "label": "Something broke"},
+    {"id": "import_hard", "label": "Import was hard"},
+    {"id": "local_model_weak", "label": "Local model too weak"},
+    {"id": "missing_feature", "label": "Missing a feature"}
+  ],
+  "pages": [
+    "people", "person", "review", "circle", "consume", "advisor", "resources", "me", "requests", "usage", "models",
+    "settings", "other"
+  ],
+  "jobs": ["ingest", "rebuild", "library"],
+  "outcomes": ["done", "error"],
+  "tasks": [
+    "text", "image", "video", "audio", "academic", "academic_factcheck", "synthesize", "advisor", "review", "library",
+    "public_reply"
+  ],
+  "providers": ["gemini", "local", "vision"]
+}

@@ -1,10 +1,13 @@
 """Downloading the local model with progress (shogai.model_download, TSK-009.5). A stand-in for local-llm.sh writes
 .part files the way curl does; one test reads the real script's file list (no network)."""
 
+import hashlib
 import os
+import re
 import signal
 import stat
 import subprocess
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -182,3 +185,87 @@ def test_the_real_script_lists_its_pinned_files(settings, tmp_path, monkeypatch,
     assert [p.name for p, _ in files] == names and all(p.parent == tmp_path / "m" for p, _ in files)
     assert sum(size for _, size in files) == (737504352 if vision == "on" else 532517120)
     assert not (tmp_path / "m").exists()  # listing downloads nothing
+
+
+# The real script with two small files in place of the model's, from scripts/model-mirror.py: no network is used.
+class Share:
+    """model-mirror.py on this computer, sharing `files` ({name: path})."""
+
+    def __init__(self, files: dict[str, Path], *options: str):
+        self.proc = subprocess.Popen(
+            [sys.executable, "-u", str(SCRIPT.parent / "model-mirror.py"), *options, *(f"{n}={p}" for n, p in files.items())],
+            stdout=subprocess.PIPE, text=True)
+        self.url = f"http://127.0.0.1:{self.proc.stdout.readline().split()[1]}"
+
+    def stop(self) -> list[str]:
+        """Stops sharing; returns what was asked for."""
+        self.proc.terminate()
+        return self.proc.communicate(timeout=10)[0].splitlines()
+
+
+@pytest.fixture
+def small(tmp_path, monkeypatch):
+    """local-llm.sh with the pins of two small files, which are in `files`."""
+    text, files = SCRIPT.read_text(encoding="utf-8"), {}
+    for name, pin in (("Qwen3.5-0.8B-Q4_K_M.gguf", r"532517120 [0-9a-f]{64}"), ("mmproj-F16.gguf", r"204987232 [0-9a-f]{64}")):
+        data = os.urandom(3_000_000)
+        files[name] = tmp_path / f"shared-{name}"
+        files[name].write_bytes(data)
+        text, found = re.subn(pin, f"{len(data)} {hashlib.sha256(data).hexdigest()}", text)
+        assert found == 1
+    script = tmp_path / "scripts" / "local-llm.sh"
+    script.parent.mkdir()
+    script.write_text(text, encoding="utf-8")
+    script.chmod(0o755)
+    monkeypatch.setenv("SHOGAI_MODELS_DIR", str(tmp_path / "models"))
+    monkeypatch.setenv("SHOGAI_LOCAL_LLM_VISION", "on")
+    monkeypatch.setenv("SHOGAI_LOCAL_LLM_MIRROR", "http://127.0.0.1:9")  # Hugging Face can't be reached
+    monkeypatch.delenv("SHOGAI_LOCAL_LLM_FALLBACK", raising=False)
+    return SimpleNamespace(script=script, files=files, models=tmp_path / "models")
+
+
+def finished(download: ModelDownload) -> str:
+    assert wait_for(lambda: download.proc is not None and not download.running() and
+                    (download.ready() or download.error), timeout=30)
+    return download.state()
+
+
+def test_without_hugging_face_the_model_comes_from_the_fallback(settings, small, monkeypatch):
+    share = Share(small.files)
+    monkeypatch.setenv("SHOGAI_LOCAL_LLM_FALLBACK", share.url)
+    download = ModelDownload(settings, small.script)
+    download.start()
+    assert finished(download) == "ready", download.log_path.read_text()
+    assert share.stop() == ["GET Qwen3.5-0.8B-Q4_K_M.gguf from 0", "GET mmproj-F16.gguf from 0"]
+    assert (small.models / "Qwen3.5-0.8B-mmproj-F16.gguf").read_bytes() == small.files["mmproj-F16.gguf"].read_bytes()
+
+
+def test_the_fallback_continues_where_hugging_face_stopped(settings, small, monkeypatch):
+    hugging_face = Share(small.files, "--cut-after", "1048576")
+    share = Share(small.files)
+    monkeypatch.setenv("SHOGAI_LOCAL_LLM_MIRROR", hugging_face.url)
+    monkeypatch.setenv("SHOGAI_LOCAL_LLM_FALLBACK", share.url)
+    download = ModelDownload(settings, small.script)
+    download.start()
+    assert finished(download) == "ready", download.log_path.read_text()
+    assert share.stop() == ["GET Qwen3.5-0.8B-Q4_K_M.gguf from 1048576"]  # the other file came from Hugging Face
+    assert hugging_face.stop()[-1] == "GET mmproj-F16.gguf from 0"
+
+
+def test_a_fallback_with_another_file_is_refused(settings, small, monkeypatch):
+    small.files["Qwen3.5-0.8B-Q4_K_M.gguf"].write_bytes(os.urandom(3_000_000))
+    share = Share(small.files)
+    monkeypatch.setenv("SHOGAI_LOCAL_LLM_FALLBACK", share.url)
+    download = ModelDownload(settings, small.script)
+    download.start()
+    assert finished(download) == "failed" and "wrong SHA256" in download.status()["error"]
+    share.stop()
+    assert not list(small.models.iterdir())
+
+
+def test_when_neither_answers_the_error_names_both(settings, small, monkeypatch):
+    monkeypatch.setenv("SHOGAI_LOCAL_LLM_FALLBACK", "http://127.0.0.1:9")
+    download = ModelDownload(settings, small.script)
+    download.start()
+    assert finished(download) == "failed"
+    assert "neither from Hugging Face nor from 127.0.0.1:9" in download.status()["error"]

@@ -3,8 +3,9 @@
 The download itself stays in ./scripts/local-llm.sh, as the owner decided for TSK-009: the files of a pinned Hugging
 Face commit, fetched with curl (which resumes a partial file) and checked against their SHA256 before they are used.
 This module runs `local-llm.sh download`, follows its progress through the sizes of the files it writes (the list
-comes from `local-llm.sh files`, so sizes and names live in one place), and stops it. The macOS app offers it on its
-setup screen and on the Models page; a stopped or failed download resumes where it was.
+comes from `local-llm.sh files`, so sizes and names live in one place), and stops it. The app offers it on its setup
+screen and on the Models page; a stopped or failed download resumes where it was. When Hugging Face can't be reached,
+the script goes on with SHOGAI_LOCAL_LLM_FALLBACK, a computer that shares the same files (scripts/share-model.sh).
 
 The download runs in a process group of its own, so stopping it also stops curl. It stops with the server and
 resumes at the next Download.
@@ -20,6 +21,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlparse
 
 from .config import PROJECT_DIR, Settings
 
@@ -167,6 +169,10 @@ class ModelDownload:
             self.on_ready()
 
     def _explain(self, code: int) -> str:
+        fallback = os.environ.get("SHOGAI_LOCAL_LLM_FALLBACK", "").strip()
+        if fallback and (code in CONNECTION or code == 22):
+            return (f"The model could be downloaded neither from Hugging Face nor from {urlparse(fallback).netloc}. Check "
+                    "the internet connection, then retry: the download continues where it stopped.")
         if code in CONNECTION:
             return ("The connection to Hugging Face failed. Check the internet connection, then retry: the download "
                     "continues where it stopped.")

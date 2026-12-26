@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { downloadAction, downloadLabel, downloadPercent, readSetupChoice, SETUP_KEY, setupPlan } from "../download";
 import type { SetupChoice } from "../download";
+import { THIS_COMPUTER } from "../platform";
 import { usePeople } from "../state";
 import type { DownloadStatus } from "../types";
 import { Icon } from "./Icon";
@@ -39,7 +40,7 @@ export function DownloadBar({ download }: { download: DownloadStatus }) {
 /** The Mac app's first-launch step: download the local model (the app's install has no step of its own). It starts
  *  by itself; the user can go on in the background or skip. A failed download offers Retry, here and on the Models
  *  page, and the app works without it (TSK-009.5). */
-export function ModelSetup() {
+export function ModelSetup({ onVisibleChange }: { onVisibleChange?: (visible: boolean) => void } = {}) {
   const { health, refreshHealth } = usePeople();
   const [choice, setChoice] = useState(() => readSetupChoice(storage()));
   const [download, setDownload] = useState<DownloadStatus>();
@@ -96,6 +97,11 @@ export function ModelSetup() {
     return () => window.clearInterval(timer);
   }, [downloading, refreshHealth]);
 
+  // Tell the app whether the screen is up, once it has decided (the consent dialog waits for it).
+  useEffect(() => {
+    if (plan) onVisibleChange?.(visible);
+  }, [plan, visible, onVisibleChange]);
+
   if (!visible) return null;
 
   const choose = (next: SetupChoice) => {
@@ -113,7 +119,7 @@ export function ModelSetup() {
         <h2 id="setup-title">{state === "ready" ? "The local model is ready" : "Setting up the local model"}</h2>
         <p>
           Shōgai downloads its AI model once from Hugging Face: Qwen3.5-0.8B, which also reads photos (738 MB). It runs
-          on this Mac, so what you give it stays here. Gemini, in the cloud, finds more but needs your key: add it on
+          on {THIS_COMPUTER}, so what you give it stays here. Gemini, in the cloud, finds more but needs your key: add it on
           the Models page.
         </p>
         {download && <DownloadBar download={download} />}

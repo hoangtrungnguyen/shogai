@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ingest } from "../api";
 import { Icon } from "../components/Icon";
+import { LinkTextarea } from "../components/LinkTextarea";
 import { ObservationEditor } from "../components/ObservationEditor";
 import { PersonPicker } from "../components/PersonPicker";
 import { VoiceRecorder, type Recording } from "../components/VoiceRecorder";
@@ -366,17 +367,21 @@ export function ConsumePage() {
             <h2>
               <span className="step-no">2</span> What do you know?
             </h2>
-            <label className="field">
+            <div className="field">
               <span>
-                <Icon name="text" size={15} /> Personal thoughts
+                <Icon name="text" size={15} /> <label htmlFor="thoughts">Personal thoughts</label>
+                <span className="field-hint">
+                  Type <code>[[</code> to link to another person or a resource.
+                </span>
               </span>
-              <textarea
+              <LinkTextarea
+                id="thoughts"
                 rows={6}
                 value={thoughts}
-                onChange={(e) => setThoughts(e.target.value)}
+                onChange={setThoughts}
                 placeholder="How did you meet? What do they care about? What's going on in their life? Birthdays, likes, sensitivities, promises… How do you feel about the relationship lately?"
               />
-            </label>
+            </div>
 
             <div className="field">
               <span>
@@ -543,7 +548,7 @@ export function ConsumePage() {
               disabled={!hasPerson || !hasInput || busy || recording}
               onClick={submit}
             >
-              <Icon name="sparkle" size={18} /> {busy ? "Uploading…" : "Consume with Gemini"}
+              <Icon name="sparkle" size={18} /> {busy ? "Uploading…" : "Consume"}
             </button>
           </div>
         </div>

@@ -14,6 +14,10 @@ dependencies = [
     "openai>=1.40",
     "pillow>=11.0",
     "pi-heif>=1.4",  # reads HEIC / HEIF; decode-only, so no GPL x265 encoder ships with the app
+    "apscheduler>=3.10,<4",
+    "tenacity>=8.2",
+    "pypdf>=5.1",  # the text of a resource's PDF, read on this computer
+    "cryptography>=44",  # checks the signature on the Mac app's updates (Ed25519)
 ]
 
 [dependency-groups]

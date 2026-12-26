@@ -4,7 +4,8 @@ import { api } from "../api";
 import { Avatar } from "../components/Avatar";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
-import { useInbox } from "../state";
+import { publicProfile } from "../features";
+import { useInbox, usePeople } from "../state";
 import type { InfoRequest, RelayInfo, RelayKey, RequestCounts, RequestStatus } from "../types";
 import { copyText, timeAgo } from "../util";
 
@@ -238,11 +239,21 @@ function DeliveryNote({ request }: { request: InfoRequest }) {
   );
 }
 
+function AiLabel() {
+  return (
+    <span className="ai-label">
+      <Icon name="sparkle" size={11} /> Drafted by AI
+    </span>
+  );
+}
+
 function RequestCard({ request, onChanged }: { request: InfoRequest; onChanged: (note?: string) => void }) {
   const [editing, setEditing] = useState(request.status === "pending");
   const [text, setText] = useState(request.status === "replied" ? request.reply : "");
+  const [ai, setAi] = useState(request.ai); // AI drafted what is in the box; stays while you edit it
   const [instructions, setInstructions] = useState("");
   const [publish, setPublish] = useState(false);
+  const publicNotes = publicProfile(usePeople().health); // off: no About me, so no public notes to draft from or add to
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string>();
   const who = request.name || "Someone";
@@ -260,17 +271,24 @@ function RequestCard({ request, onChanged }: { request: InfoRequest; onChanged: 
     }
   }
 
-  const send = () => run("send", async () => (await api.reply(request.id, text, publish)).relay_error);
+  const send = () => run("send", async () => (await api.reply(request.id, text, publish && !!publicNotes, ai)).relay_error);
 
   function draft() {
     if (text.trim() && !confirm("Replace what you wrote with a draft?")) return;
-    void run("draft", async () => setText((await api.draftReply(request.id, instructions)).draft), false);
+    void run(
+      "draft",
+      async () => {
+        setText((await api.draftReply(request.id, instructions)).draft);
+        setAi(true);
+      },
+      false,
+    );
   }
 
   function decline() {
     const note = text.trim() ? " They will see your message." : "";
     if (!confirm(`Decline ${who}’s question?${note}`)) return;
-    void run("decline", async () => (await api.decline(request.id, text)).relay_error);
+    void run("decline", async () => (await api.decline(request.id, text, ai)).relay_error);
   }
 
   async function remove() {
@@ -325,6 +343,7 @@ function RequestCard({ request, onChanged }: { request: InfoRequest; onChanged: 
           <span className="muted small">
             {request.status === "replied" ? "You replied" : "You declined"}
             {request.answered ? ` ${timeAgo(request.answered)}` : ""}
+            {request.ai && <AiLabel />}
           </span>
           {request.reply ? <Markdown text={request.reply} /> : <p className="muted small">No message.</p>}
           <button
@@ -332,6 +351,7 @@ function RequestCard({ request, onChanged }: { request: InfoRequest; onChanged: 
             className="btn small ghost"
             onClick={() => {
               setText(request.reply);
+              setAi(request.ai);
               setEditing(true);
             }}
           >
@@ -354,7 +374,7 @@ function RequestCard({ request, onChanged }: { request: InfoRequest; onChanged: 
             />
             <button type="button" className="btn small" disabled={!!busy} onClick={draft}>
               {busy === "draft" ? <span className="spinner" /> : <Icon name="sparkle" size={14} />}
-              Draft from my public notes
+              {publicNotes ? "Draft from my public notes" : "Draft a reply"}
             </button>
           </div>
           <textarea
@@ -363,14 +383,24 @@ function RequestCard({ request, onChanged }: { request: InfoRequest; onChanged: 
             maxLength={20000}
             placeholder={`Your reply to ${who}…`}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              if (!e.target.value.trim()) setAi(false); // emptied: what comes next is yours
+            }}
           />
-          <label className="check">
-            <input type="checkbox" checked={publish} onChange={(e) => setPublish(e.target.checked)} />
-            <span>
-              Also add this question and reply to my public notes (<code>faq.md</code>)
-            </span>
-          </label>
+          {ai && (
+            <p className="muted small ai-note">
+              <AiLabel /> {who} will see this label too. Empty the box to write your own reply without it.
+            </p>
+          )}
+          {publicNotes && (
+            <label className="check">
+              <input type="checkbox" checked={publish} onChange={(e) => setPublish(e.target.checked)} />
+              <span>
+                Also add this question and reply to my public notes (<code>faq.md</code>)
+              </span>
+            </label>
+          )}
           {error && <p className="error-text">{error}</p>}
           <div className="actions">
             {request.status !== "pending" && (
@@ -395,6 +425,7 @@ export function RequestsPage() {
   const [params, setParams] = useSearchParams();
   const filter = (params.get("status") as Filter | null) ?? "pending";
   const inbox = useInbox();
+  const { health } = usePeople();
   const [requests, setRequests] = useState<InfoRequest[]>();
   const [counts, setCounts] = useState<RequestCounts>();
   const [relay, setRelay] = useState<RelayInfo>();
@@ -452,9 +483,11 @@ export function RequestsPage() {
             waits here for your reply, which goes back to the relay for them to read.
           </p>
         </div>
-        <Link className="btn" to="/me">
-          <Icon name="user" size={16} /> Your public notes
-        </Link>
+        {publicProfile(health) && (
+          <Link className="btn" to="/me">
+            <Icon name="user" size={16} /> Your public notes
+          </Link>
+        )}
       </header>
 
       {error && <div className="banner error">{error}</div>}

@@ -6,7 +6,7 @@ import asyncio
 import logging
 import uuid
 from collections import OrderedDict
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 
 from .store import now_iso
 
@@ -17,7 +17,8 @@ log = logging.getLogger("shogai")
 
 
 class Job:
-    def __init__(self, kind: str, person_slug: str, person_name: str, label: str):
+    def __init__(self, kind: str, person_slug: str, person_name: str, label: str,
+                 on_finish: Callable[[str, str], Any] | None = None):
         self.id = uuid.uuid4().hex[:12]
         self.kind = kind
         self.person_slug = person_slug
@@ -30,6 +31,7 @@ class Job:
         self.error: str | None = None
         self.task: asyncio.Task | None = None
         self._cond = asyncio.Condition()
+        self._on_finish = on_finish  # hears (kind, status): the opt-in usage counts (shogai/feedback.py)
 
     async def emit(self, event: dict[str, Any]) -> None:
         async with self._cond:
@@ -45,6 +47,11 @@ class Job:
                 self.error = event.get("message")
             self.events.append({"ts": now_iso(), **event})
             self._cond.notify_all()
+        if self._on_finish is not None:
+            try:
+                self._on_finish(self.kind, status)
+            except Exception:  # noqa: BLE001 — counting never breaks a job
+                log.warning("Could not count a finished job.")
 
     @property
     def finished(self) -> bool:
@@ -90,11 +97,12 @@ class Job:
 
 
 class JobManager:
-    def __init__(self) -> None:
+    def __init__(self, on_finish: Callable[[str, str], Any] | None = None) -> None:
         self._jobs: OrderedDict[str, Job] = OrderedDict()
+        self._on_finish = on_finish
 
     def create(self, kind: str, person_slug: str, person_name: str, label: str) -> Job:
-        job = Job(kind, person_slug, person_name, label)
+        job = Job(kind, person_slug, person_name, label, on_finish=self._on_finish)
         self._jobs[job.id] = job
         while len(self._jobs) > MAX_JOBS:
             oldest_id, oldest = next(iter(self._jobs.items()))

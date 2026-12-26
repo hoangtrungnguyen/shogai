@@ -79,7 +79,7 @@ explains this for AI agents, and `/docs` describes the whole API.
 |---|---|
 | `GET /api/key` | whom the key lets you ask (their name and headline) |
 | `POST /api/requests` | `{question, name?}` → `{id, token, status, …}`; keep the token |
-| `GET /api/requests/{id}` | header `X-Request-Token: <token>` → `status`, `delivered`, `reply` |
+| `GET /api/requests/{id}` | header `X-Request-Token: <token>` → `status`, `delivered`, `reply`, `ai` (true when AI drafted the reply) |
 
 Shōgai apps, with `Authorization: Bearer <account token>`:
 
@@ -92,7 +92,7 @@ Shōgai apps, with `Authorization: Bearer <account token>`:
 | `POST /api/owner/keys` | `{key_hash}` (SHA-256, hex) → `{key_id}` |
 | `DELETE /api/owner/keys/{id}` | revoke a key; its questions are deleted |
 | `GET /api/owner/requests?after=N` | questions after sequence number N (marks them delivered) |
-| `POST /api/owner/requests/{id}/answer` | `{status: "replied" \| "declined", reply}` |
+| `POST /api/owner/requests/{id}/answer` | `{status: "replied" \| "declined", reply, ai}` |
 | `DELETE /api/owner/requests/{id}` | delete a question |
 
 ## Limits

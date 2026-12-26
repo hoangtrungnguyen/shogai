@@ -1,6 +1,7 @@
 //! Where the app keeps its data: SHOGAI_DATA_DIR, else the folder chosen with File > Change Data Folder…, else
-//! ~/Library/Application Support/Shogai/data. The choice is one line, the folder's path, in data-folder.txt beside
-//! that default: outside the data, so an import or a backup never carries it to another Mac.
+//! ~/Library/Application Support/Shogai/data (Ubuntu: ~/.local/share/shogai/data). The choice is one line, the
+//! folder's path, in data-folder.txt beside that default: outside the data, so an import or a backup never carries it
+//! to another computer.
 
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, OpenOptions};
@@ -23,7 +24,7 @@ pub struct DataFolder {
 }
 
 impl DataFolder {
-    /// `own` is the app's folder in Application Support, `fixed` the value of SHOGAI_DATA_DIR.
+    /// `own` is the app's own folder (Application Support/Shogai), `fixed` the value of SHOGAI_DATA_DIR.
     pub fn find(own: &Path, fixed: Option<PathBuf>) -> Self {
         let (default, choice) = (own.join("data"), own.join("data-folder.txt"));
         let is_fixed = fixed.is_some();
@@ -62,13 +63,13 @@ impl DataFolder {
             create_private(&path)?;
         } else if !path.is_absolute() {
             return Err(format!(
-                "{} does not name a folder. Choose your data folder with File ▸ Change Data Folder….",
+                "{} does not name a folder. Choose your data folder with File ▸ Change Data Folder…",
                 self.choice.display()
             ));
         } else if !is_data(&path) {
             return Err(format!(
                 "your data folder, {}, is not there. If it is on another disk, connect it; if you moved it, choose it \
-                 with File ▸ Change Data Folder….",
+                 with File ▸ Change Data Folder…",
                 path.display()
             ));
         }
@@ -104,7 +105,8 @@ impl DataFolder {
     }
 }
 
-fn create_private(folder: &Path) -> Result<(), String> {
+/// Creates a folder for personal data (and the app's own folder around it), readable only by you.
+pub fn create_private(folder: &Path) -> Result<(), String> {
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)

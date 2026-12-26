@@ -8,8 +8,8 @@
 //!   request, which tao does not answer: the app would vanish with the server still running. Here the app answers
 //!   "later", hides its window, lets `on_quit` stop the server (running jobs get to finish), and quits once
 //!   `finish_quit` is called.
-//! - Native sheets for the data folder's items in the File menu: a folder picker, a question and a message
-//!   (`choose_folder`, `ask`, `tell`).
+//! - Native sheets for the data folder's items in the File menu and for updates: a folder picker, a question and a
+//!   message (`choose_folder`, `ask`, `tell`).
 
 use std::cell::Cell;
 use std::ffi::{CStr, c_void};
@@ -37,8 +37,8 @@ unsafe fn add_method(class: &AnyClass, sel: Sel, imp: Imp, types: &CStr) -> bool
 
 /// Gives the WKWebView `webview` (from `with_webview`) alert, confirm and prompt panels. WebKit reads which panels
 /// its UI delegate offers when the delegate is set, so the delegate is set again after the methods are added.
-pub fn add_js_dialogs(webview: *mut c_void) {
-    let webview = webview.cast::<AnyObject>();
+pub fn add_js_dialogs(webview: tauri::webview::PlatformWebview) {
+    let webview = webview.inner().cast::<AnyObject>();
     unsafe {
         let delegate: *mut AnyObject = msg_send![webview, UIDelegate];
         let Some(delegate) = delegate.as_ref() else { return };
@@ -217,9 +217,9 @@ fn alert(message: &str, details: &str, buttons: &[&str], then: impl FnOnce(usize
     }
 }
 
-/// A question with `yes` and Cancel; `then(true)` if `yes` was pressed. On the main thread.
-pub fn ask(message: &str, details: &str, yes: &str, then: impl FnOnce(bool) + 'static) {
-    alert(message, details, &[yes, "Cancel"], move |button| then(button == 0));
+/// A question with `yes` and Cancel; `then(true)`, on the main thread, if `yes` was pressed. From any thread.
+pub fn ask(message: String, details: String, yes: &'static str, then: impl FnOnce(bool) + Send + 'static) {
+    on_main_thread(move |_| alert(&message, &details, &[yes, "Cancel"], move |button| then(button == 0)));
 }
 
 /// A message with OK. From any thread.

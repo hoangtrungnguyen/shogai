@@ -11,7 +11,7 @@
 #
 # Environment: SHOGAI_DATA_PATH (data folder, default ./data), SHOGAI_BACKUP_PATH (default ./backups),
 # SHOGAI_BACKUP_KEEP (newest backups kept, default 20; 0 keeps all), SHOGAI_PORT (default 8000),
-# SHOGAI_PUBLIC_PORT (the public page, default 8001), SHOGAI_DEPLOY_BRANCH (branch to deploy, default main).
+# SHOGAI_PUBLIC_PORT (the public page, default 8001), SHOGAI_PUBLIC_PROFILE (off: no About me or public page), SHOGAI_DEPLOY_BRANCH (branch to deploy, default main).
 # The local AI model runs on this Mac, not in the container: deploy starts it if a job is set to it
 # (./scripts/local-llm.sh ensure; SHOGAI_LOCAL_LLM_AUTOSTART=off to skip), and the container reaches it at
 # host.docker.internal.
@@ -185,7 +185,11 @@ deploy() {
     exit 1
   fi
   echo "Shōgai $VERSION ($DEPLOY_BRANCH $SHOGAI_COMMIT) → http://127.0.0.1:${SHOGAI_PORT:-8000}"
-  echo "Public page → http://127.0.0.1:${SHOGAI_PUBLIC_PORT:-8001}"
+  if [ "${SHOGAI_PUBLIC_PROFILE:-on}" = off ]; then
+    echo "Public page: off (SHOGAI_PUBLIC_PROFILE=off)"
+  else
+    echo "Public page → http://127.0.0.1:${SHOGAI_PUBLIC_PORT:-8001}"
+  fi
 }
 
 backup_now() {
