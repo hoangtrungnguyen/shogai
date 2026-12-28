@@ -1,5 +1,6 @@
 """The local model as a provider (SHOGAI_PROVIDER=local): settings, client and routing, with the model faked."""
 
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -12,9 +13,11 @@ from shogai import local_llm
 from shogai.advisor import TOOL_DECLARATIONS, Advisor
 from shogai.analyzers import Item, SubjectContext, analyze_image, analyze_text
 from shogai.config import LOCAL_JOBS, load_settings
+from shogai.ingest import IngestPipeline, IngestRequest
+from shogai.jobs import Job
 from shogai.local_llm import LocalLLMError, capped_schema, structured, tool_chat
 from shogai.main import create_app
-from shogai.schemas import ImageAnalysis, ProfileUpdate, SourceAnalysis
+from shogai.schemas import ImageAnalysis, SourceAnalysis
 from shogai.synthesis import synthesize_profile
 
 from test_api import PNG_1PX, parse_sse
@@ -45,6 +48,17 @@ def call_delta(index, *, id_=None, name=None, args=None):
     return SimpleNamespace(index=index, id=id_, function=SimpleNamespace(name=name, arguments=args))
 
 
+def pieces(response, size=7):
+    """A whole reply the way llama-server streams it: piece by piece, then why it ended, then the token counts."""
+    choice = response.choices[0]
+    text = choice.message.content or ""
+    for i in range(0, len(text), size):
+        yield chunk(text[i:i + size])
+    yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=None, tool_calls=None),
+                                                   finish_reason=choice.finish_reason)], usage=None)
+    yield SimpleNamespace(choices=[], usage=response.usage)
+
+
 async def stream_of(chunks):
     for c in chunks:
         yield c
@@ -63,7 +77,9 @@ class FakeLocal:
         r = self.replies.pop(0)
         if isinstance(r, Exception):
             raise r
-        return stream_of(r) if kwargs.get("stream") else r
+        if not kwargs.get("stream"):
+            return r
+        return stream_of(pieces(r) if hasattr(r, "choices") else r)
 
 
 def bad_request(message, body=None):
@@ -151,8 +167,112 @@ async def test_structured_sends_an_image_and_retries_a_cut_off_answer(settings):
 
 async def test_structured_gives_up_after_two_cut_off_answers(settings):
     model = FakeLocal([reply("{", finish="length"), reply("{", finish="length")])
-    with pytest.raises(LocalLLMError, match="cut off"):
+    with pytest.raises(LocalLLMError, match="ran out of room.*8,192-token"):
         await structured(settings, prompt="x", schema=SourceAnalysis, system="s", task="text", client=model)
+    # Temperature 0 gives the same answer to the same question: the second try has some chance in it.
+    assert [c["temperature"] for c in model.calls] == [0, 0.6]
+
+
+async def test_an_answer_may_use_what_the_session_has_left(settings):
+    done = reply(json.dumps(ANALYSIS))
+    done.usage = SimpleNamespace(prompt_tokens=1000, completion_tokens=2500, total_tokens=3500)
+    model = FakeLocal([done, done, done])
+    ask = dict(prompt="note", schema=SourceAnalysis, system="s", task="text", client=model)
+    with local_llm.session():
+        await structured(settings, **ask)
+        await structured(settings, **ask)
+    await structured(settings, **ask)
+    assert [c["max_tokens"] for c in model.calls] == [400_000, 397_500, 400_000]
+
+
+async def test_a_session_ends_at_its_limit(settings):
+    done = reply(json.dumps(ANALYSIS))
+    done.usage = SimpleNamespace(prompt_tokens=1000, completion_tokens=300, total_tokens=1300)
+    model = FakeLocal([done, done])
+    ask = dict(prompt="note", schema=SourceAnalysis, system="s", task="text", client=model)
+    with local_llm.session(limit=300):
+        await structured(settings, **ask)
+        with pytest.raises(LocalLLMError, match="has written 300 tokens, the most for one session"):
+            await structured(settings, **ask)
+    assert len(model.calls) == 1  # the model wasn't asked again
+
+
+async def test_notes_read_at_the_same_time_share_one_session(settings):
+    done = reply(json.dumps(ANALYSIS))
+    done.usage = SimpleNamespace(prompt_tokens=1000, completion_tokens=100, total_tokens=1100)
+    model = FakeLocal([done] * 3)
+    ask = dict(prompt="note", schema=SourceAnalysis, system="s", task="text", client=model)
+    with local_llm.session() as session:
+        await asyncio.gather(*(structured(settings, **ask) for _ in range(3)))
+    assert session.written == 300
+
+
+async def test_a_model_that_repeats_itself_is_stopped(settings):
+    stuck = '{"title": "Coffee", "summary": "' + "Added photo details bullet (2024-06). " * 500
+    model = FakeLocal([reply(stuck, finish="length"), reply(json.dumps(ANALYSIS))])
+    seen = []
+
+    async def watched(chunks):
+        for c in chunks:
+            seen.append(c)
+            yield c
+
+    async def counting(**kwargs):
+        model.calls.append(kwargs)
+        return watched(pieces(model.replies.pop(0)))
+
+    model.chat.completions.create = counting
+    out = await structured(settings, prompt="note", schema=SourceAnalysis, system="s", task="text", client=model)
+    assert out.title == "Coffee chat" and len(model.calls) == 2
+    assert sum(len(c.choices[0].delta.content or "") for c in seen if c.choices) < 1500  # of some 19,000 characters
+    assert settings.usage_log_path.read_text().count(",local,") == 2
+
+
+async def test_an_observation_that_repeats_costs_none_of_the_others(settings):
+    """Qwen3.5-0.8B on a real note: the last observation again and again, sharing its ending with the one before."""
+    def item(statement, category):
+        return json.dumps({"category": category, "statement": statement, "evidence": "The note states: 'Likes milk tea.'",
+                           "certainty": "confirmed", "when": "2024-06"}) + ", "
+
+    stuck = ('{"title": "Team", "summary": "A colleague.", "about_subject": true, "observations": ['
+             + item("Likes milk tea.", "preferences") + item("A good colleague.", "relationship_with_user") * 15)
+    out = await structured(settings, prompt="note", schema=SourceAnalysis, system="s", task="text",
+                           client=FakeLocal([reply(stuck, finish="length")]))
+    assert list(dict.fromkeys(o.statement for o in out.observations)) == ["Likes milk tea.", "A good colleague."]
+
+
+async def test_a_model_stuck_twice_says_so(settings):
+    stuck = '{"title": "' + "- What is their favourite book? - What is their favourite song? " * 100
+    model = FakeLocal([reply(stuck), reply(stuck)])
+    with pytest.raises(LocalLLMError, match="stuck repeating itself"):
+        await structured(settings, prompt="note", schema=SourceAnalysis, system="s", task="text", client=model)
+
+
+@pytest.mark.parametrize("passage", [
+    "- Added photo details bullet (2024-06)\n",
+    " ",
+    "- **What is their favourite color?**\n- **What is their favourite hobby?**\n- **And their favourite book?**\n",
+])
+def test_loop_cut_keeps_the_first_copy_of_what_repeats(passage):
+    before = '{"summary": "A colleague who joined at the same time.", "profile": "# Ana'
+    at = local_llm.loop_cut(before + passage * (300 // len(passage) + 4))
+    assert at is not None and len(before + passage) <= at < len(before + passage * 2)
+
+
+def test_loop_cut_sees_through_counting():
+    text = "".join(f"- **2024-{i:02d}** — Works at the company\n" for i in range(1, 41))
+    assert local_llm.loop_cut(text) is not None
+
+
+def test_loop_cut_leaves_a_healthy_answer_alone():
+    said = ["Likes milk tea", "Joined in June", "Works in the design team", "Is afraid of dogs", "Plays the piano",
+            "Has two sisters", "Prefers voice memos", "Runs on Sundays", "Is learning Japanese", "Grew up in Huế",
+            "Hates phone calls", "Collects stamps"]
+    answer = json.dumps(dict(ANALYSIS, observations=[
+        {"category": "preferences", "statement": s, "evidence": "The note says so.", "certainty": "confirmed",
+         "when": None, "sensitive": False} for s in said]), indent=2)
+    assert all(local_llm.loop_cut(answer[:n]) is None for n in range(0, len(answer), 20))
+    assert local_llm.loop_cut("| 08:00 | 12 |\n| 09:00 | 15 |\n| 10:00 | 11 |\n") is None
 
 
 async def test_a_prompt_too_long_for_the_context_says_what_to_do(settings):
@@ -415,16 +535,80 @@ async def test_local_photo_answers_are_fixed_before_the_note(settings, monkeypat
     assert not empty.analysis.about_subject and "does not appear to concern" in empty.markdown
 
 
-async def test_profile_merge_goes_to_the_local_model(settings, store, monkeypatch):
-    person = store.create("Ana")
-    update = ProfileUpdate(summary="Coffee lover.", profile_markdown="# Ana\n\n- Likes coffee [s1]")
+async def test_a_short_note_the_model_calls_unrelated_is_kept(settings, monkeypatch):
+    """What small models do to "Joined the company when I did": no name in it, so "not about them"; and they copy the
+    date from the example in the instructions."""
+    said = {"category": "work_education", "statement": "Joined the company when the user did.", "evidence": "x",
+            "certainty": "confirmed", "when": "2024-06"}
+    analysis = dict(ANALYSIS, about_subject=False, observations=[
+        said, dict(said, statement="joined the company when the user did"),
+        dict(said, statement="The user is building a profile of Ana."),
+        dict(said, statement="Moved teams.", when="(present)"), dict(said, statement="Got promoted.", when="2023")])
 
     async def fake_structured(s, **kw):
-        assert kw["schema"] is ProfileUpdate and kw["task"] == "synthesize"
-        return update
+        return SourceAnalysis.model_validate(analysis)
 
     monkeypatch.setattr(local_llm, "structured", fake_structured)
-    assert await synthesize_profile(NoGemini(), local(settings, "synthesize"), person, []) is update
+    item = Item(id="i1", kind="text", label="Personal thoughts", text="Joined when I did, promoted in 3/2023.")
+    out = await analyze_text(NoGemini(), local(settings, "text"), CTX, item, no_status)
+    assert out.analysis.about_subject and "does not appear to concern" not in out.markdown
+    assert [(o.statement, o.when) for o in out.analysis.observations] == [
+        ("Joined the company when the user did.", None), ("Moved teams.", None), ("Got promoted.", "2023")]
+
+
+async def test_the_local_model_is_not_shown_what_is_already_known(settings, monkeypatch, tmp_path):
+    """It repeats that as if the new source said it: a photo of milk tea "confirmed" that she was at work."""
+    prompts = []
+
+    async def fake_structured(s, **kw):
+        prompts.append(kw["prompt"])
+        return kw["schema"].model_validate(dict(ANALYSIS, image_type="other", is_portrait=False))
+
+    monkeypatch.setattr(local_llm, "structured", fake_structured)
+    ctx = SubjectContext(slug="ana", name="Ana", relationship="friend", aliases=["Annie"], known="- Is at work [s1]")
+    photo = tmp_path / "tea.png"
+    photo.write_bytes(PNG_1PX)
+    await analyze_text(NoGemini(), local(settings, "text"), ctx, Item(id="a", kind="text", label="n", text="Tea."),
+                       no_status)
+    await analyze_image(NoGemini(), local(settings, "image"), ctx,
+                        Item(id="b", kind="image", label="tea.png", path=photo, mime_type="image/png"), no_status)
+    assert all("Is at work" not in p and "Ana (relationship to the user: friend); also known as Annie" in p
+               for p in prompts) and len(prompts) == 2
+    assert "Is at work" in ctx.render()  # Gemini still gets it
+
+
+async def test_profile_merge_on_local_needs_no_model(settings, store, monkeypatch):
+    async def no_model(*args, **kw):
+        raise AssertionError("merging must not ask the local model")
+
+    monkeypatch.setattr(local_llm, "structured", no_model)
+    person = store.create("Ana")
+    note = ("# Coffee\n\n**Summary.** Ana likes coffee.\n\n## Observations\n\n"
+            "- **Preferences** · confirmed — Likes coffee  \n  _Evidence:_ said so\n")
+    record = store.add_source("ana", kind="text", title="Coffee", summary="Ana likes coffee.", markdown=note)
+    update = await synthesize_profile(NoGemini(), local(settings, "synthesize"), person, [(record, note)])
+    assert "## Likes & Dislikes\n\n- Likes coffee [s1]" in update.profile_markdown
+
+
+async def test_one_consume_is_one_session_and_ends_in_a_profile(settings, store, monkeypatch):
+    done = reply(json.dumps(ANALYSIS))
+    done.usage = SimpleNamespace(prompt_tokens=1000, completion_tokens=100, total_tokens=1100)
+    model = FakeLocal([done] * 4)
+    monkeypatch.setattr(local_llm, "client_for", lambda endpoint: model)
+    s = local(settings)
+    monkeypatch.setattr("shogai.ingest.MAX_PARALLEL", 1)
+    store.create("Ana")
+
+    async def consume(*labels):
+        job = Job("ingest", "ana", "Ana", "notes")
+        items = [Item(id=x, kind="text", label=x, text=f"Note {x}") for x in labels]
+        await IngestPipeline(store, NoGemini(), s).run(job, IngestRequest("ana", items))
+        assert job.status == "done", job.error
+
+    await consume("a", "b", "c")
+    await consume("d")
+    assert [c["max_tokens"] for c in model.calls] == [400_000, 399_900, 399_800, 400_000]
+    assert "- Likes coffee [s1, s2, s3, s4]" in store.get("ana").body
 
 
 def test_chat_runs_locally_without_a_gemini_key(settings, monkeypatch):

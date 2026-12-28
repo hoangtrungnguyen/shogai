@@ -1,12 +1,13 @@
-"""Merge new source analyses into a person's living Markdown profile."""
+"""Merge new source analyses into a person's living Markdown profile: Gemini rewrites it, or, when merging is set to the
+local model, the app files the observations itself (filing.py)."""
 
 from __future__ import annotations
 
 import re
 from typing import Awaitable, Callable
 
-from . import local_llm
 from .config import Settings
+from .filing import file_sources
 from .gemini import GeminiService
 from .graph import written_by_user
 from .prompts import SYNTHESIS_SYSTEM, SYNTHESIS_TASK
@@ -36,6 +37,8 @@ def _source_block(record: SourceRecord, markdown: str) -> str:
 async def synthesize_profile(
     gem: GeminiService, settings: Settings, person: Person, sources: list[SourceDoc]
 ) -> ProfileUpdate:
+    if settings.uses_local("synthesize"):
+        return file_sources(person, sources)
     # The References section (links to other people) is the app's and the user's: Gemini never sees it.
     body, _ = split_references(person.body)
     current = "" if _is_placeholder(body) else body
@@ -48,9 +51,6 @@ async def synthesize_profile(
         sources="\n\n".join(_source_block(r, md) for r, md in sources),
     )
     system = SYNTHESIS_SYSTEM.format(name=person.name, language=settings.language)
-    if settings.uses_local("synthesize"):
-        return await local_llm.structured(settings, prompt=prompt, schema=ProfileUpdate, system=system,
-                                          task="synthesize")
     update, _ = await gem.generate_structured(
         model=settings.model_synthesize,
         contents=prompt,

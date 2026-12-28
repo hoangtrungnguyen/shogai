@@ -104,7 +104,7 @@ function JobPanel({ job }: { job: TrackedJob }) {
                   )}
                 </div>
                 {it.status === "done" && it.aboutSubject === false && (
-                  <div className="warn small">Gemini thinks this is not about {job.personName}.</div>
+                  <div className="warn small">The AI model thinks this is not about {job.personName}.</div>
                 )}
                 {openItem === it.id && sourceOf(it.id) && (
                   <ObservationEditor slug={job.person} sourceId={sourceOf(it.id)!} personName={job.personName} />

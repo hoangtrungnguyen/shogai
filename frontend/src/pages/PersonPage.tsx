@@ -329,7 +329,7 @@ export function PersonPage() {
 
   async function rebuild() {
     if (!person) return;
-    if (!confirm(`Re-merge all ${sources.length} sources into ${person.name}'s profile with Gemini?`)) return;
+    if (!confirm(`Re-merge all ${sources.length} sources into ${person.name}'s profile?`)) return;
     try {
       track(await api.rebuild(slug));
     } catch (e) {

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
+from . import local_llm
 from .analyzers import ANALYZERS, AnalysisResult, Analyzer, Item, SubjectContext
 from .config import Settings
 from .gemini import GeminiService, friendly_error
@@ -159,7 +160,8 @@ class IngestPipeline:
 
     async def run(self, job: Job, req: IngestRequest) -> None:
         try:
-            await self._run(job, req)
+            with local_llm.session():
+                await self._run(job, req)
         except Exception as exc:  # noqa: BLE001 - surface every failure to the UI
             await job.finish("error", {"type": "error", "message": friendly_error(exc)})
         finally:

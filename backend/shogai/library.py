@@ -368,7 +368,8 @@ class Library:
     async def scan(self, job: Job, force: bool = False) -> None:
         async with self._lock:
             try:
-                await self._scan(job, force)
+                with local_llm.session():
+                    await self._scan(job, force)
             except Exception as exc:  # noqa: BLE001
                 await job.finish("error", {"type": "error", "message": friendly_error(exc)})
 
@@ -400,7 +401,8 @@ class Library:
                 failed.append({"id": bid, "message": "Skipped after a quota error."})
                 continue
             await job.emit({"type": "item", "id": bid, "status": "running",
-                            "message": f"Gemini is reading {len(batch)} note(s)…"})
+                            "message": f"{'The local model' if self.settings.uses_local('library') else 'Gemini'} "
+                                       f"is reading {len(batch)} note(s)…"})
             try:
                 result = await self.extract(batch)
                 kept, dropped = self.verify(batch, result)

@@ -484,7 +484,7 @@ check() {
   touch "$tmp/before"
   Xvfb -displayfd 3 -screen 0 1400x950x24 -nolisten tcp 3> "$tmp/display" 2> /dev/null &
   screen_pid=$!
-  wait_until 10 "the check's own screen" test -s "$tmp/display"
+  wait_until 30 "the check's own screen" test -s "$tmp/display"
   # "${clean[@]}" [VAR=value ...] COMMAND...: as a new user of this computer would run it, on that screen.
   clean=(env -i -C "$tmp/home" HOME="$tmp/home" PATH=/usr/bin:/bin LANG=C.UTF-8 TMPDIR="$tmp" DISPLAY=":$(cat "$tmp/display")"
     GDK_BACKEND=x11 XDG_RUNTIME_DIR="$tmp/run" SHOGAI_RELAY_POLL=0 SHOGAI_LOCAL_LLM_MIRROR=http://127.0.0.1:9 SHOGAI_UPDATE_URL=off)

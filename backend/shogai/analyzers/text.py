@@ -13,7 +13,7 @@ from ..config import Settings
 from ..gemini import GeminiError, GeminiService, web_sources
 from ..prompts import ANALYZER_SYSTEM, TEXT_TASK
 from ..schemas import SourceAnalysis
-from .base import AnalysisResult, Item, StatusFn, SubjectContext, render_source_markdown
+from .base import AnalysisResult, Item, StatusFn, SubjectContext, local_fixes, render_source_markdown
 
 MAX_TEXT_CHARS = 1_500_000  # ~400k tokens; leaves room for the prompt
 TEXT_FILE_TYPES = ("text/", "application/json")  # files the local model can read as plain text
@@ -48,14 +48,14 @@ async def _analyze_local(settings: Settings, ctx: SubjectContext, item: Item, st
         text = text[:limit]
         truncated = "\n(Note: the source was truncated to fit the local model.)"
     await status("Reading (local model)…")
-    analysis = await local_llm.structured(
+    analysis = local_fixes(await local_llm.structured(
         settings,
-        prompt=ctx.render() + "\n" + TEXT_TASK.format(label=item.label, note=item.note or "(none)",
-                                                      content=f"<source>\n{text}\n</source>{truncated}"),
+        prompt=ctx.render(local=True) + "\n" + TEXT_TASK.format(
+            label=item.label, note=item.note or "(none)", content=f"<source>\n{text}\n</source>{truncated}"),
         schema=SourceAnalysis,
         system=ANALYZER_SYSTEM.format(language=settings.language),
         task="text",
-    )
+    ), f"{item.label}\n{item.note or ''}\n{text}")
     return AnalysisResult(
         item=item,
         analysis=analysis,

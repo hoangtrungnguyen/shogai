@@ -382,7 +382,7 @@ is set: they go to that vision model.
 |---|---|
 | `TEXT` | Analyses typed notes, text files (`.md`, `.txt`, …) and links (read with its `open_url` tool, so only while online) |
 | `IMAGE` | Analyses photos and screenshots with its vision projector (HEIC converted to PNG first). It gets the visible scene right but writes about a third of the cloud model's details and names no other people ([comparison](docs/local-photo-comparison.md), measured with VisionPsy2-850M); its photos never become a profile picture, since it calls a bowl of ramen a portrait |
-| `SYNTHESIZE` | Merges source notes into `profile.md` |
+| `SYNTHESIZE` | Nothing: the app merges source notes into `profile.md` itself (`backend/shogai/filing.py`). Each observation goes under its heading as it is, with its citation. The model is too small to rewrite a profile: it repeated itself until its answer was cut off, or wrote examples from its instructions down as facts. What Gemini or you wrote in the profile stays |
 | `ADVISOR` | The Advisor chat, with the app's tools plus the internet tools below while online. Small models rarely look things up on their own, so the app first reads the profiles of the people a question names and runs the searches the model plans (translated into the notes' language, e.g. *xe máy* → *motorcycle*). A question about someone's note or quote opens the source it cites (`[s3]`), else their newest source about them |
 | `REVIEW` | The review chat that corrects a profile after a consume. An edit still applies when the model copies a passage without its `**` or `` ` `` marks; the marks around the change are kept |
 | `LIBRARY` | Finds papers and books mentioned in your notes |
@@ -396,8 +396,13 @@ stops the backend at start, so a typo never sends notes to the cloud by accident
 Limits: an 8k-token context by default. Long notes are cut to about 11,000 characters and the library scan sends
 smaller batches. The Advisor lists people in short lines, highest priority first, as many as fit (about 180 of 218
 at 8k; the rest are found with its tools), and focused profiles go without their Source Log. A prompt that still
-doesn't fit gets a clear error: pick a bigger context on the Models page (more RAM) or use Gemini for that job. On the test Mac a note takes about 10 s, a photo about 14 s, a profile
-merge about 12 s.
+doesn't fit gets a clear error: pick a bigger context on the Models page (more RAM) or use Gemini for that job. On the test Mac a note takes about 10 s, a photo about 14 s; a
+profile merge takes no time.
+
+For one session (one consume, with all its notes and photos, or one library scan) the local model writes at most
+400,000 tokens (`SESSION_TOKENS` in `local_llm.py`). A single answer has no limit of its own, but it has to fit the
+context window together with the note. A model that starts to repeat itself is stopped within seconds; what it had
+finished is kept, or else it is asked once more.
 
 The script caps memory: an 8k-token context (`SHOGAI_LOCAL_LLM_CTX`), one slot, no extra prompt cache in RAM,
 two context checkpoints, at most 1,024 tokens per image (`SHOGAI_LOCAL_LLM_IMAGE_TOKENS`; a 2,048 px photo would
@@ -447,7 +452,9 @@ hosted vision model (`SHOGAI_VISION_API_KEY`, through `vision.py`). It offers st
 app's schemas, plain text, streamed text and streamed tool chats, and writes every call to the usage log. Answers
 that come back in code fences, wrapped in prose, with trailing commas or cut off at the token limit are repaired
 first; a cut-off list keeps only its finished items. An answer that still doesn't fit the schema goes back to the
-model once with the error.
+model once with the error. The local model reads each source without the profile so far, because it
+repeats that as if the new source said it. Its notes are corrected too: an observation it repeats is kept once, a year
+that isn't in the source is dropped, and "not about this person" counts only when it observed nothing.
 
 ### When Hugging Face can't be reached
 

@@ -17,7 +17,7 @@ from ..gemini import GeminiError, GeminiService
 from ..photo_meta import read_photo_details
 from ..prompts import ANALYZER_SYSTEM, IMAGE_TASK
 from ..schemas import ImageAnalysis
-from .base import AnalysisResult, Item, StatusFn, SubjectContext, render_source_markdown
+from .base import AnalysisResult, Item, StatusFn, SubjectContext, local_fixes, render_source_markdown
 
 
 async def analyze_image(
@@ -26,7 +26,7 @@ async def analyze_image(
     if item.path is None or not item.mime_type:
         raise GeminiError("Image item has no file.")
     details = await asyncio.to_thread(read_photo_details, item.path)
-    prompt = ctx.render() + "\n" + IMAGE_TASK.format(
+    prompt = ctx.render(local=settings.uses_local("image")) + "\n" + IMAGE_TASK.format(
         filename=item.original or item.label, note=item.note or "(none)"
     ) + details.prompt()
     system = ANALYZER_SYSTEM.format(language=settings.language)
@@ -36,7 +36,7 @@ async def analyze_image(
         if settings.uses_local("image"):
             model = settings.local_model
             await status("Looking at the image (local model)…")
-            analysis = local_fixes(await local_llm.structured(
+            analysis = _clean_text(await local_llm.structured(
                 settings,
                 image_url=await vision.image_data_url(path, mime_type),
                 prompt=prompt,
@@ -44,6 +44,8 @@ async def analyze_image(
                 schema=ImageAnalysis,
                 task="image",
             ))
+            analysis = local_fixes(analysis, "\n".join([item.note or "", item.original or item.label, details.prompt(),
+                                                        analysis.visible_text or ""]))
             # It calls nearly every photo a portrait (a bowl of ramen, a dessert table): never a profile picture.
             portrait_ok = False
         elif settings.vision_api_key:
@@ -82,20 +84,12 @@ async def analyze_image(
     )
 
 
-def local_fixes(analysis: ImageAnalysis) -> ImageAnalysis:
-    """Two habits of the local model on real photos (TSK-002.8), fixed before the note is written.
-
-    - It answered "not about the subject" for 4 of 10 photos that were, the user's note saying so, and described them
-      anyway; the prompt asks for no observations then. The flag stays only when nothing was found: a wrong one puts a
-      warning on the source note, and the advisor skips such notes.
-    - It fills an empty visible text with a word like "NONE", which would become a Visible text section.
-    """
-    update: dict = {}
-    if not analysis.about_subject and analysis.observations:
-        update["about_subject"] = True
+def _clean_text(analysis: ImageAnalysis) -> ImageAnalysis:
+    """The local model fills an empty visible text with a word like "NONE" (TSK-002.8), which would become a Visible
+    text section."""
     if analysis.visible_text is not None and analysis.visible_text.strip().strip(".").lower() in _NO_TEXT:
-        update["visible_text"] = None
-    return analysis.model_copy(update=update) if update else analysis
+        return analysis.model_copy(update={"visible_text": None})
+    return analysis
 
 
 _NO_TEXT = {"", "none", "n/a", "na", "null", "nothing", "no text", "-", "không có"}

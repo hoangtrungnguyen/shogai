@@ -106,7 +106,7 @@ run on later builds. Confirm sheets are still seen in F6; the text-field sheet h
 
 | # | Step | Expected | Result | Seen |
 |---|---|---|---|---|
-| G1 | Person page ▸ **Rebuild profile from all sources** | Sheet "Re-merge all N sources into Minh Anh Vũ's profile with Gemini?"; OK rebuilds it, every fact still cited | ✅ | Sheet "Re-merge all 3 sources into Minh Anh Vũ's profile with Gemini?"; OK: "Rebuild · Profile updated", citations kept |
+| G1 | Person page ▸ **Rebuild profile from all sources** | Sheet "Re-merge all N sources into Minh Anh Vũ's profile?"; OK rebuilds it, every fact still cited | ✅ | Sheet "Re-merge all 3 sources into Minh Anh Vũ's profile with Gemini?" (the wording then); OK: "Rebuild · Profile updated", citations kept |
 | G2 | Advisor: "What could I give Minh Anh for her birthday?" | A streamed answer that uses her profile (hiking, the date); the conversation is saved in the list | ✅ | Streamed, cited s1/s2: a Sa Pa photo album, a vegetarian tea place, a Ba Vì day hike; avoid coffee; her birthday 12 March. In History (also after the reinstall) |
 | G3 | Models page: set **Notes** to Local; Consume a two-line note about her | The app starts its own `llama-server` (process log), the job runs on the local model, a source is made | ❌ | Known issue 3: nothing started; the job failed with "The local model isn't running. Download or start it on the Models page, or switch this job to Cloud." After **Start**: the bundled `llama-server` (child of the app's Python, 127.0.0.1:8095) ran the job, s004 `model: qwen3.5-0.8b`, 20 observations, some invented (Known issue 7) |
 | G4 | Models page: Notes back to Cloud | Saved; the next note goes to Gemini | ✅ | Notes: gemini-flash-latest; the local model kept running |
