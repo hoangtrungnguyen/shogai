@@ -1,5 +1,6 @@
 // Feedback's pure helpers (src/feedback.ts). Run with `npm test`.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { askConsent, routeTemplate } from "../src/feedback.ts";
 
@@ -27,8 +28,34 @@ describe("routeTemplate", () => {
     }
   });
 
+  it("never gives the slug in an organization's path", () => {
+    assert.equal(routeTemplate("/orgs/harbor-labs"), "org");
+    assert.equal(routeTemplate("/orgs/harbor-labs/"), "org");
+    assert.equal(routeTemplate("/orgs/harbor-labs/review"), "review");
+    assert.equal(routeTemplate("/orgs/harbor-labs/photos"), "other");
+  });
+
+  it("never gives the slug in a resource's path", () => {
+    assert.equal(routeTemplate("/resources/my-diary"), "resource");
+    assert.equal(routeTemplate("/resources/my-diary/"), "resource");
+    assert.equal(routeTemplate("/resources/my-diary/file"), "other");
+  });
+
+  it("names every page of the app, with a name the server counts", () => {
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+    const { pages } = JSON.parse(read("../../backend/shogai/feedback_vocab.json"));
+    const paths = [...read("../src/main.tsx").matchAll(/<Route path="(\/[^"]*)"/g)].map((m) => m[1]);
+    assert.ok(paths.length > 10);
+    for (const path of paths) {
+      const template = routeTemplate(path.replaceAll(":slug", "harbor-labs"));
+      assert.notEqual(template, "other", path);
+      assert.ok(pages.includes(template), `${path}: ${template}`);
+    }
+  });
+
   it("calls anything else other", () => {
     assert.equal(routeTemplate("/people"), "other");
+    assert.equal(routeTemplate("/orgs"), "other");
     assert.equal(routeTemplate("/people/a/b/c"), "other");
     assert.equal(routeTemplate("/minh-anh"), "other");
     assert.equal(routeTemplate("/models/extra"), "other");

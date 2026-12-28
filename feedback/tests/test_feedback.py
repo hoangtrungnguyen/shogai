@@ -79,6 +79,15 @@ def test_unknown_chips_are_dropped(service):
     assert store.latest_ratings()[0]["chips"] == ["missing_feature"]
 
 
+def test_newer_pages_tasks_and_providers_are_kept(service):
+    client, store = service()
+    pages = {"org": 4, "resource": 1}
+    calls = {"flags": {"gemini": 2}, "public_ask": {"local": 3}, "public_reply": {"server": 1}}
+    assert client.post("/api/usage", json=usage(pages=pages, model_calls=calls)).status_code == 200
+    (row,) = list(store.stream("usage"))
+    assert row["pages"] == pages and row["model_calls"] == calls
+
+
 def test_unknown_count_keys_are_dropped(service):
     client, store = service()
     body = usage(pages={"person": 2, "/people/minh-anh": 1, "people": 0},

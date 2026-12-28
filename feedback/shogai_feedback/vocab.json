@@ -11,14 +11,14 @@
     {"id": "missing_feature", "label": "Missing a feature"}
   ],
   "pages": [
-    "people", "person", "review", "circle", "consume", "advisor", "resources", "me", "requests", "usage", "models",
-    "settings", "other"
+    "people", "person", "org", "review", "circle", "consume", "advisor", "resources", "resource", "me", "requests",
+    "usage", "models", "settings", "other"
   ],
   "jobs": ["ingest", "rebuild", "library"],
   "outcomes": ["done", "error"],
   "tasks": [
     "text", "image", "video", "audio", "academic", "academic_factcheck", "synthesize", "advisor", "review", "library",
-    "public_reply"
+    "public_reply", "public_ask", "flags"
   ],
-  "providers": ["gemini", "local", "vision"]
+  "providers": ["gemini", "local", "vision", "server"]
 }

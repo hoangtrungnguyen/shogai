@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -14,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from tenacity import wait_none
 
-from shogai import usage
+from shogai import greenflags, public_ask, usage
 from shogai.config import PROJECT_DIR
 from shogai.feedback import CHIPS, FEEDBACK_FILE, VOCAB, Feedback, monday
 from shogai.jobs import JobManager
@@ -448,10 +449,10 @@ def test_vocab_matches_the_service():
 
 
 def test_vocab_covers_what_the_app_counts():
-    from shogai.main import create_app as _  # noqa: F401 — the jobs below are those main.py and subjects.py create
-
+    """A job, model task or provider that is not in the vocabulary is silently not counted: a new one must be added."""
     package = Path(__file__).parent.parent / "shogai"
-    source = "".join((package / name).read_text(encoding="utf-8") for name in ("main.py", "subjects.py"))
-    for kind in VOCAB["jobs"]:
-        assert f'jobs.create("{kind}"' in source
-    assert set(VOCAB["providers"]) >= {"gemini", "local"}
+    source = "".join(path.read_text(encoding="utf-8") for path in sorted(package.rglob("*.py")))
+    assert set(re.findall(r'jobs\.create\("(\w+)"', source)) == set(VOCAB["jobs"])
+    tasks = set(re.findall(r'\btask="(\w+)"', source)) | {greenflags.JOB, public_ask.TASK}
+    assert len(tasks) > 5 and tasks <= set(VOCAB["tasks"])
+    assert set(re.findall(r'\bprovider="(\w+)"', source)) == set(VOCAB["providers"])
