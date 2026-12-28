@@ -352,7 +352,8 @@ def create_app(
                 "notes": settings.local_model if settings.uses_local("text") else settings.model_analyze,
                 "image": settings.local_model if settings.uses_local("image")
                 else settings.model_vision if settings.vision_api_key else settings.model_analyze,
-                "synthesize": settings.local_model if settings.uses_local("synthesize") else settings.model_synthesize,
+                # On Local the app merges profiles itself (filing.py): no model to name.
+                "synthesize": None if settings.uses_local("synthesize") else settings.model_synthesize,
                 "advisor": settings.local_model if settings.uses_local("advisor") else settings.model_advisor,
             },
             "providers": {job: settings.provider_for(job) for job in LOCAL_JOBS},

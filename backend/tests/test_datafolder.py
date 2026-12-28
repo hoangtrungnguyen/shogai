@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from shogai import datafolder
-from shogai.datafolder import DataFolderError, backup, hold_lock, import_data
+from shogai.datafolder import DataFolderError, backup, copy_data, hold_lock, import_data
 
 BACKEND = Path(__file__).resolve().parent.parent
 
@@ -124,6 +124,94 @@ def test_not_enough_space_is_said_before_anything_changes(tmp_path, monkeypatch)
     assert (data / "people" / "old").is_dir() and not (tmp_path / "app" / "backups").exists()
 
 
+@pytest.mark.parametrize("new", ["missing", "empty"])
+def test_a_copy_is_identical_and_leaves_the_original(tmp_path, new):
+    data = make_data(tmp_path / "app" / "data", {"an": "# An\n", "bao": "# Bảo Yến\n"})
+    (data / "people" / "an" / "latest.md").symlink_to("profile.md")
+    before = tree(data)
+    folder = tmp_path / "Đĩa ngoài" / "Shogai"
+    if new == "empty":  # made in Finder, with what a copy stopped half-way left behind
+        (folder / datafolder.COPYING / "people" / "an").mkdir(parents=True)
+        (folder / ".DS_Store").write_bytes(b"finder")
+
+    copied = copy_data(data, folder)
+
+    assert copied.people == 2
+    after = {k: v for k, v in tree(folder).items() if k != ".DS_Store"}
+    assert after == {k: v for k, v in before.items() if not k.startswith(".cache")}
+    assert os.readlink(folder / "people" / "an" / "latest.md") == "profile.md"
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    assert not (folder / datafolder.COPYING).exists()
+    assert tree(data) == before
+
+
+def test_copying_nobody_still_makes_a_data_folder(tmp_path):
+    (tmp_path / "data").mkdir()
+    copy_data(tmp_path / "data", tmp_path / "new")
+    assert (tmp_path / "new" / "people").is_dir()
+
+
+@pytest.mark.parametrize("pick", ["not-empty", "own", "inside", "a-file", "data-missing"])
+def test_copy_refusals_change_nothing(tmp_path, pick):
+    data = make_data(tmp_path / "app" / "data", {"an": "# An\n"})
+    (tmp_path / "used").mkdir()
+    (tmp_path / "used" / "notes.txt").write_text("mine")
+    folder = {"not-empty": tmp_path / "used", "own": data, "inside": data / "copy", "a-file": tmp_path / "used" / "notes.txt",
+              "data-missing": tmp_path / "new"}[pick]
+    before = tree(tmp_path)
+    with pytest.raises(DataFolderError):
+        copy_data(tmp_path / "unplugged" if pick == "data-missing" else data, folder)
+    assert tree(tmp_path) == before
+    assert not (data / "copy").exists() and not (tmp_path / "new").exists() and not (tmp_path / "unplugged").exists()
+
+
+@pytest.mark.parametrize("fails", ["verify", "rename"])
+def test_a_failed_copy_leaves_no_personal_data_behind(tmp_path, monkeypatch, fails):
+    data = make_data(tmp_path / "data", {"an": "# An\n"})
+    before = tree(data)
+    if fails == "verify":
+        real_verify = datafolder._verify_copy
+
+        def corrupt(src, copy):
+            (copy / "people" / "an" / "profile.md").write_text("# Damaged\n")
+            real_verify(src, copy)
+
+        monkeypatch.setattr(datafolder, "_verify_copy", corrupt)
+    else:
+        real_rename = Path.rename
+
+        def rename(self, target):
+            if self.name == "people":
+                raise OSError("disk unplugged")
+            return real_rename(self, target)
+
+        monkeypatch.setattr(Path, "rename", rename)
+    with pytest.raises((DataFolderError, OSError)):
+        copy_data(data, tmp_path / "new")
+    assert list((tmp_path / "new").iterdir()) == []
+    assert tree(data) == before
+
+
+def test_copy_errors_name_no_one(tmp_path):
+    data = make_data(tmp_path / "data", {"quillon-brevaszky": "# Quillon\n"})
+    os.mkfifo(data / "people" / "quillon-brevaszky" / "media" / "pipe")  # a file that cannot be copied
+    with pytest.raises(DataFolderError, match="1 file could not be copied") as error:
+        copy_data(data, tmp_path / "new")
+    assert "quillon" not in str(error.value)
+    assert list((tmp_path / "new").iterdir()) == []
+
+
+def test_no_copy_while_a_server_uses_the_folder(tmp_path):
+    data = make_data(tmp_path / "data", {"an": "# An\n"})
+    fd = hold_lock(data)
+    try:
+        with pytest.raises(DataFolderError, match="Another Shōgai"):
+            copy_data(data, tmp_path / "new")
+    finally:
+        os.close(fd)
+    assert not (tmp_path / "new").exists()
+
+
 def test_backup_reads_back_and_leaves_out_caches(tmp_path):
     data = make_data(tmp_path / "data", {"an": "# An\n", "bao": "# Bao\n"})
     archive = backup(data, tmp_path / "backups", "manual")
@@ -151,6 +239,13 @@ def test_command_line(tmp_path):
 
     done = run_shogai("backup", **env)
     assert done.returncode == 0 and "-manual.tar.gz" in done.stdout
+
+    done = run_shogai("copy", str(tmp_path / "moved"), **env)
+    assert done.returncode == 0 and done.stdout.startswith("Copied 1 person"), done.stderr
+    assert f"SHOGAI_DATA_DIR={tmp_path / 'moved'}" in done.stdout  # from source you switch it yourself
+    assert (tmp_path / "moved" / "people" / "an").is_dir() and (data / "people" / "an").is_dir()
+    done = run_shogai("copy", str(tmp_path / "moved"), **env, SHOGAI_DESKTOP="1")
+    assert done.returncode == 1 and done.stderr.startswith("Copy failed:") and "is not empty" in done.stderr
 
     done = run_shogai("import", str(tmp_path / "nowhere"), **env)
     assert done.returncode == 1 and done.stderr.startswith("Import failed:") and "is not a folder" in done.stderr

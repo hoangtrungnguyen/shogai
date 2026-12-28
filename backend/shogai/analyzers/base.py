@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, TypeVar
 
 from ..config import Settings
 from ..gemini import GeminiService
@@ -16,9 +17,12 @@ from ..schemas import (
     FactCheck,
     ImageAnalysis,
     MediaAnalysis,
+    Observation,
     SourceAnalysis,
     for_org,
 )
+
+AnyAnalysis = TypeVar("AnyAnalysis", bound=SourceAnalysis)
 
 StatusFn = Callable[[str], Awaitable[None]]
 
@@ -66,13 +70,16 @@ class SubjectContext:
         """What the analyzers ask for about this kind of subject."""
         return for_org(schema) if self.kind == "org" else schema
 
-    def render(self) -> str:
+    def render(self, *, local: bool = False) -> str:
+        """What the prompt says about the subject. The small local model doesn't get what is already known: it hands
+        that back as if the new source said it, which spreads one wrong observation over every later note."""
+        known = "(not shown: use only the source below)" if local else self.known.strip()
         to_the_user = "what it is to the user" if self.kind == "org" else "relationship to the user"
         return SUBJECT_CONTEXT.format(
             name=self.name,
             relationship=f" ({to_the_user}: {self.relationship})" if self.relationship else "",
             aliases=f"; also known as {', '.join(self.aliases)}" if self.aliases else "",
-            known=self.known.strip() or "(nothing yet — this is a new profile)",
+            known=known or "(nothing yet — this is a new profile)",
         )
 
 
@@ -85,6 +92,34 @@ class AnalysisResult:
     extra_meta: dict[str, Any] = field(default_factory=dict)
     is_portrait: bool = False
     web_sources: list[dict[str, str]] = field(default_factory=list)
+
+
+_NOT_A_DATE = {"", "none", "n/a", "na", "null", "unknown", "not specified", "unspecified", "-", "present", "the present",
+               "now", "current", "currently", "ongoing", "recent", "recently", "always"}
+
+
+def local_fixes(analysis: AnyAnalysis, source: str) -> AnyAnalysis:
+    """Habits of the small local model, corrected before the note is written. ``source``: all it was given to read.
+
+    - It answered "not about the subject" for 4 of 10 photos that were (TSK-002.8), and for short notes that don't
+      repeat the name, and described them anyway; the prompt asks for no observations then. The flag stays only when
+      nothing was found: a wrong one puts a warning on the source note, and the advisor skips such notes.
+    - It repeats an observation word for word, or observes that "the user is building a profile": its instructions.
+    - It dates observations with the example in the instructions ("2024-06"). A year has to be in the source.
+    """
+    years = {n[-2:] for n in re.findall(r"(?<!\d)(?:\d{4}|\d{2})(?!\d)", source)}
+    seen: set[str] = set()
+    observations: list[Observation] = []
+    for obs in analysis.observations:
+        key = " ".join(re.findall(r"\w+", obs.statement.casefold()))
+        if key in seen or "building a profile" in key:
+            continue
+        seen.add(key)
+        when = (obs.when or "").strip().strip("().")
+        made_up = when.lower() in _NOT_A_DATE or any(y[-2:] not in years for y in re.findall(r"(?:19|20)\d\d", when))
+        observations.append(obs.model_copy(update={"when": None}) if made_up else obs)
+    return analysis.model_copy(update={"about_subject": analysis.about_subject or bool(observations),
+                                       "observations": observations})
 
 
 Analyzer = Callable[[GeminiService, Settings, SubjectContext, Item, StatusFn], Awaitable[AnalysisResult]]

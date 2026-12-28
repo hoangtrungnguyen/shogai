@@ -222,7 +222,7 @@ export interface Health {
   gemini_configured: boolean;
   offline?: boolean; // SHOGAI_OFFLINE: every cloud call is blocked
   public_profile?: boolean; // SHOGAI_PUBLIC_PROFILE: About me and the public page (off in the Mac app)
-  models: { analyze: string; notes?: string; image?: string; synthesize: string; advisor: string };
+  models: { analyze: string; notes?: string; image?: string; synthesize: string | null; advisor: string }; // null: the app merges profiles itself
   providers?: Record<string, Provider>;
   language: string;
   keep_media: boolean;

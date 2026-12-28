@@ -230,6 +230,14 @@ def strip_source_log(body: str) -> str:
     return (body or "").rstrip()
 
 
+CITATION = re.compile(r"\[(s\d+(?:\s*,\s*s\d+)*)\](?!\()", re.I)  # "[s1]" or "[s1, s4]", not a "[s1](link)"
+
+
+def cited_ids(text: str) -> set[str]:
+    """The sources a text cites: {"s1", "s4"} for "Likes tea [s1, s4]"."""
+    return {i.strip().lower() for m in CITATION.finditer(text) for i in m.group(1).split(",")}
+
+
 def split_references(body: str) -> tuple[str, str | None]:
     """Split off the '## References' section: (the rest of the body, the section's text or None).
 
@@ -928,7 +936,11 @@ class Store:
         with self.lock(slug):
             self._require(slug)
             existing = self.list_sources(slug)
-            n = max((r.n for r in existing), default=0) + 1
+            # Not the number of a deleted source the profile still cites: its lines would then cite this one.
+            cited = cited_ids(self.get(slug).body)
+            deleted = (int(m[1]) for p in (self.trash_dir / f"{slug}-sources").glob("*.md")
+                       if (m := re.search(r"-s(\d+)-", p.name)) and f"s{int(m[1])}" in cited)
+            n = max((*(r.n for r in existing), *deleted), default=0) + 1
             sid = f"s{n}"
             filename = f"s{n:03d}-{kind}-{slugify(title, max_len=40) or 'source'}.md"
             meta: dict[str, Any] = {

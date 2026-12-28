@@ -26,9 +26,11 @@ import logging
 import re
 import sys
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any, AsyncIterator, Awaitable, Callable, TypeVar
+from typing import Any, AsyncIterator, Awaitable, Callable, Iterator, TypeVar
 
 import openai
 from openai import AsyncOpenAI
@@ -44,7 +46,7 @@ log = logging.getLogger(__name__)
 
 MAX_TOOL_ROUNDS = 4  # small model: a few lookups, then it must answer
 MAX_TOKENS = 1024
-STRUCTURED_MAX_TOKENS = 3000  # a full note analysis; a loop stops here instead of running on
+SESSION_TOKENS = 400_000  # the most the local model writes for one session: one consume, or one scan of the notes
 MAX_LIST_ITEMS = 20  # every JSON list is capped: small models otherwise repeat items until the token limit
 SHRUNK_TOOL_CHARS = 1500  # tool results are cut to this when the prompt outgrows the context window
 MAX_PREFETCH = 2  # links in the question that are read before the model answers
@@ -100,6 +102,32 @@ class ToolStep:
 class ChatResult:
     text: str
     steps: list[ToolStep] = field(default_factory=list)
+
+
+class Session:
+    """What the local model may still write for one job. All its JSON answers share it, however many notes there are."""
+
+    def __init__(self, limit: int = SESSION_TOKENS):
+        self.limit = limit
+        self.written = 0
+
+    @property
+    def left(self) -> int:
+        return max(0, self.limit - self.written)
+
+
+_session: ContextVar[Session | None] = ContextVar("shogai_local_session", default=None)
+
+
+@contextmanager
+def session(limit: int = SESSION_TOKENS) -> Iterator[Session]:
+    """Everything ``structured`` asks the local model inside shares one limit; a call outside has one of its own."""
+    current = Session(limit)
+    token = _session.set(current)
+    try:
+        yield current
+    finally:
+        _session.reset(token)
 
 
 _clients: dict[tuple[str, str, int, int], AsyncOpenAI] = {}
@@ -252,6 +280,35 @@ def capped_schema(schema: dict[str, Any], most: int = MAX_LIST_ITEMS) -> dict[st
     return schema
 
 
+def loop_cut(text: str) -> int | None:
+    """Where to cut the answer of a model that repeats itself, or None while it doesn't. The first copy of the passage
+    it repeats stays, since that may be the last good part of the answer; the second is left without its end, so that
+    ``repair_json`` drops it.
+
+    It repeats when it ends in the same passage three times or more in a row, over at least 240 characters. Passages
+    that differ only in their numbers ("2024-06", "2024-07", …) count as the same, over at least 600: a table may
+    well have a few such rows.
+    """
+    if len(text) < 240:
+        return None
+    tail = text[-_LOOP_WINDOW:]
+    for shown, least in ((tail, 240), (re.sub(r"\d", "0", tail), 600)):
+        end = len(shown)
+        probe = shown[-40:]
+        at = shown.rfind(probe, 0, end - 1)
+        while at >= 0 and (period := end - len(probe) - at) <= end // 3:
+            start = end - period  # how far back the text keeps matching itself one period earlier
+            while start > 0 and shown[start - 1] == shown[start - 1 + period]:
+                start -= 1
+            if end - start >= max(3 * period, least):
+                return len(text) - len(tail) + start + 2 * period - 1
+            at = shown.rfind(probe, 0, at + len(probe) - 1)
+    return None
+
+
+_LOOP_WINDOW = 4_000  # characters looked at: a repeated passage can be up to a third of it
+_LOOP_EVERY = 80  # characters written between two looks
+
 _FENCE = re.compile(r"```(?:json|JSON)?\s*\n?(.*?)\s*```", re.S)
 _LITERAL = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null")
 
@@ -345,6 +402,51 @@ def parse_json(text: str, schema: type[T]) -> T:
     return schema.model_validate_json(repair_json(text))
 
 
+@dataclass
+class _Answer:
+    text: str
+    finish: str | None  # "stop", "length", or "loop" when the app stopped a model that was repeating itself
+
+
+async def _write(client: AsyncOpenAI, settings: Settings, messages: list[dict[str, Any]], *, task: str,
+                 max_tokens: int, endpoint: Endpoint, **kwargs: Any) -> _Answer:
+    """One answer of the local model, read as it is written, so that a loop is stopped within seconds."""
+    started = time.monotonic()
+    stream = await _complete(client, settings, messages, task=task, max_tokens=max_tokens, endpoint=endpoint,
+                             stream=True, stream_options={"include_usage": True}, **kwargs)
+    text, finish, pieces, looked = "", None, 0, 0
+    tokens: dict[str, int | None] = {}
+    failure: BaseException | None = None
+    try:
+        async for chunk in stream:
+            tokens = usage.openai_tokens(getattr(chunk, "usage", None)) or tokens
+            choice = chunk.choices[0] if chunk.choices else None
+            if choice is None:
+                continue
+            finish = getattr(choice, "finish_reason", None) or finish
+            if choice.delta is None or not choice.delta.content:
+                continue
+            text += choice.delta.content
+            pieces += 1  # llama-server sends one token at a time
+            if len(text) - looked >= _LOOP_EVERY:
+                looked = len(text)
+                if (at := loop_cut(text)) is not None:
+                    text, finish = text[:at], "loop"
+                    break
+    except openai.APIError as exc:
+        failure = exc
+        raise endpoint.error(_describe(endpoint, settings, exc)) from exc
+    finally:
+        if finish == "loop" and hasattr(stream, "close"):
+            await stream.close()  # the server stops writing when nobody listens
+        tokens = tokens or {"output_tokens": pieces}
+        if (current := _session.get()) is not None:
+            current.written += tokens.get("output_tokens") or pieces
+        usage.record(settings.usage_log_path, provider=endpoint.provider, model=endpoint.log_model, task=task,
+                     tokens=tokens, duration_s=time.monotonic() - started, error=failure)
+    return _Answer(text, finish)
+
+
 async def structured(
     settings: Settings,
     *,
@@ -354,7 +456,7 @@ async def structured(
     task: str,
     image_url: str | None = None,
     client: AsyncOpenAI | None = None,
-    max_tokens: int | None = STRUCTURED_MAX_TOKENS,
+    max_tokens: int | None = None,
     endpoint: Endpoint | None = None,
 ) -> T:
     """Ask a model for one JSON object matching ``schema``.
@@ -363,8 +465,12 @@ async def structured(
     plus ``response_format`` so llama-server's grammar only lets valid JSON out (every list capped), at temperature 0.
     Another endpoint gets the JSON schema format and steps down to ``json_object``, then to none, when it refuses one.
 
-    The answer is repaired (``repair_json``). If it still doesn't match: a cut-off answer is asked for again, and any
-    other is sent back once with the validation error to be corrected.
+    The local model may write until its context window is full, within what is left of the session (``session``), or up
+    to ``max_tokens``; it is stopped as soon as it repeats itself.
+
+    The answer is repaired (``repair_json``). If it still doesn't match: a cut-off answer is asked for again, with
+    some chance in it (at temperature 0 the same answer would come back), and any other is sent back once with the
+    validation error to be corrected.
     """
     endpoint = endpoint or local_endpoint(settings)
     client = client or client_for(endpoint)
@@ -384,12 +490,21 @@ async def structured(
                    {"type": "json_object"}, None]
         extra = {}
 
-    async def answer(convo: list[dict[str, Any]]) -> Any:
+    async def answer(convo: list[dict[str, Any]]) -> _Answer:
         while True:
             fmt = formats[0]
             try:
-                return await _complete(client, settings, convo, task=task, max_tokens=max_tokens, endpoint=endpoint,
+                if endpoint.local:
+                    left = (_session.get() or Session()).left
+                    if not left:
+                        raise endpoint.error(_session_over())
+                    return await _write(client, settings, convo, task=task, endpoint=endpoint, response_format=fmt,
+                                        max_tokens=min(max_tokens or left, left), **extra)
+                resp = await _complete(client, settings, convo, task=task, max_tokens=max_tokens, endpoint=endpoint,
                                        **extra, **({"response_format": fmt} if fmt else {}))
+                choice = resp.choices[0] if resp.choices else None
+                return _Answer((choice.message.content if choice and choice.message else None) or "",
+                               choice.finish_reason if choice else None)
             except ModelError as exc:
                 refused = isinstance(exc.__cause__, openai.BadRequestError) and not _is_context_overflow(exc.__cause__)
                 if refused and fmt is not None and len(formats) > 1:
@@ -400,16 +515,17 @@ async def structured(
     convo = messages
     error: Exception | None = None
     for _attempt in range(2):
-        resp = await answer(convo)
-        choice = resp.choices[0] if resp.choices else None
-        reply = (choice.message.content if choice and choice.message else None) or ""
+        got = await answer(convo)
+        reply = got.text
         try:
             return parse_json(reply, schema)
         except (ValidationError, json.JSONDecodeError) as exc:
             error = exc
-        if choice is not None and choice.finish_reason == "length":
-            error = endpoint.error(f"{endpoint.name}'s answer was cut off at {max_tokens} tokens.")
+        if got.finish in ("length", "loop"):
+            error = endpoint.error(_unfinished(endpoint, settings, got.finish, max_tokens))
             convo = messages
+            if endpoint.local:
+                extra = {"temperature": 0.6}
         else:
             log.info("%s: answer did not match %s, asking for a correction", endpoint.provider, schema.__name__)
             convo = messages + [
@@ -417,7 +533,28 @@ async def structured(
                 {"role": "user", "content": f"That JSON did not match the schema: {error}. "
                                             "Reply with the corrected JSON object only."},
             ]
+    if isinstance(error, ModelError):
+        raise error
     raise endpoint.error(f"{endpoint.name} returned malformed JSON: {error}")
+
+
+def _session_over() -> str:
+    current = _session.get()
+    return (f"The local model has written {current.limit if current else SESSION_TOKENS:,} tokens, the most for one "
+            "session. Add the rest in a new one, or switch this job to Cloud on the Models page.")
+
+
+def _unfinished(endpoint: Endpoint, settings: Settings, finish: str, max_tokens: int | None) -> str:
+    """Why an answer has no end, and what the user can do about it."""
+    if finish == "loop":
+        return (f"{endpoint.name} got stuck repeating itself and was stopped, twice. Try a shorter note or one that "
+                "names the person, or switch this job to Cloud on the Models page.")
+    if not endpoint.local or max_tokens is not None:
+        return f"{endpoint.name}'s answer was cut off{f' at {max_tokens} tokens' if max_tokens else ''}."
+    if not (_session.get() or Session()).left:
+        return _session_over()
+    return (f"{endpoint.name} ran out of room: the note and the answer have to fit its {settings.local_context:,}-token "
+            "context window. Pick a bigger one on the Models page, or switch this job to Cloud.")
 
 
 def _text_messages(system: str, prompt: str | None, messages: list[dict[str, Any]] | None) -> list[dict[str, Any]]:

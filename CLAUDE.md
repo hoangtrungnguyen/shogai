@@ -7,6 +7,9 @@ Gemini turns each input into a cited source note and merges them into one Markdo
 - `backend/` — FastAPI app (`shogai`), Python ≥ 3.11, managed with uv. Gemini via `GEMINI_API_KEY` in `backend/.env`.
 - `frontend/` — Vite + TypeScript UI.
 - `relay/` — separate service where people with a key you gave them ask you questions; the app polls it.
+- `backend/shogai/filing.py` — profile merging when it is set to the local model: code files the source notes' observations
+  into the profile, no model rewrites it (Qwen3.5-0.8B looped or invented facts). `local_llm.session()` caps what the local
+  model writes per consume or library scan (400,000 tokens); `loop_cut` stops it when it repeats itself.
 - `backend/shogai/outbound.py` — with `SHOGAI_OUTBOUND_CLIENT` set, reply drafts come from the user's own AI: it runs the
   `outbound-client` program of outbound-router (a separate project), with the prompt on standard input, never as an argument.
 - `feedback/` — the developer's feedback service (FastAPI, Firestore, one image for two Cloud Run services: public
@@ -16,7 +19,8 @@ Gemini turns each input into a cited source note and merges them into one Markdo
 - `heic2png/` — Rust CLI (libheif) that turns HEIC photos into PNG before they go to the AI model; the scripts build
   it when Rust is installed (needs `brew install libheif`), the Dockerfile always does.
 - `desktop/` — the macOS app's executable (Tauri): starts the bundled backend on 127.0.0.1:47800 (`SHOGAI_DESKTOP=1`; its local model on :47801),
-  shows its UI in a WebKit window, stops it on quit; About me and the public page are off (`SHOGAI_PUBLIC_PROFILE=off`). Data in `~/Library/Application Support/Shogai/data`; File ▸
+  shows its UI in a WebKit window, stops it on quit; About me and the public page are off (`SHOGAI_PUBLIC_PROFILE=off`). Data in `~/Library/Application Support/Shogai/data`, or the folder
+  chosen with File ▸ Change Data Folder… (`python -m shogai copy`; saved in `…/Shogai/data-folder.txt`); File ▸
   Import Data Folder… runs `python -m shogai import` (backup first); the Gemini key is set on the Models page and kept
   in the keychain; the local model is downloaded on first launch (setup screen, retry on the Models page) into
   `…/Shogai/models` via `scripts/local-llm.sh download`. Updates itself from GitHub Releases: the backend finds and
@@ -24,7 +28,7 @@ Gemini turns each input into a cited source note and merges them into one Markdo
   `scripts/macos-native.sh`; see docs/macos-packaging.md. On Ubuntu the same program, from a .deb (`scripts/ubuntu-app.sh`,
   installed in `/opt/shogai`): `src/gtk.rs` in place of `src/appkit.rs`, `src/update_ubuntu.rs` in place of `src/update.rs`
   (updates: `shogai/updates_ubuntu.py`; `shogai/install_update.py` runs as root through pkexec and trusts nothing), data
-  in `~/.local/share/shogai/data`, the Gemini key in the login keyring (`secret-tool`).
+  in `~/.local/share/shogai/data` (or the folder chosen as on the Mac), the Gemini key in the login keyring (`secret-tool`).
 - `data/` — the Markdown database. Port 8000 has no login and holds all personal data; only 8001 (public page) may be exposed.
   With `SHOGAI_PUBLIC_ASK=on` (off by default) visitors there can ask an AI: `backend/shogai/public_ask.py` gives the
   model `data/public/` and no tools, within daily limits (counted in `data/public-ask.json`). Never give it anything else.
@@ -57,8 +61,10 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
                                        # this computer through SHOGAI_LOCAL_LLM_FALLBACK (set at build time or at start)
 ./scripts/privacy-check.sh             # offline session against build/macos/Shogai.app: no outbound connection,
                                        # 127.0.0.1 only, no planted personal detail in logs/caches (part of check)
-./scripts/release.sh                   # release gate: every test suite below, then the DMG built and checked with
-                                       # every check; copies it to build/release (ad hoc signed: no Apple account yet)
+./scripts/release.sh                   # release gate, on the Mac (DMG) and on Ubuntu (.deb): every test suite below, then the
+                                       # app built and checked with every check; copies it to build/release (Mac: ad hoc
+                                       # signed, no Apple account yet). One version = one commit: the first to pass saves its
+                                       # commit as tag v<VERSION>, the other computer builds that one; versions may differ
 ./feedback/deploy-gcp.sh --dry-run    # the feedback service on Google Cloud (prints every command); without
                                        # --dry-run it creates/updates it (project, billing link, budget need the owner's OK)
 ./feedback/admin.sh                    # its private admin page through `gcloud run services proxy` (localhost:8092)
@@ -76,5 +82,6 @@ cd backend && uv run pytest   # offline, Gemini faked
 cd frontend && npm test
 cd feedback && uv run pytest  # the feedback service, against the Firestore emulator (gcloud starts it)
 cd heic2png && cargo test
-cd desktop && cargo test      # the app's link policy, on a Mac or Ubuntu (builds Tauri: minutes the first time)
+cd desktop && cargo test      # the app's link policy and data folder choice, on a Mac or Ubuntu (builds Tauri: minutes
+                              # the first time)
 ```

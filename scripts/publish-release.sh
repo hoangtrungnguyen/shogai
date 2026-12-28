@@ -17,7 +17,8 @@
 #     and push first: the release's tag points at that commit);
 #   - this Mac lacks the update key, or the app in the DMG does not trust it (its users could never update again);
 #   - release v<version> exists already (raise VERSION, or delete that release on GitHub first).
-# GitHub makes the tag v<version> at the app's commit; git fetch --tags brings it here.
+# The tag v<version> is at the app's commit since scripts/release.sh built it, or Ubuntu's package before it; git fetch
+# --tags brings it here.
 # While the app is signed ad hoc (no Apple Developer account yet), the notes say how to open it the first time.
 #
 # Needs gh, signed in with permission to write to the repository (gh auth login), and uv.
@@ -34,7 +35,7 @@ while [ $# -gt 0 ]; do
     --prerelease) PRE=1 ;;
     --notes) NOTES="${2:?--notes needs a Markdown file}"; shift ;;
     --dmg) DMG="${2:?--dmg needs a DMG file}"; shift ;;
-    -h | --help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "Unknown option '$1' (see --help)" ;;
   esac
   shift
@@ -91,7 +92,7 @@ if url="$(gh release view "$TAG" --repo "$REPO" --json url -q .url 2> /dev/null)
   die "Release $TAG exists: $url. Raise VERSION for a new release, or delete that one on GitHub first."
 fi
 tagged="$(git -C "$ROOT" ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | tail -1 | cut -f1)"
-[ -z "$tagged" ] || [ "$tagged" = "$sha" ] || die "Tag $TAG is on GitHub already, at ${tagged:0:7}, not at $commit."
+[ -z "$tagged" ] || [ "$tagged" = "$sha" ] || die "Version $app_version is commit ${tagged:0:7} on GitHub (tag $TAG), not $commit: ./scripts/release.sh builds that commit."
 [[ "$app_version" != *-* ]] || PRE=1
 
 # --- update.json, which installed apps read: signed now that everything else is as it should be. They take the DMG at
@@ -122,8 +123,9 @@ hdiutil detach -quiet "$mnt"
   echo "   Face. It can go on in the background, or be skipped and started later on the Models page, where you can"
   echo "   also add a Gemini API key."
   echo
-  echo "What you add is kept on this Mac, in ~/Library/Application Support/Shogai. Jobs you run on Gemini send their"
-  echo "input to Google with your own key, the local model may look things up on the web while you are online, and"
+  echo "What you add is kept on this Mac, in ~/Library/Application Support/Shogai (File ▸ Change Data Folder… picks"
+  echo "another folder). Jobs you run on Gemini send their input to Google with your own key, the local model may look"
+  echo "things up on the web while you are online, and"
   echo "replies you send through a relay go to that relay. Once a day Shōgai asks GitHub which version is the newest"
   echo "(Settings ▸ Updates turns that off). If you allow it, ratings and weekly usage counts (never your notes or the"
   echo "people in them) go to the developer's feedback service on Google Cloud."
@@ -164,7 +166,7 @@ gh "${args[@]}" > /dev/null
 url="$(gh release view "$TAG" --repo "$REPO" --json url -q .url)"
 git -C "$ROOT" fetch -q --tags origin 2> /dev/null || true
 if [ "$DRAFT" = 1 ]; then
-  echo "Draft saved: $url. Press Publish release there to make it public (GitHub makes the tag then)."
+  echo "Draft saved: $url. Press Publish release there to make it public."
 else
   echo "Published: $url"
   # Installed apps read the latest release's update.json: is that this one?

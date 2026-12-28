@@ -1,4 +1,4 @@
-"""Back up the data folder, and import another data folder in its place (TSK-009.4).
+"""Back up the data folder, copy it elsewhere, and import another data folder in its place (TSK-009.4).
 
 The macOS app keeps its data in ~/Library/Application Support/Shogai/data, outside the app, so updates and
 reinstalls leave it alone. To bring in the data of a source checkout or a Docker install (their data/ folder), the
@@ -8,8 +8,11 @@ app's File > Import Data Folder… stops the server and runs `python -m shogai i
 2. FOLDER is copied next to the data folder, and every file of the copy is compared with its original;
 3. only then the copy takes the data folder's place, in one rename. A failure before that changes nothing.
 
+To keep the data somewhere else, the app's File > Change Data Folder… runs `python -m shogai copy FOLDER`: FOLDER must
+be new or empty, every file of the copy is compared with its original, and the data folder stays as it is.
+
 Archives have the layout and names of scripts/docker.sh's backups, so `./scripts/docker.sh restore` reads them too.
-Rebuildable caches (.cache, .tmp) are left out of both.
+Rebuildable caches (.cache, .tmp) are left out of all three.
 """
 
 from __future__ import annotations
@@ -27,6 +30,8 @@ from pathlib import Path
 
 SKIPPED = {".cache", ".tmp", ".shogai.lock"}  # top level only: previews and temporary files, rebuilt when needed
 LOCK = ".shogai.lock"
+COPYING = ".shogai-copy"  # in the new folder while a copy is under way; what a stopped one left is cleared by the next
+IGNORED = {".DS_Store", ".localized", COPYING}  # a folder with only these is empty (as desktop/src/data_folder.rs)
 MARGIN = 100 * 1024 * 1024  # free space kept beyond what a copy or a backup needs
 
 
@@ -167,7 +172,20 @@ def _verify_copy(source: Path, copy: Path) -> None:
                     and twin.stat().st_size == original.stat().st_size and _digest(twin) == _digest(original))
         if not same:  # the file is not named: messages reach the app's log, and folder names are people's names
             raise DataFolderError("A copied file differs from its original: is a Shōgai still running on that folder? "
-                                  "Quit it and import again. Nothing was changed.")
+                                  "Quit it and try again. Nothing was changed.")
+
+
+def _copy(source: Path, copy: Path) -> None:
+    """Copy the data folder source to copy (which must not exist), readable only by you, and compare every file."""
+    try:
+        shutil.copytree(source, copy, symlinks=True,
+                        ignore=lambda folder, names: SKIPPED & set(names) if Path(folder) == source else set())
+    except shutil.Error as exc:  # its message lists every file, and folder names are people's names
+        count = len(exc.args[0])
+        raise DataFolderError(f"{count} {'file' if count == 1 else 'files'} could not be copied: check that you can "
+                              f"read {source} and write to the disk of {copy.parent}. Nothing was changed.") from None
+    _verify_copy(source, copy)
+    os.chmod(copy, 0o700)  # personal data: readable only by you
 
 
 def _inside(path: Path, folder: Path) -> bool:
@@ -212,10 +230,7 @@ def import_data(folder: Path, data_dir: Path, backups: Path) -> Imported:
         stamp = _stamp()
         staging = data_dir.parent / f".{data_dir.name}.import-{stamp}"
         try:
-            shutil.copytree(source, staging, symlinks=True,
-                            ignore=lambda folder, names: SKIPPED & set(names) if Path(folder) == source else set())
-            _verify_copy(source, staging)
-            os.chmod(staging, 0o700)  # personal data: readable only by you
+            _copy(source, staging)
             replaced = data_dir.parent / f".{data_dir.name}.replaced-{stamp}"
             data_dir.rename(replaced)
             try:
@@ -232,20 +247,66 @@ def import_data(folder: Path, data_dir: Path, backups: Path) -> Imported:
         os.close(lock)
 
 
+def copy_data(data_dir: Path, folder: Path) -> Contents:
+    """Copy data_dir into folder, which must be new or empty, and verify the copy. data_dir is left as it is."""
+    data_dir = data_dir.expanduser().resolve()
+    folder = folder.expanduser().resolve()
+    if not data_dir.is_dir():  # hold_lock would create it
+        raise DataFolderError(f"The data folder {data_dir} is not there: nothing to copy.")
+    if _inside(folder, data_dir):
+        raise DataFolderError(f"{folder} is inside the data folder {data_dir}: choose a folder outside it.")
+    if folder.exists() and not folder.is_dir():
+        raise DataFolderError(f"{folder} is not a folder.")
+    if folder.is_dir() and any(entry.name not in IGNORED for entry in folder.iterdir()):
+        raise DataFolderError(f"{folder} is not empty: choose a new or empty folder.")
+    lock = hold_lock(data_dir)
+    try:
+        copied = contents(data_dir)
+        _need_space(folder, copied.size, "the copy")
+        folder.mkdir(parents=True, exist_ok=True)
+        staging = folder / COPYING
+        shutil.rmtree(staging, ignore_errors=True)
+        moved: list[Path] = []
+        try:
+            _copy(data_dir, staging)
+            (staging / "people").mkdir(exist_ok=True)  # what makes it a Shōgai data folder, even with nobody in it
+            # people/ last: a copy stopped half-way is not taken for a data folder.
+            for entry in sorted(staging.iterdir(), key=lambda e: (e.name == "people", e.name)):
+                moved.append(entry.rename(folder / entry.name))
+            staging.rmdir()
+            os.chmod(folder, 0o700)
+        except BaseException:
+            for entry in reversed(moved):
+                shutil.rmtree(entry) if entry.is_dir() and not entry.is_symlink() else entry.unlink()
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        return copied
+    finally:
+        os.close(lock)
+
+
 def cli(argv: list[str]) -> int:
-    """`python -m shogai import FOLDER` and `python -m shogai backup`, for the data folder of the settings in use."""
+    """`python -m shogai import FOLDER`, `copy FOLDER` and `backup`, for the data folder of the settings in use."""
     from .config import load_settings
 
     parser = argparse.ArgumentParser(prog="python -m shogai")
     commands = parser.add_subparsers(dest="command", required=True)
     one = commands.add_parser("import", help="replace the data folder with a copy of FOLDER, after a backup")
     one.add_argument("folder", type=Path, help="a Shōgai data folder (the one with people/ in it)")
+    other = commands.add_parser("copy", help="copy the data folder into FOLDER, to keep the data there")
+    other.add_argument("folder", type=Path, help="a new or empty folder")
     commands.add_parser("backup", help="back up the data folder now")
     args = parser.parse_args(argv)
     settings = load_settings()
     try:
         if args.command == "import":
             print(import_data(args.folder, settings.data_dir, settings.backups).report())
+        elif args.command == "copy":
+            folder = args.folder.expanduser().resolve()
+            print(f"Copied {copy_data(settings.data_dir, folder).describe()} to {folder}.\n"
+                  f"The old folder {settings.data_dir} is unchanged: delete it once you have checked the new one.")
+            if not settings.desktop:  # the app switches by itself
+                print(f"To use the new one, set SHOGAI_DATA_DIR={folder} in backend/.env and restart Shōgai.")
         else:
             lock = hold_lock(settings.data_dir)
             try:
@@ -256,6 +317,6 @@ def cli(argv: list[str]) -> int:
             finally:
                 os.close(lock)
     except (DataFolderError, OSError) as exc:
-        print(f"{'Import' if args.command == 'import' else 'Backup'} failed: {exc}", file=sys.stderr)
+        print(f"{args.command.capitalize()} failed: {exc}", file=sys.stderr)
         return 1
     return 0

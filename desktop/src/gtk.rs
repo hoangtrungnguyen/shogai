@@ -2,7 +2,8 @@
 //!
 //! - A clean quit. Ctrl+Q, closing the window and a signal (logging out sends SIGTERM) hide the window and let
 //!   `on_quit` stop the server (running jobs get to finish); the app exits once `finish_quit` is called.
-//! - Dialogs for File > Import Data Folder…: a folder picker, a question and a message (`choose_folder`, `ask`, `tell`).
+//! - Dialogs for the data folder's items in the File menu: a folder picker, a question and a message
+//!   (`choose_folder`, `ask`, `tell`).
 //! - One app per data folder: opening Shōgai again shows the window that is already open (`show_running`).
 
 use std::cell::Cell;
@@ -13,7 +14,7 @@ use std::hash::{Hash, Hasher};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::{env, thread};
 
@@ -26,7 +27,7 @@ use tauri::{AppHandle, Manager};
 pub const APP_ID: &str = "app.shogai.Shogai";
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
-static SOCKET: OnceLock<PathBuf> = OnceLock::new();
+static SOCKET: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// Once, when no other app uses `data` (`show_running`) and before the window is made.
 pub fn prepare(data: &Path) {
@@ -63,12 +64,26 @@ pub fn show_running(data: &Path) -> bool {
     socket(data).is_some_and(|path| UnixStream::connect(path).is_ok())
 }
 
+/// The app uses `data` from now on: it answers there instead. Not if another app does already, whose socket it is.
+pub fn data_changed(data: &Path) {
+    remove_socket();
+    if !show_running(data) {
+        answer_others(data);
+    }
+}
+
+fn remove_socket() {
+    if let Some(path) = SOCKET.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = fs::remove_file(path);
+    }
+}
+
 /// Shows this app's window whenever `show_running` asks for it.
 fn answer_others(data: &Path) {
     let Some(path) = socket(data) else { return };
     let _ = fs::remove_file(&path); // left by a run that was killed: show_running found nobody there
     let Ok(listener) = UnixListener::bind(&path) else { return };
-    let _ = SOCKET.set(path);
+    *SOCKET.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
     thread::spawn(move || {
         for _ in listener.incoming().flatten() {
             on_main_thread(|| {
@@ -85,8 +100,16 @@ fn answer_others(data: &Path) {
 /// Nothing to add: WebKitGTK shows JavaScript's alert(), confirm() and prompt() by itself.
 pub fn add_js_dialogs(_webview: PlatformWebview) {}
 
-/// Asks for one folder. `then` gets it, or None if cancelled. On the main thread.
-pub fn choose_folder(message: &str, prompt: &str, then: impl FnOnce(Option<PathBuf>) + 'static) {
+/// Asks for one folder, with a way to make a new one if `create`, starting at `start`, else in the home folder or
+/// where the desktop likes to.
+/// `then` gets the folder, or None if cancelled. On the main thread.
+pub fn choose_folder(
+    message: &str,
+    prompt: &str,
+    create: bool,
+    start: Option<&Path>,
+    then: impl FnOnce(Option<PathBuf>) + 'static,
+) {
     let title = message.split(':').next().unwrap_or(message); // a title bar has no room for the explanation
     let picker = gtk::FileChooserNative::new(
         Some(title),
@@ -96,6 +119,11 @@ pub fn choose_folder(message: &str, prompt: &str, then: impl FnOnce(Option<PathB
         Some("Cancel"),
     );
     picker.set_modal(true);
+    picker.set_create_folders(create);
+    // GTK would open at "Recent", which has no button to make a folder.
+    if let Some(start) = start.map(Path::to_path_buf).or_else(|| create.then(glib::home_dir)) {
+        picker.set_current_folder(start);
+    }
     // GTK keeps no reference to a native picker: this one lives in its own answer until that is given.
     let once = Cell::new(Some((picker.clone(), then)));
     picker.connect_response(move |_, response| {
@@ -230,9 +258,7 @@ pub fn request_quit() {
 /// The app has stopped and exits now. From any thread.
 pub fn finish_quit() {
     STATE.store(DONE, Ordering::SeqCst);
-    if let Some(socket) = SOCKET.get() {
-        let _ = fs::remove_file(socket);
-    }
+    remove_socket();
     match APP.get() {
         Some(app) => app.exit(0),
         None => std::process::exit(0),

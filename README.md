@@ -394,7 +394,7 @@ is set: they go to that vision model.
 |---|---|
 | `TEXT` | Analyses typed notes, text files (`.md`, `.txt`, …) and links (read with its `open_url` tool, so only while online) |
 | `IMAGE` | Analyses photos and screenshots with its vision projector (HEIC converted to PNG first). It gets the visible scene right but writes about a third of the cloud model's details and names no other people ([comparison](docs/local-photo-comparison.md), measured with VisionPsy2-850M); its photos never become a profile picture, since it calls a bowl of ramen a portrait |
-| `SYNTHESIZE` | Merges source notes into `profile.md` |
+| `SYNTHESIZE` | Nothing: the app merges source notes into `profile.md` itself (`backend/shogai/filing.py`). Each observation goes under its heading as it is, with its citation. The model is too small to rewrite a profile: it repeated itself until its answer was cut off, or wrote examples from its instructions down as facts. What Gemini or you wrote in the profile stays |
 | `ADVISOR` | The Advisor chat, with the app's tools plus the internet tools below while online. Small models rarely look things up on their own, so the app first reads the profiles of the people a question names and runs the searches the model plans (translated into the notes' language, e.g. *xe máy* → *motorcycle*). A question about someone's note or quote opens the source it cites (`[s3]`), else their newest source about them |
 | `REVIEW` | The review chat that corrects a profile after a consume. An edit still applies when the model copies a passage without its `**` or `` ` `` marks; the marks around the change are kept |
 | `LIBRARY` | Finds papers and books mentioned in your notes |
@@ -409,8 +409,13 @@ stops the backend at start, so a typo never sends notes to the cloud by accident
 Limits: an 8k-token context by default. Long notes are cut to about 11,000 characters and the library scan sends
 smaller batches. The Advisor lists people in short lines, highest priority first, as many as fit (about 180 of 218
 at 8k; the rest are found with its tools), and focused profiles go without their Source Log. A prompt that still
-doesn't fit gets a clear error: pick a bigger context on the Models page (more RAM) or use Gemini for that job. On the test Mac a note takes about 10 s, a photo about 14 s, a profile
-merge about 12 s.
+doesn't fit gets a clear error: pick a bigger context on the Models page (more RAM) or use Gemini for that job. On the test Mac a note takes about 10 s, a photo about 14 s; a
+profile merge takes no time.
+
+For one session (one consume, with all its notes and photos, or one library scan) the local model writes at most
+400,000 tokens (`SESSION_TOKENS` in `local_llm.py`). A single answer has no limit of its own, but it has to fit the
+context window together with the note. A model that starts to repeat itself is stopped within seconds; what it had
+finished is kept, or else it is asked once more.
 
 The script caps memory: an 8k-token context (`SHOGAI_LOCAL_LLM_CTX`), one slot, no extra prompt cache in RAM,
 two context checkpoints, at most 1,024 tokens per image (`SHOGAI_LOCAL_LLM_IMAGE_TOKENS`; a 2,048 px photo would
@@ -460,7 +465,9 @@ hosted vision model (`SHOGAI_VISION_API_KEY`, through `vision.py`). It offers st
 app's schemas, plain text, streamed text and streamed tool chats, and writes every call to the usage log. Answers
 that come back in code fences, wrapped in prose, with trailing commas or cut off at the token limit are repaired
 first; a cut-off list keeps only its finished items. An answer that still doesn't fit the schema goes back to the
-model once with the error.
+model once with the error. The local model reads each source without the profile so far, because it
+repeats that as if the new source said it. Its notes are corrected too: an observation it repeats is kept once, a year
+that isn't in the source is dropped, and "not about this person" counts only when it observed nothing.
 
 ### When Hugging Face can't be reached
 
@@ -492,7 +499,7 @@ Ubuntu version it was built on or a later one. `./scripts/ubuntu-app.sh --help` 
 
 - **Your data** is in `~/.local/share/shogai/data`, readable only by you, with `backups/` and the local model's
   `models/` beside it. Removing the app leaves it there. File ▸ *Import Data Folder…* copies in another data folder,
-  such as `data/` of a source checkout, after a backup.
+  such as `data/` of a source checkout, after a backup. File ▸ *Change Data Folder…* keeps the data in a folder you pick.
 - **The Gemini key** goes in on the Models page and is kept in the login keyring (GNOME Keyring).
 - **The log** is `~/.local/state/shogai/shogai.log`.
 - **Not in it for now:** *About me* and the public page (off, as in the Mac app).
@@ -509,10 +516,13 @@ There is no going back to the version before; install its package from GitHub if
 To publish one, after `./scripts/publish-release.sh` has made the release on the Mac:
 
 ```bash
-git checkout v<VERSION>              # the commit the release was made from
-./scripts/ubuntu-app.sh check
+./scripts/release.sh                 # every test, then the package, from the commit the Mac app was built from
 ./scripts/publish-ubuntu.sh --dry-run   # then without --dry-run: adds the package and update-ubuntu.json to the release
 ```
+
+The package can also be built first: then the Mac app is built from its commit ([how](#one-version-one-commit)).
+`release.sh` needs every check to run; `SHOGAI_CHECK_ALL=0` lets one that this computer can't run be skipped with a note,
+such as the install on a clean Ubuntu, which knows only Ubuntu 26.04.
 
 It signs with the update key, which the Mac has in its keychain: copy it over once with `./scripts/update-key.sh export
 FILE` there and `./scripts/update-key.sh import FILE` here (it goes into the login keyring), then delete the file.
@@ -562,7 +572,12 @@ The data lives on the host, never in the image or the container, so new images, 
 leaves half a file. The data folder is never created automatically: a wrong path stops the start instead of opening
 an empty database.
 
-- **Data outside the repo:** set `SHOGAI_DATA_PATH` and `SHOGAI_BACKUP_PATH` in your shell (e.g. `~/Shogai/data`,
+- **Another data folder in the Mac or Ubuntu app:** File ▸ *Change Data Folder…* copies your data to an empty folder
+  you pick (or uses a Shōgai data folder as it is) and keeps using it. The old folder stays until you delete it
+  ([details](docs/macos-packaging.md#data-folder-import-and-gemini-key-tsk-0094)).
+- **Another data folder from source:** stop Shōgai, run `cd backend && uv run python -m shogai copy ~/Shogai/data`, then
+  set `SHOGAI_DATA_DIR=~/Shogai/data` in `backend/.env`.
+- **Data outside the repo (Docker):** set `SHOGAI_DATA_PATH` and `SHOGAI_BACKUP_PATH` in your shell (e.g. `~/Shogai/data`,
   `~/Shogai/backups`), so a re-clone or `git clean -X` can't take them along.
 - **Backups:** `./scripts/docker.sh backup` makes one now. The newest 20 are kept (`SHOGAI_BACKUP_KEEP`, `0` keeps
   all). `backups/` is gitignored and never sent to the Docker build.
@@ -598,7 +613,7 @@ time. The running version shows in the sidebar footer (hover it for commit and b
   `SHOGAI_IMAGE=ghcr.io/<owner>/<repo> SHOGAI_VERSION=<version> docker compose up -d --no-build`.
 - Plain `docker compose up -d --build` works too, but takes no backup and tags the build `shogai:latest` only,
   without commit or build time.
-- **macOS app (beta, in progress):** `./scripts/release.sh` runs every test suite, builds
+- **macOS app (beta, in progress):** `./scripts/release.sh` on the Mac runs every test suite, builds
   `Shogai-<VERSION>-arm64.dmg` and checks the app copied out of it, then puts the DMG and its SHA256 in
   `build/release`. It is signed ad hoc until there is an Apple Developer account, so a downloaded copy opens only
   after System Settings ▸ Privacy & Security ▸ Open Anyway ([details](docs/macos-packaging.md#dmg-and-release-gate-tsk-0096)).
@@ -607,7 +622,21 @@ time. The running version shows in the sidebar footer (hover it for commit and b
   until you press Publish). Installed apps offer it to their users within a day, if it is signed with the update key:
   `./scripts/update-key.sh create` makes that key once, before the first release that can update itself
   ([details](docs/macos-packaging.md#updates)).
-- **Ubuntu app:** `./scripts/publish-ubuntu.sh` adds its package to that release ([details](#updates-of-the-ubuntu-app)).
+- **Ubuntu app:** `./scripts/release.sh` on Ubuntu does the same for the `.deb`, and `./scripts/publish-ubuntu.sh` adds it
+  to that release ([details](#updates-of-the-ubuntu-app)).
+
+#### One version, one commit
+
+The Mac app and the Ubuntu app of the same version are built from the same commit, whichever comes first:
+
+1. The first `./scripts/release.sh` that passes, on either computer, saves its commit on GitHub as the tag `v<VERSION>`.
+2. On the other computer, the same command builds that commit, even if its checkout has moved on. It does so in
+   `build/release-source`, so your branch and files stay as they are.
+
+The two apps can be at different versions: raise `VERSION` and build it on one computer only. A published version is not
+built again. If a fault shows up once the commit is saved, fix it and raise `VERSION`. Only builds of `release.sh` count:
+`macos-app.sh` and `ubuntu-app.sh` build whatever is in the checkout, and the publish scripts refuse a package that is not
+from the version's commit.
 
 ## Configuration (`backend/.env`)
 
@@ -633,7 +662,7 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `SHOGAI_USAGE_LOG` | `data/logs/token_usage.csv` | One row per model call (tokens, time); shown on the *Token usage* page |
 | `SHOGAI_*_THINKING` | `low` / `medium` / `medium` | Gemini thinking level per stage |
 | `SHOGAI_LANGUAGE` | `English` | Language profiles and source notes are written in |
-| `SHOGAI_DATA_DIR` | `data` | Database folder (relative to repo root; the Mac app: `~/Library/Application Support/Shogai/data`; the Ubuntu app: `~/.local/share/shogai/data`) |
+| `SHOGAI_DATA_DIR` | `data` | Database folder (relative to repo root; the Mac app: `~/Library/Application Support/Shogai/data`; the Ubuntu app: `~/.local/share/shogai/data`; in both apps File ▸ *Change Data Folder…* picks another) |
 | `SHOGAI_BACKUP_PATH` | `backups` | Where `python -m shogai backup` / `import` and `scripts/docker.sh` put archives |
 | `SHOGAI_KEEP_MEDIA` | `true` | Keep original uploads next to the profile |
 | `SHOGAI_GEMINI_API_VERSION` | `v1beta` | Gemini API version (keys in the `AQ.` format need `v1beta`) |

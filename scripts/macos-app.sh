@@ -332,12 +332,12 @@ wait_until() {
   done
 }
 
-# start_app [VAR=value ...]: start the copied app on a free port (sets app_pid, port, base); wait until it serves.
+# launch_app [VAR=value ...]: start the copied app on a free port (sets app_pid, port, base).
 # Its setup screen downloads the local model if it is missing: from a mirror where nothing listens, unless VARs
 # name another (check_download), so the check never fetches 738 MB from Hugging Face. Nor does it look for updates on
 # GitHub (check_update has a stand-in, and sets `installed` to another copy of the app than $tmp/Shogai.app).
 installed=""
-start_app() {
+launch_app() {
   port="$(free_port)"
   base="http://127.0.0.1:$port"
   (cd "$tmp/home" && exec env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 TMPDIR="$tmp" \
@@ -345,6 +345,11 @@ start_app() {
     SHOGAI_LOCAL_LLM_MIRROR=http://127.0.0.1:9 SHOGAI_UPDATE_URL=off "$@" \
     "${installed:-$tmp/Shogai.app}/Contents/MacOS/Shogai") > "$tmp/app-stdout.log" 2>&1 &
   app_pid=$!
+}
+
+# start_app [VAR=value ...]: launch_app, then wait until it serves.
+start_app() {
+  launch_app "$@"
   local start=$SECONDS
   until answers "$base/api/health"; do
     kill -0 "$app_pid" 2> /dev/null || { app_log >&2; cat "$tmp/app-stdout.log" >&2; die "The app exited."; }
@@ -461,7 +466,7 @@ check() {
   done
   echo "Data folder: ~/Library/Application Support/Shogai/data, readable only by you."
   make_source "$tmp/src/data"
-  import_data "$tmp/src" > "$tmp/import.log" 2>&1 && die "An import ran while the server was using the data folder."
+  data_command import "$tmp/src" > "$tmp/import.log" 2>&1 && die "An import ran while the server was using the data folder."
   grep -q "Another Shōgai is using" "$tmp/import.log" || { cat "$tmp/import.log" >&2; die "Wrong refusal."; }
   echo "An import is refused while the server runs."
 
@@ -474,6 +479,7 @@ check() {
   app_pid=""
 
   check_import "$own"
+  check_folder "$own"
   check_native
   "$ROOT/scripts/privacy-check.sh" "$tmp/Shogai.app"  # an offline session: traffic, ports, logs (TSK-009.8)
   check_download "$own"
@@ -484,12 +490,13 @@ check() {
   echo "Check passed."
 }
 
-# import_data FOLDER: what File > Import Data Folder… runs once the server has stopped, with the copied app's Python.
-import_data() {
+# data_command import|copy FOLDER: what File > Import Data Folder… and Change Data Folder… run once the server has
+# stopped, with the copied app's Python.
+data_command() {
   (cd "$tmp/home" && env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 TMPDIR="$tmp" \
     SHOGAI_DATA_DIR="$tmp/home/Library/Application Support/Shogai/data" \
     SHOGAI_BACKUP_PATH="$tmp/home/Library/Application Support/Shogai/backups" SHOGAI_DESKTOP=1 \
-    "$tmp/Shogai.app/Contents/Resources/python/bin/python3" -I -B -u -m shogai import "$1")
+    "$tmp/Shogai.app/Contents/Resources/python/bin/python3" -I -B -u -m shogai "$1" "$2")
 }
 
 # make_source DIR: a small data folder of 2 people, as a source checkout's data/ would be.
@@ -510,7 +517,7 @@ check_import() {
   mkdir -p "$own/data/people/old-friend"
   echo "# Old friend" > "$own/data/people/old-friend/profile.md"
 
-  report="$(import_data "$tmp/src")" || die "The import failed: $report"
+  report="$(data_command import "$tmp/src")" || die "The import failed: $report"
   case "$report" in "Imported 2 people"*) ;; *) die "Unexpected import report: $report" ;; esac
   archive="$(find "$own/backups" -name '*-before-import.tar.gz')"
   [ -n "$archive" ] && [ "$(stat -f %Lp "$archive")" = 600 ] || die "No private backup in $own/backups."
@@ -527,6 +534,35 @@ check_import() {
   wait_until 30 "the app quits" gone "$app_pid"
   app_pid=""
   echo "The app shows the 2 imported people."
+}
+
+# File > Change Data Folder…, without its sheets: the data (the 2 people check_import left in OWN/data) is copied to
+# another folder, the app uses the folder named in OWN/data-folder.txt, and when that folder is gone the app says so
+# instead of starting an empty database there or going back to the old one.
+check_folder() {
+  local own="$1" report chosen="$tmp/home/Other disk/Shogai" log="$tmp/home/Library/Logs/Shogai/shogai.log"
+  report="$(data_command copy "$chosen")" || die "The copy failed: $report"
+  case "$report" in "Copied 2 people"*) ;; *) die "Unexpected copy report: $report" ;; esac
+  diff -r -x .cache -x .tmp -x .shogai.lock "$own/data" "$chosen" > /dev/null || die "The copied data differs from its source."
+  [ "$(stat -f %Lp "$chosen")" = 700 ] || die "The copied folder is readable by others."
+  chosen="$(cd "$chosen" && pwd -P)"
+  echo "$chosen" > "$own/data-folder.txt"
+
+  start_app SHOGAI_DATA_DIR=
+  curl -fsS "$base/api/health" | grep -qF "\"data_dir\":\"$chosen\"" || die "The app does not use the chosen folder."
+  curl -fsS "$base/api/health" | grep -q '"people":2' || die "The chosen folder shows other than 2 people."
+  kill -TERM "$app_pid"
+  wait_until 30 "the app quits" gone "$app_pid"
+
+  mv "$chosen" "$tmp/unplugged"
+  launch_app SHOGAI_DATA_DIR=
+  wait_until 30 "the app reports the missing data folder" grep -q "server did not start: your data folder.*is not there" "$log"
+  [ ! -e "$chosen" ] && [ -z "$(listening "$port")" ] || die "The app started without its chosen data folder."
+  kill -TERM "$app_pid"
+  wait_until 30 "the app quits" gone "$app_pid"
+  app_pid=""
+  rm "$own/data-folder.txt"
+  echo "Chosen data folder: the copy matches, the app uses it, and does not start without it."
 }
 
 # download_is STATE: the local model's download is in STATE (ready, downloading, failed, ...), as the app reports it.
