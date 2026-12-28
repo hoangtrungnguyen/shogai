@@ -178,7 +178,7 @@ export function Sidebar() {
 /** Each distinct model in use, with what it does — e.g. qwen for images, Gemini for the rest. */
 export function modelSet(models: Health["models"]): { model: string; uses: string[] }[] {
   const notes = models.notes ?? models.analyze; // the local model can take notes; video, audio, papers stay on Gemini
-  const roles: [string | undefined, string][] = [
+  const roles: [string | null | undefined, string][] = [
     [models.image ?? models.analyze, "images"],
     ...(notes === models.analyze
       ? ([[models.analyze, "notes, video, audio, papers"]] as [string, string][])

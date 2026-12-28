@@ -21,7 +21,8 @@ CHOICES_FILE = Path("settings") / "models.json"
 JOB_INFO: dict[str, tuple[str, str]] = {
     "text": ("Notes & links", "Analyses typed notes, text files and web pages you consume"),
     "image": ("Photos", "Analyses photos and screenshots"),
-    "synthesize": ("Profile merging", "Merges new source notes into each person's profile"),
+    "synthesize": ("Profile merging", "Merges new source notes into each person's profile. On Local, the app files each "
+                   "observation under its heading itself: no AI rewrites the profile"),
     "advisor": ("Advisor chat", "Answers your questions about the people in your circle"),
     "review": ("Review chat", "Corrects a profile after a consume"),
     "library": ("Resources scan", "Finds papers and books mentioned in your notes"),
