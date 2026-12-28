@@ -569,7 +569,20 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 (`version`, `commit`, `built_at`) and as OCI labels (`docker inspect shogai:0.1.0`).
 
 - **Release:** set `VERSION` (e.g. `0.2.0`) and commit it to `main`, then run `./scripts/docker.sh`. Earlier images stay: `docker images shogai`.
-- `SHOGAI_IMAGE` renames the image (default `shogai`), e.g. `ghcr.io/you/shogai` before `./scripts/docker.sh push`.
+- `SHOGAI_IMAGE` renames the image (default `shogai`).
+- **Publish the image:** `./scripts/docker.sh push` builds GitHub's `main` in a temporary checkout and pushes it as
+  `ghcr.io/<owner>/<repo>:<VERSION>` and `:latest`, listed under the repository's Packages. First it checks the
+  image:
+  - no env file and nothing under `app/data`;
+  - not the Gemini key from `backend/.env`;
+  - none of your person folder names.
+
+  It refuses a `VERSION` that is published already. `--dry-run` builds and checks without pushing. It needs `gh` with
+  the `write:packages` permission (`gh auth refresh -h github.com -s write:packages`), signs Docker in to ghcr.io
+  only for the push (nothing stays in the keychain), and builds for this machine's platform (`linux/arm64` on a
+  Mac with Apple silicon). GitHub makes a new package private: Package settings ▸ Change visibility makes it public.
+  To run a published image:
+  `SHOGAI_IMAGE=ghcr.io/<owner>/<repo> SHOGAI_VERSION=<version> docker compose up -d --no-build`.
 - Plain `docker compose up -d --build` works too, but takes no backup and tags the build `shogai:latest` only,
   without commit or build time.
 - **macOS app (beta, in progress):** `./scripts/release.sh` runs every test suite, builds

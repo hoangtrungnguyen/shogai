@@ -36,6 +36,8 @@ cp backend/.env.example backend/.env   # set GEMINI_API_KEY
 ./scripts/dev.sh                       # dev: UI http://localhost:5173, API :8000 (hot reload)
 ./scripts/start.sh                     # single server: UI + API on http://127.0.0.1:8000
 ./scripts/docker.sh                    # Docker deploy of the main branch (backs up data first)
+./scripts/docker.sh push --dry-run     # GitHub's main as ghcr.io/<owner>/<repo>:<VERSION> (repo's Packages), checked
+                                       # for the key, env files and personal data; without --dry-run it pushes
 ./scripts/local.sh                     # from source beside Docker: free ports, relay/public page left to Docker
                                        # (local.sh and docker.sh start the local model if a job uses it)
 ./scripts/local-llm.sh                 # local model (llama.cpp, Qwen3.5-0.8B + vision) on :8095; under 1 GB RAM only
