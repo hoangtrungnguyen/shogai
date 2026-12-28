@@ -22,7 +22,7 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 ## Features
 
 **Consume Info** (`/consume`)
-- Pick a person (or create one), then add any mix of: personal thoughts, image files, videos, audio,
+- Pick a person or an organization (or create one), then add any mix of: personal thoughts, image files, videos, audio,
   PDFs / text files, and links (YouTube, arXiv / DOI / PDF URLs, web pages). Paste screenshots with ⌘V.
 - Voice memos: *Record a memo* records you in the browser (pause, resume, listen back before you consume it);
   *Upload a recording* adds a voice message or call recording (m4a, mp3, wav, ogg, opus, webm…). On a Mac, the page
@@ -68,6 +68,17 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 - A link to a name nothing has yet is dashed; click it to add that resource. A resource shows which resources and people
   link to it, and renaming it updates their links. Renaming a person doesn't: fix those links by hand.
 - Each one is a file in `data/resources/`. A `.md` file you put there yourself shows up as a resource too.
+
+**Organizations** (`/?tab=orgs`, the *Organizations* tab of the People page; one is at `/orgs/<slug>`)
+- A company, a school, a club: *Add organization* gives it a profile of its own, built from what you consume about it the
+  way a person's is (*An organization* on the *Consume* page), with its website, phone, email, address and pages.
+- *People* lists who is part of it and what they do there. Add someone from your circle, or just the name of someone who
+  isn't in it; the name becomes a link once that person is. *Also part of it?* suggests people its sources name, or whose
+  profile names it. A person's page shows the organizations they are part of.
+- *Knowledge* holds your notes and documents about it: resources that belong to the organization, each with a note, a
+  link, a PDF or a `.md` file. They are on the *Resources* page too.
+- Link to one with `[[Name]]` or `[[orgs/<slug>]]`, find it with ⌘K, and focus the advisor on it. *Your circle* and the
+  academic resources scan are about people only.
 
 **Academic resources** (`/resources?tab=mentioned`, the *Mentioned in notes* tab)
 - Lists the papers, books, textbooks, courses and reports **mentioned in your notes** — nothing else.
@@ -207,6 +218,7 @@ data/people/linh-tran/
   media/                # original uploads and typed thoughts (SHOGAI_KEEP_MEDIA=true)
   history/              # last 20 versions of profile.md (written before every change)
   follow-ups.md         # check-ins and promises, a Markdown task list (Gemini never reads or rewrites it)
+data/orgs/harbor-labs/   # an organization: the same files as a person, and members.md (who is part of it)
 data/resources/
   deep-work.md          # one of your resources: name and url in the frontmatter, then your note
   .history/             # the last 20 versions of each
@@ -666,6 +678,9 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 | `GET/POST /api/resources` | your resources, last edited first / add one (`{name, url?, markdown?}`) |
 | `GET/PUT/DELETE /api/resources/{slug}` | read (with its `links`, `backlinks` and `file`) / replace / move to trash |
 | `GET/PUT/DELETE /api/resources/{slug}/file` | its PDF or `.md` file: read / add or replace (multipart `file`) / move to trash |
+| `GET/POST /api/orgs` | organizations, each with its `members` / create (`{name, relationship}`); elsewhere (`person` in `/api/ingest`, `focus` in `/api/chat`) one is `orgs/<slug>` |
+| `GET/PUT/DELETE /api/orgs/{slug}` | read (with its `resources` and `suggestions`) / replace raw Markdown / move to trash; `aliases`, `properties`, `sources`, `media` and `rebuild` as for a person |
+| `POST /api/orgs/{slug}/members`, `PUT/DELETE …/{id}` | add (`{person?, name?, role?}`) / change / remove someone who is part of it |
 | `GET /api/library` | academic resources + scan status |
 | `POST /api/library/scan[?force=true]` | scan new/edited notes (or all) for resources → job |
 | `GET /api/jobs/{id}/events` | job progress as Server-Sent Events (replayable, `Last-Event-ID`) |

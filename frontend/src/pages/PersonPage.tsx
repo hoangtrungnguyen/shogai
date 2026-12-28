@@ -14,7 +14,8 @@ import { PropertiesCard } from "../components/PropertiesCard";
 import { rememberPerson } from "../recent";
 import { latestBatch } from "../review";
 import { useJobs, usePeople } from "../state";
-import type { MediaFile, Person, SourceDetail, SourceRecord } from "../types";
+import { subjectPath } from "../subjects";
+import type { MediaFile, Person, SourceDetail, SourceRecord, Subject } from "../types";
 import { formatBytes, KIND_META, timeAgo } from "../util";
 
 type Tab = "profile" | "intention" | "sources" | "media" | "markdown";
@@ -22,7 +23,9 @@ type Tab = "profile" | "intention" | "sources" | "media" | "markdown";
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const stripFrontmatter = (md: string) => md.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
 
-function SourceItem({
+/* SourceItem, MediaGrid and RawEditor are also on the page of an organization (OrgPage.tsx), whose `slug` is its ref. */
+
+export function SourceItem({
   slug,
   source,
   personName,
@@ -115,7 +118,7 @@ function SourceItem({
   );
 }
 
-function MediaGrid({
+export function MediaGrid({
   slug,
   media,
   sources,
@@ -145,7 +148,7 @@ function MediaGrid({
     () => new Map(sources.filter((s) => s.media).map((s) => [s.media!.replace(/^(\.\.\/)?/, ""), s])),
     [sources],
   );
-  if (!media.length) return <p className="muted center pad">No original files stored for this person.</p>;
+  if (!media.length) return <p className="muted center pad">No original files stored here yet.</p>;
   return (
     <div className="media-grid">
       {media.map((m) => {
@@ -228,7 +231,7 @@ function MediaGrid({
   );
 }
 
-function RawEditor({ person, onSaved }: { person: Person; onSaved: (p: Person) => void }) {
+export function RawEditor<T extends Subject>({ person, onSaved }: { person: T; onSaved: (p: T) => void }) {
   const [text, setText] = useState(person.raw);
   const [base, setBase] = useState(person.raw); // the version of profile.md the text started from
   const [busy, setBusy] = useState(false);
@@ -250,7 +253,7 @@ function RawEditor({ person, onSaved }: { person: Person; onSaved: (p: Person) =
     setBusy(true);
     setError(undefined);
     try {
-      onSaved(await api.savePerson(person.slug, text));
+      onSaved(await api.saveRaw<T>(person.ref ?? person.slug, text));
     } catch (e) {
       setError(errMsg(e));
     } finally {
@@ -295,7 +298,7 @@ export function PersonPage() {
   const openSource = params.get("source");
   const observing = params.get("obs");
   const navigate = useNavigate();
-  const { refresh } = usePeople();
+  const { orgs, refresh } = usePeople();
   const { jobs, track } = useJobs();
   const [person, setPerson] = useState<Person | null>(null);
   const [sources, setSources] = useState<SourceRecord[]>([]);
@@ -322,6 +325,10 @@ export function PersonPage() {
     void load();
   }, [load, finishedJobs]);
 
+  const memberships = orgs.flatMap((org) => {
+    const member = org.members.find((m) => m.person === slug);
+    return member ? [{ org, role: member.role }] : [];
+  });
   const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
   const reviewIds = useMemo(() => latestBatch(sources), [sources]);
   const setTab = (t: Tab) => setParams(t === "profile" ? {} : { tab: t });
@@ -376,6 +383,16 @@ export function PersonPage() {
               void refresh(); // so search finds the new nickname right away
             }}
           />
+          {memberships.length > 0 && (
+            <p className="memberships">
+              {memberships.map(({ org, role }) => (
+                <Link key={org.slug} className="contact" to={subjectPath(org.ref)}>
+                  <Icon name="org" size={14} />{" "}
+                  <span className="truncate">{role ? `${role}, ${org.name}` : org.name}</span>
+                </Link>
+              ))}
+            </p>
+          )}
           {person.summary && <p className="summary">{person.summary}</p>}
           {person.tags.length > 0 && (
             <div className="tags">

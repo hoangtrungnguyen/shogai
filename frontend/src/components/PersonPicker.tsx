@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { recentPeople, rememberPerson } from "../recent";
-import { buildIndex, searchPeople, type PersonHit } from "../search";
+import { buildIndex, EXACT, searchPeople, type PersonHit } from "../search";
 import { usePeople } from "../state";
 import type { PersonSummary } from "../types";
 import { Avatar } from "./Avatar";
@@ -21,14 +21,19 @@ interface Props {
   onChange: (slug: string) => void;
   /** Slugs to leave out, e.g. people already added. */
   exclude?: string[];
+  /** Offer organizations too: `value`, `exclude` and `onChange` then have refs (subjects.ts). */
+  orgs?: boolean;
+  /** Also take the name of someone who isn't in your circle, as typed. */
+  onName?: (name: string) => void;
   /** Accessible name of the input. */
   label: string;
   placeholder?: string;
 }
 
 /** Choose someone from your circle by typing part of their name or nickname (accents optional). */
-export function PersonPicker({ value, onChange, exclude = [], label, placeholder }: Props) {
-  const { people } = usePeople();
+export function PersonPicker({ value, onChange, exclude = [], orgs = false, onName, label, placeholder }: Props) {
+  const { people: circle, everyone } = usePeople();
+  const people = orgs ? everyone : circle;
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -62,7 +67,9 @@ export function PersonPicker({ value, onChange, exclude = [], label, placeholder
       more: Math.max(0, all.length - MAX_OPTIONS),
     };
   }, [typed, index, query, people, recent, excludeKey]);
-  const current = Math.min(active, options.length - 1);
+  const name = onName && typed && options[0]?.score !== EXACT ? query.trim() : ""; // the last row: just this name
+  const rows = options.length + (name ? 1 : 0);
+  const current = Math.min(active, rows - 1);
 
   useEffect(() => {
     if (open) listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
@@ -76,10 +83,13 @@ export function PersonPicker({ value, onChange, exclude = [], label, placeholder
     setOpen(true);
   }
 
-  function pick(hit: PersonHit | undefined) {
-    if (!hit) return;
-    rememberPerson(hit.person.slug);
-    onChange(hit.person.slug);
+  function pick(i: number) {
+    const hit = options[i];
+    if (!hit && !name) return;
+    if (hit) {
+      rememberPerson(hit.person.slug);
+      onChange(hit.person.slug);
+    } else onName!(name);
     setQuery("");
     setOpen(false);
   }
@@ -88,10 +98,10 @@ export function PersonPicker({ value, onChange, exclude = [], label, placeholder
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (!open) return show();
-      if (options.length) setActive((current + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length);
+      if (rows) setActive((current + (e.key === "ArrowDown" ? 1 : -1) + rows) % rows);
     } else if (e.key === "Enter" && open && !composing(e)) {
       e.preventDefault(); // never submit a surrounding form
-      pick(options[current]);
+      pick(current);
     } else if (e.key === "Escape" && open) {
       e.preventDefault();
       e.stopPropagation();
@@ -126,7 +136,7 @@ export function PersonPicker({ value, onChange, exclude = [], label, placeholder
           aria-expanded={open}
           aria-controls={listId}
           aria-autocomplete="list"
-          aria-activedescendant={open && options[current] ? `${listId}-${current}` : undefined}
+          aria-activedescendant={open && rows ? `${listId}-${current}` : undefined}
           value={shownValue}
           placeholder={hint}
           onFocus={show}
@@ -175,17 +185,33 @@ export function PersonPicker({ value, onChange, exclude = [], label, placeholder
               active={i === current}
               section={!typed && recentCount > 0 ? (i === 0 ? "Recent" : i === recentCount ? "Everyone" : null) : null}
               onHover={() => setActive(i)}
-              onPick={() => pick(hit)}
+              onPick={() => pick(i)}
             />
           ))}
-          {!options.length && (
+          {name && (
+            <li
+              id={`${listId}-${options.length}`}
+              role="option"
+              aria-selected={current === options.length}
+              className={`pr-row${current === options.length ? " active" : ""}`}
+              onMouseMove={() => setActive(options.length)}
+              onClick={() => pick(options.length)}
+            >
+              <Avatar person={{ slug: "", name, avatar: null }} size={28} />
+              <span className="pr-text min0">
+                <span className="pr-name truncate">{name}</span>
+                <span className="pr-sub">not in your circle: add just the name</span>
+              </span>
+            </li>
+          )}
+          {!rows && (
             <li className="picker-note" role="presentation">
               {typed ? `No one matches “${query.trim()}”.` : "No one left to add."}
             </li>
           )}
           {more > 0 && (
             <li className="picker-note" role="presentation">
-              Type to search all {people.length} people.
+              Type to search all {people.length}.
             </li>
           )}
         </ul>

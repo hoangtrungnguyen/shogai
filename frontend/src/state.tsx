@@ -9,12 +9,16 @@ import {
   type ReactNode,
 } from "react";
 import { api } from "./api";
-import type { Health, JobEvent, JobResult, JobSnapshot, PersonSummary, SourceKind } from "./types";
+import { asPerson } from "./subjects";
+import type { Health, JobEvent, JobResult, JobSnapshot, OrgSummary, PersonSummary, SourceKind } from "./types";
 
 /* ------------------------------------------------------------------ people */
 
 interface PeopleCtx {
   people: PersonSummary[];
+  orgs: OrgSummary[];
+  /** The people, then the organizations under their refs (subjects.ts), for lists that offer both. */
+  everyone: PersonSummary[];
   loading: boolean;
   error?: string;
   health?: Health;
@@ -135,19 +139,19 @@ function fromSnapshot(s: JobSnapshot): TrackedJob {
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [people, setPeople] = useState<PersonSummary[]>([]);
+  const [orgs, setOrgs] = useState<OrgSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [health, setHealth] = useState<Health>();
 
   const refresh = useCallback(async () => {
-    try {
-      setPeople(await api.people());
-      setError(undefined);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
+    const failed = (e: unknown) => (e instanceof Error ? e.message : String(e));
+    const errors = await Promise.all([
+      api.people().then((all) => void setPeople(all), failed),
+      api.orgs().then((all) => void setOrgs(all), failed),
+    ]);
+    setError(errors.find(Boolean) ?? undefined);
+    setLoading(false);
   }, []);
 
   const refreshHealth = useCallback(async () => {
@@ -245,9 +249,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(jobs.map((j) => j.id).slice(0, 10)));
   }, [jobs]);
 
+  const everyone = useMemo(() => [...people, ...orgs.map(asPerson)], [people, orgs]);
   const peopleValue = useMemo(
-    () => ({ people, loading, error, health, refresh, refreshHealth }),
-    [people, loading, error, health, refresh, refreshHealth],
+    () => ({ people, orgs, everyone, loading, error, health, refresh, refreshHealth }),
+    [people, orgs, everyone, loading, error, health, refresh, refreshHealth],
   );
   const jobsValue = useMemo(() => ({ jobs, track, dismiss }), [jobs, track, dismiss]);
   const inboxValue = useMemo(() => ({ pending, refresh: refreshInbox }), [pending, refreshInbox]);

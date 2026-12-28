@@ -7,7 +7,7 @@
     blog: url               related_webs: [url, …]
 
 Every profile has a priority: a whole number where 1 is the highest. Blank or invalid values mean the
-default, 4.
+default, 4. An organization (orgs/<id>/profile.md) has no priority, follow-up or blog, but a website and an address.
 
 They can be filled from the user's own notes: Obsidian-style frontmatter (`fb:`, `linked:`, `web:` …),
 labelled lines (`Facebook: …`, `phone:: …`, `[Facebook](…)`) and bare profile links. A bare social
@@ -31,23 +31,24 @@ if TYPE_CHECKING:  # pragma: no cover
 PROPERTY_KEYS = [
     "priority", "follow_up", "phone", "email", "linkedin", "facebook", "instagram", "github", "blog", "related_webs",
 ]
-URL_KEYS = {"linkedin", "facebook", "github", "blog"}
+ORG_PROPERTY_KEYS = [
+    "website", "phone", "email", "address", "linkedin", "facebook", "instagram", "github", "related_webs",
+]
+URL_KEYS = {"linkedin", "facebook", "github", "blog", "website"}
 DEFAULT_PRIORITY = 4  # 1 = highest
 
 
-def default_properties() -> dict[str, Any]:
-    return {
-        "priority": DEFAULT_PRIORITY, "follow_up": False, "phone": None, "email": None, "linkedin": None,
-        "facebook": None, "instagram": None, "github": None, "blog": None, "related_webs": [],
-    }
+def default_properties(keys: Iterable[str] = PROPERTY_KEYS) -> dict[str, Any]:
+    set_ones = {"priority": DEFAULT_PRIORITY, "follow_up": False}
+    return {key: [] if key == "related_webs" else set_ones.get(key) for key in keys}
 
 
-def apply_defaults(meta: dict[str, Any]) -> dict[str, Any]:
+def apply_defaults(meta: dict[str, Any], keys: Iterable[str] = PROPERTY_KEYS) -> dict[str, Any]:
     """Add the missing property keys to profile frontmatter; a blank priority gets the default."""
-    for key, value in default_properties().items():
+    for key, value in default_properties(keys).items():
         meta.setdefault(key, value)
-    if meta["priority"] in (None, ""):
-        meta["priority"] = DEFAULT_PRIORITY
+        if key == "priority" and meta[key] in (None, ""):
+            meta[key] = DEFAULT_PRIORITY
     return meta
 
 
@@ -89,7 +90,7 @@ def _boolean(value: Any) -> bool:
 
 
 def _text(value: Any) -> str | None:
-    s = str(value).strip() if value is not None else ""
+    s = " ".join(str(value).split()) if value is not None else ""  # an address can be written on several lines
     return s or None
 
 
@@ -119,10 +120,10 @@ def coerce(key: str, value: Any) -> Any:
     return _text(value)
 
 
-def coerce_properties(meta: dict[str, Any]) -> dict[str, Any]:
+def coerce_properties(meta: dict[str, Any], keys: Iterable[str] = PROPERTY_KEYS) -> dict[str, Any]:
     """Read properties from frontmatter leniently (hand edits may use odd types)."""
-    props = default_properties()
-    for key in PROPERTY_KEYS:
+    props = default_properties(keys)
+    for key in props:
         if key in meta:
             props[key] = coerce(key, meta[key])
     return props
@@ -322,6 +323,21 @@ def properties_from_links(urls: Iterable[str]) -> dict[str, Any]:
                 related.append(web)
     if related:
         found["related_webs"] = related
+    return found
+
+
+def org_properties_from_links(urls: Iterable[str]) -> dict[str, Any]:
+    """The same for an organization: its pages on LinkedIn too, and a link to a site's front page is its website."""
+    urls = [(url or "").strip() for url in urls]
+    found = properties_from_links(urls)
+    for url in urls:
+        parsed = urlparse(url)
+        host, segs = (parsed.hostname or "").removeprefix("www."), [s for s in parsed.path.split("/") if s]
+        if host == "linkedin.com" or host.endswith(".linkedin.com"):
+            if len(segs) >= 2 and segs[0].lower() in {"company", "school", "showcase"}:
+                found.setdefault("linkedin", f"https://www.linkedin.com/{segs[0].lower()}/{segs[1]}")
+        elif host and not segs and not parsed.query and not _SOCIAL_RE.match(url + "/x"):
+            found.setdefault("website", url)
     return found
 
 

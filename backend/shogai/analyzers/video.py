@@ -6,7 +6,7 @@ from google.genai import types
 
 from ..config import Settings
 from ..gemini import GeminiError, GeminiService
-from ..prompts import ANALYZER_SYSTEM, MEDIA_TASK, VOICE_MEMO_ORIGIN
+from ..prompts import MEDIA_TASK, VOICE_MEMO_ORIGIN
 from ..schemas import MediaAnalysis
 from .base import AnalysisResult, Item, StatusFn, SubjectContext, render_source_markdown
 
@@ -31,9 +31,9 @@ async def analyze_media(
         analysis, _ = await gem.generate_structured(
             model=settings.model_analyze,
             contents=[part, prompt],
-            schema=MediaAnalysis,
+            schema=ctx.schema(MediaAnalysis),
             task=item.kind,
-            system=ANALYZER_SYSTEM.format(language=settings.language),
+            system=ctx.system(settings),
             thinking=settings.analyze_thinking,
         )
     finally:

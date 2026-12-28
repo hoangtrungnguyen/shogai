@@ -5,7 +5,8 @@ import { ChangeCard } from "../components/ChangeCard";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { useJobs, usePeople } from "../state";
-import type { ChatMessage, Correction, Person, SourceDetail } from "../types";
+import { isOrg, orgRef, shortName as shorten, subjectPath } from "../subjects";
+import type { ChatMessage, Correction, SourceDetail, Subject } from "../types";
 import { forModel, latestBatch } from "../review";
 import { KIND_META } from "../util";
 
@@ -64,8 +65,10 @@ function SourceCard({ slug, source }: { slug: string; source: SourceDetail }) {
   );
 }
 
-export function ReviewPage() {
-  const { slug = "" } = useParams();
+/** The review chat about a person, or about an organization at /orgs/<slug>/review. */
+export function ReviewPage({ org = false }: { org?: boolean }) {
+  const { slug: id = "" } = useParams();
+  const slug = org ? orgRef(id) : id; // a ref, which the API calls below take
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const { refresh: refreshPeople } = usePeople();
@@ -84,7 +87,7 @@ export function ReviewPage() {
   }, [params, job]);
 
   const storeKey = `${STORE_PREFIX}${slug}.${jobId ?? (reviewAll ? "all" : sourceIds.join(",") || "latest")}`;
-  const [person, setPerson] = useState<Person>();
+  const [person, setPerson] = useState<Subject>();
   const [sources, setSources] = useState<SourceDetail[]>([]);
   const [total, setTotal] = useState(0);
   const [loadError, setLoadError] = useState<string>();
@@ -114,7 +117,7 @@ export function ReviewPage() {
 
   const reload = useCallback(async () => {
     try {
-      const [p, records] = await Promise.all([api.person(slug), api.sources(slug)]);
+      const [p, records] = await Promise.all([api.subject(slug), api.sources(slug)]);
       const latest = latestBatch(records);
       const wanted = reviewAll
         ? records
@@ -140,7 +143,7 @@ export function ReviewPage() {
     if (el && messages.length && stickRef.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
 
-  const shortName = person?.name.split(/\s+/).slice(-1)[0] ?? "them";
+  const shortName = person ? shorten(slug, person.name) : "them";
   const flagged = sources.filter((s) => NOT_ABOUT_RE.test(s.markdown));
   const suggestions = useMemo(() => {
     const out = flagged.slice(0, 2).map((s) => `${s.id} is about ${shortName} too — fix it.`);
@@ -229,12 +232,15 @@ export function ReviewPage() {
   }
 
   const onCite = useCallback(
-    (id: string) => navigate(`/people/${encodeURIComponent(slug)}?tab=sources&source=${id}`),
+    (id: string) => navigate(`${subjectPath(slug)}?tab=sources&source=${id}`),
     [navigate, slug],
   );
 
   const name = person?.name ?? job?.personName ?? slug;
-  const backTo = jobId ? `/consume?person=${encodeURIComponent(slug)}&job=${jobId}` : `/people/${encodeURIComponent(slug)}`;
+  const backTo = jobId ? `/consume?person=${encodeURIComponent(slug)}&job=${jobId}` : subjectPath(slug);
+  const example = isOrg(slug)
+    ? "“s5 is about another company” or “they moved in 2023, not 2021”"
+    : "“s5 is her, not a stranger” or “she studies architecture, not interior design”";
 
   return (
     <div className="page review">
@@ -250,8 +256,8 @@ export function ReviewPage() {
           </p>
         </div>
         <div className="head-actions">
-          <Link className="btn ghost" to={`/people/${encodeURIComponent(slug)}`}>
-            <Icon name="user" size={16} /> Open profile
+          <Link className="btn ghost" to={subjectPath(slug)}>
+            <Icon name={org ? "org" : "user"} size={16} /> Open profile
           </Link>
           <button type="button" className="btn" onClick={clearChat} disabled={!messages.length}>
             <Icon name="plus" size={16} /> New chat
@@ -277,7 +283,7 @@ export function ReviewPage() {
                 <h2>Anything the AI got wrong?</h2>
                 <p className="muted">
                   {sources.length
-                    ? `I've read the ${sources.length} source${sources.length === 1 ? "" : "s"} under review and ${name}'s profile. Point at a mismatch — e.g. “s5 is her, not a stranger” or “she studies architecture, not interior design” — and I'll correct the data.`
+                    ? `I've read the ${sources.length} source${sources.length === 1 ? "" : "s"} under review and ${name}'s profile. Point at a mismatch — e.g. ${example} — and I'll correct the data.`
                     : `Point at a mismatch in ${name}'s profile and I'll correct the data.`}
                 </p>
                 <div className="suggestions">
@@ -373,12 +379,12 @@ export function ReviewPage() {
               {reviewAll ? "All sources" : "Sources under review"} ({sources.length})
             </h4>
             {reviewAll ? (
-              <Link className="small" to={`/people/${encodeURIComponent(slug)}/review`}>
+              <Link className="small" to={`${subjectPath(slug)}/review`}>
                 Latest consume only
               </Link>
             ) : (
               total > sources.length && (
-                <Link className="small" to={`/people/${encodeURIComponent(slug)}/review?sources=all`}>
+                <Link className="small" to={`${subjectPath(slug)}/review?sources=all`}>
                   Review all {total}
                 </Link>
               )

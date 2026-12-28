@@ -9,10 +9,13 @@ A resource can have the thing itself, a PDF or a Markdown file: data/resources/f
 uploaded; ``file`` in the note's frontmatter is the name it had. The text of a PDF is read on this computer (pypdf) and
 kept in files/.text, so the advisor can search and quote it; a scan without a text layer has none.
 
-A note links to a resource or a person by name, as in Obsidian: ``[[Name]]``, ``[[Name|shown text]]`` or
-``[[Name#Heading]]``. ``[[people/<id>]]`` and ``[[resources/<id>]]`` tell apart a person and a resource, or two
-people, with the same name. People's profiles, intentions and notes link the same way. Renaming a resource updates
-the links to it everywhere.
+A resource can belong to an organization (``org`` in its frontmatter, the id of orgs/<id>/): it is then one of that
+organization's notes and documents, listed on its page too.
+
+A note links to a resource, a person or an organization by name, as in Obsidian: ``[[Name]]``, ``[[Name|shown text]]``
+or ``[[Name#Heading]]``. ``[[people/<id>]]``, ``[[orgs/<id>]]`` and ``[[resources/<id>]]`` tell apart those that share
+a name. What is written about people and organizations links the same way. Renaming a resource updates the links to it
+everywhere.
 """
 
 from __future__ import annotations
@@ -33,10 +36,11 @@ from urllib.parse import quote, unquote
 
 from .graph import PeopleIndex, written_by_user
 from .properties import normalize_url
-from .store import (HISTORY_KEEP, InvalidValue, NotFound, Person, Store, _find_term, _query, atomic_write, fold,
-                    join_frontmatter, now_iso, slugify, split_frontmatter)
+from .store import (HISTORY_KEEP, ORGS_DIR, InvalidValue, NotFound, Org, Person, Store, _find_term, _query,
+                    atomic_write, fold, join_frontmatter, now_iso, slugify, split_frontmatter)
 
 RESOURCES_DIR = "resources"
+FOLDERS = {"person": "people", "org": ORGS_DIR, "resource": RESOURCES_DIR}  # what links and the app call their place
 HISTORY_DIR = ".history"  # hidden: Obsidian and list() leave it out
 FILES_DIR = "files"
 TEXT_DIR = ".text"  # in FILES_DIR: the text read from each PDF
@@ -123,7 +127,7 @@ def excerpt(markdown: str, limit: int = EXCERPT_CHARS) -> str:
 class Ref:
     """What a link points at."""
 
-    kind: str  # "person" | "resource"
+    kind: str  # "person" | "org" | "resource"
     slug: str
     name: str
 
@@ -133,7 +137,12 @@ class Ref:
     def link(self, text: str) -> str:
         """A Markdown link to its page in the app."""
         label = re.sub(r"[\[\]]", " ", text).strip()
-        return f"[{label}](/{'people' if self.kind == 'person' else 'resources'}/{quote(self.slug, safe='')})"
+        return f"[{label}](/{FOLDERS[self.kind]}/{quote(self.slug, safe='')})"
+
+
+def ref_to(subject: Person) -> Ref:
+    """The ref of a person or an organization."""
+    return Ref(subject.kind, subject.slug, subject.name)
 
 
 def _pdf_text(path: Path) -> str:
@@ -281,37 +290,42 @@ class Resource:
         """A Markdown link to its page in the app, as the advisor writes it."""
         return self.ref.link(self.name)
 
+    @property
+    def org(self) -> str | None:
+        """The id of the organization it belongs to."""
+        org = self.meta.get("org")
+        return org if isinstance(org, str) and org else None
+
     def to_summary(self) -> dict[str, Any]:
-        return {"slug": self.slug, "name": self.name, "url": self.url, "created": self.created,
+        return {"slug": self.slug, "name": self.name, "url": self.url, "org": self.org, "created": self.created,
                 "updated": self.updated, "excerpt": excerpt(self.body),
                 "file": {"name": self.file.name, "kind": self.file.kind} if self.file else None}
 
 
 class LinkIndex:
-    """Resolve the target of a [[link]] to a person or a resource.
+    """Resolve the target of a [[link]] to a person, an organization or a resource.
 
-    The name as written wins: a person's name, then a resource's, then a nickname. Failing that, accents and ids are
-    forgiven. A name that several people share points at none of them (`ambiguous`).
+    The name as written wins: a person's name, then an organization's, then a resource's, then a nickname (or another
+    name of an organization). Failing that, accents and ids are forgiven. A name that several people share points at
+    none of them (`ambiguous`).
     """
 
-    def __init__(self, people: Iterable[Person], resources: Iterable[Resource]):
-        people, resources = list(people), list(resources)
+    def __init__(self, people: Iterable[Person], resources: Iterable[Resource], orgs: Iterable[Org] = ()):
+        people, resources, orgs = list(people), list(resources), list(orgs)
         self._people = PeopleIndex(people)
-        self._by_id = {("people", p.slug): Ref("person", p.slug, p.name) for p in people}
-        self._by_id |= {("resources", r.slug): r.ref for r in resources}
-        names: dict[str, set[Ref]] = {}
-        titles: dict[str, set[Ref]] = {}
+        self._by_id = {(FOLDERS[s.kind], s.slug): ref_to(s) for s in (*people, *orgs)}
+        self._by_id |= {(RESOURCES_DIR, r.slug): r.ref for r in resources}
+        names: dict[str, dict[str, set[Ref]]] = {kind: {} for kind in FOLDERS}
         nicknames: dict[str, set[Ref]] = {}
-        for p in people:
-            ref = self._by_id["people", p.slug]
-            names.setdefault(_exact(p.name), set()).add(ref)
-            for alias in p.aliases:
-                nicknames.setdefault(_exact(alias), set()).add(ref)
-        self._folded: dict[str, set[Ref]] = {}
-        for r in resources:
-            titles.setdefault(_exact(r.name), set()).add(r.ref)
-            self._folded.setdefault(fold(_exact(r.name)), set()).add(r.ref)
-        self._tiers = (names, titles, nicknames)
+        self._folded: dict[str, set[Ref]] = {}  # without accents; PeopleIndex does this for people
+        for ref in self._by_id.values():
+            names[ref.kind].setdefault(_exact(ref.name), set()).add(ref)
+            if ref.kind != "person":
+                self._folded.setdefault(fold(_exact(ref.name)), set()).add(ref)
+        for s in (*people, *orgs):
+            for alias in s.aliases:
+                nicknames.setdefault(_exact(alias), set()).add(ref_to(s))
+        self._tiers = (*names.values(), nicknames)
 
     def resolve(self, target: str) -> tuple[Ref | None, bool]:
         """(what it points at or None, whether that is because several share the name)."""
@@ -338,7 +352,7 @@ class LinkIndex:
                     return (next(iter(hits)), False) if len(hits) == 1 else (None, True)
             if slug := self._people.resolve(name):
                 return self._by_id["people", slug], False
-            if ref := self._by_id.get(("resources", name)):
+            if ref := self._by_id.get((ORGS_DIR, name)) or self._by_id.get((RESOURCES_DIR, name)):
                 return ref, False
             if len(hits := self._folded.get(fold(_exact(name)), ())) == 1:
                 return next(iter(hits)), False
@@ -348,12 +362,12 @@ class LinkIndex:
         """(target, text to show or "") of a link that points at `ref`: its name, or its id if the name won't do."""
         if self.resolve(ref.name)[0] == ref:
             return ref.name, ""
-        return f"{'people' if ref.kind == 'person' else 'resources'}/{ref.slug}", ref.name
+        return f"{FOLDERS[ref.kind]}/{ref.slug}", ref.name
 
 
 class Resources:
     def __init__(self, store: Store):
-        self.store = store
+        self.store = store.main
         self.dir = store.root / RESOURCES_DIR
         self.files = self.dir / FILES_DIR
         self._lock = threading.RLock()
@@ -397,55 +411,48 @@ class Resources:
 
     def view(self, slug: str) -> dict[str, Any]:
         """One resource with its note, where the note's [[links]] go, and what links to it: the notes of other
-        resources, and people's profiles and intentions."""
-        resource = self._read(self._path(slug))
-        everything, people = self.list(), self.store.list_people()
-        index = LinkIndex(people, everything)
-        texts = [(r.ref, r.body) for r in everything if r.slug != slug]
-        texts += [(Ref("person", p.slug, p.name), f"{p.body}\n{p.intention}") for p in people]
-        backlinks = [ref.to_dict() for ref, text in texts
-                     if any(index.leads_to(m.group(1), "resource", slug) for m in wiki_links(text))]
+        resources, and what is written about people and organizations."""
+        resource, shelf = self._read(self._path(slug)), Shelf(self.store)
         file = resource.file.to_detail() if resource.file else None
         if file:
-            file["links"] = self._links(file["markdown"] or "", index)
-        return {**resource.to_summary(), "markdown": resource.body, "links": self._links(resource.body, index),
-                "backlinks": backlinks, "file": file}
-
-    @staticmethod
-    def _links(text: str, index: LinkIndex) -> list[dict[str, Any]]:
-        """Where each [[link]] of a text leads."""
-        links = []
-        for target in dict.fromkeys(m.group(1).strip() for m in wiki_links(text) if m.group(1).strip()):
-            ref, ambiguous = index.resolve(target)
-            links.append({"target": target, "to": ref.to_dict() if ref else None, "ambiguous": ambiguous})
-        return links
+            file["links"] = shelf.links(file["markdown"] or "")
+        return {**resource.to_summary(), "markdown": resource.body, "links": shelf.links(resource.body),
+                "backlinks": [ref.to_dict() for ref in shelf.backlinks(resource.ref)], "file": file}
 
     def links(self, text: str) -> list[dict[str, Any]]:
-        """Where the [[links]] of a text about a person lead (their profile, their intention, a source note)."""
-        if "[[" not in text:
-            return []
-        return self._links(text, LinkIndex(self.store.list_people(), self.list()))
+        """Where the [[links]] of a text lead (a profile, an intention, a source note)."""
+        return Shelf(self.store).links(text) if "[[" in text else []
 
     # ---------------------------------------------------------------- writing
-    def link_notes(self, slug: str) -> list[str]:
-        """Add the resources that a person's notes link to, and their profile doesn't, to the profile's References.
-        The AI model that merges the notes into the profile is told to keep links, but may drop one. Returns their
-        names. (graph.link_people does this for links to people.)"""
-        person = self.store.get(slug)
-        notes = "\n\n".join(written_by_user(self.store, person))
+    def link_notes(self, db: Store, slug: str) -> list[str]:
+        """Add what the user's notes about a person or an organization (in `db`) link to, and its profile doesn't, to
+        the profile's References. The AI model that merges the notes into the profile is told to keep links, but may
+        drop one. Returns the names. (graph.link_people does this for the links between people.)"""
+        subject = db.get(slug)
+        notes = "\n\n".join(written_by_user(db, subject))
         if "[[" not in notes:
             return []
-        index = LinkIndex(self.store.list_people(), self.list())
+        index = Shelf(self.store).index
+        skipped = ref_to(subject)
 
         def linked(text: str) -> dict[Ref, None]:
             refs = (index.resolve(m.group(1))[0] for m in wiki_links(text))
-            return {ref: None for ref in refs if ref and ref.kind == "resource"}
+            return {ref: None for ref in refs
+                    if ref and ref != skipped and not ref.kind == subject.kind == "person"}
 
-        there = linked(person.body)
+        there = linked(subject.body)
         new = [ref for ref in linked(notes) if ref not in there]
         if new:
-            self.store.append_references(slug, ["- [[" + "|".join(filter(None, index.link_to(ref))) + "]]" for ref in new])
+            db.append_references(slug, ["- [[" + "|".join(filter(None, index.link_to(ref))) + "]]" for ref in new])
         return [ref.name for ref in new]
+
+    def _belongs(self, meta: dict[str, Any], org: str | None) -> dict[str, Any]:
+        """A resource's frontmatter with the organization it belongs to: None leaves it as it is, "" is none."""
+        if org is None:
+            return meta
+        if org and not self.store.orgs.exists(org):
+            raise InvalidValue("That organization isn't here any more. Reload the page.")
+        return {**{k: v for k, v in meta.items() if k != "org"}, **({"org": org} if org else {})}
 
     def _check(self, name: str, url: str | None, own: str | None = None) -> tuple[str, str | None]:
         name = " ".join(unicodedata.normalize("NFC", name or "").split())
@@ -469,12 +476,13 @@ class Resources:
         meta, body = split_frontmatter(text)
         return (meta, body) if meta else ({}, text)  # a note may also just start with a --- line: keep all of it
 
-    def create(self, name: str, url: str | None = None, markdown: str = "") -> str:
+    def create(self, name: str, url: str | None = None, markdown: str = "", org: str | None = None) -> str:
         """Add a resource and return its id. The rest of an imported note's frontmatter (tags…) is kept."""
         meta, body = self._split(markdown)
         if not (url or "").strip():
             given = (meta.get(k) for k in URL_KEYS)
             url = next((v for v in given if isinstance(v, str) and re.match(r"https?://", v) and _web(v)), None)
+        meta = self._belongs(meta, org)
         with self._lock:
             name, url = self._check(name, url)
             base = slugify(name) or "resource"
@@ -484,16 +492,17 @@ class Resources:
             self._write(slug, name, url, {**meta, "created": meta.get("created") or now_iso()}, body)
         return slug
 
-    def update(self, slug: str, name: str, url: str | None, markdown: str) -> str:
+    def update(self, slug: str, name: str, url: str | None, markdown: str, org: str | None = None) -> str:
         """Save a resource; the version it replaces goes to resources/.history."""
         with self._lock:
             old = self._read(self._path(slug))
             name, url = self._check(name, url, own=slug)
             added, body = self._split(markdown)
             meta = {**old.meta, **added, **({"file": old.meta["file"]} if "file" in old.meta else {})}
+            meta = self._belongs(meta, org)
             if (name, url, body.strip(), meta) == (old.name, old.url, old.body, old.meta):
                 return slug
-            before = LinkIndex(self.store.list_people(), self.list())
+            before = Shelf(self.store).index
             self._backup(slug)
             self._write(slug, name, url, meta, body)
             if name != old.name:
@@ -576,9 +585,9 @@ class Resources:
 
     def _relink(self, slug: str, before: LinkIndex) -> None:
         """After a rename: point the links that led to this resource by its old name at the new one, in the notes of
-        resources and in what is written about people."""
-        everything = self.list()
-        after = LinkIndex(self.store.list_people(), everything)
+        resources and in what is written about people and organizations."""
+        shelf = Shelf(self.store)
+        everything, after = shelf.resources, shelf.index
         ref = next(r.ref for r in everything if r.slug == slug)
         target, shown = after.link_to(ref)
 
@@ -603,18 +612,47 @@ class Resources:
                 # Only its links changed, so it keeps its `updated` date.
                 atomic_write(self.dir / f"{resource.slug}.md", join_frontmatter(resource.meta, text))
         self.store.rewrite_texts(relinked)
+        self.store.orgs.rewrite_texts(relinked)
 
 
 class Shelf:
-    """All resources with their links worked out, for the advisor to read. Made anew for each question or lookup."""
+    """All resources with their links worked out, and the people and organizations those lead to. Made anew for each
+    page, question or lookup."""
 
     def __init__(self, store: Store):
-        self.store = store
+        self.store = store.main
         self.resources = Resources(store).list()  # the last edited first
 
     @cached_property
+    def people(self) -> list[Person]:
+        return self.store.list_people()
+
+    @cached_property
+    def orgs(self) -> list[Org]:
+        return self.store.orgs.list_orgs()
+
+    @cached_property
+    def circle(self) -> PeopleIndex:
+        return PeopleIndex(self.people)
+
+    @cached_property
     def index(self) -> LinkIndex:
-        return LinkIndex(self.store.list_people(), self.resources)
+        return LinkIndex(self.people, self.resources, self.orgs)
+
+    def links(self, text: str) -> list[dict[str, Any]]:
+        """Where each [[link]] of a text leads."""
+        links = []
+        for target in dict.fromkeys(m.group(1).strip() for m in wiki_links(text) if m.group(1).strip()):
+            ref, ambiguous = self.index.resolve(target)
+            links.append({"target": target, "to": ref.to_dict() if ref else None, "ambiguous": ambiguous})
+        return links
+
+    def backlinks(self, to: Ref) -> list[Ref]:
+        """What links to it: the notes of resources, and what is written about people and organizations."""
+        texts = [(r.ref, r.body) for r in self.resources]
+        texts += [(ref_to(s), f"{s.body}\n{s.intention}") for s in (*self.people, *self.orgs)]
+        return [ref for ref, text in texts
+                if ref != to and any(self.index.leads_to(m.group(1), to.kind, to.slug) for m in wiki_links(text))]
 
     def find(self, ref: str) -> Resource | None:
         """The resource a model means by a link, an id, a name, or part of a name that only one has."""
@@ -635,28 +673,32 @@ class Shelf:
         out, end = [], 0
         for m in wiki_links(text):
             ref, _ = self.index.resolve(m.group(1))
-            by_id = m.group(1).startswith(("people/", "resources/"))
+            by_id = m.group(1).startswith(tuple(f"{folder}/" for folder in FOLDERS.values()))
             shown = _shown(m) or (ref.name if ref and by_id else m.group(1).strip())
             out += [text[end: m.start()], ref.link(shown) if ref else shown]
             end = m.end()
         return "".join(out) + text[end:]
 
-    def mentions(self, slug: str) -> list[tuple[Resource, str]]:
-        """The resources whose notes link to this person, each with the first line that does (as plain text)."""
-        found = []
+    def mentions(self, about: str) -> list[tuple[Resource, str]]:
+        """The resources about a person or an organization (Store.ref): those whose notes link to it, each with the
+        first line that does (as plain text), after an organization's own, each with how it starts."""
+        db, slug = self.store.locate(about)
+        own = [r for r in self.resources if db.kind == "org" and r.org == slug]
+        found = [(r, excerpt(r.body)) for r in own]
         for r in self.resources:
-            link = next((m for m in wiki_links(r.body) if self.index.leads_to(m.group(1), "person", slug)), None)
-            if link:
+            link = next((m for m in wiki_links(r.body) if self.index.leads_to(m.group(1), db.kind, slug)), None)
+            if link and r not in own:
                 after = r.body.find("\n", link.end())
                 line = r.body[r.body.rfind("\n", 0, link.start()) + 1: after if after >= 0 else None]
                 found.append((r, excerpt(line)))
         return found
 
-    def search(self, query: str, limit: int, people: Iterable[str] = ()) -> list[dict[str, str]]:
+    def search(self, query: str, limit: int, about: Iterable[str] = ()) -> list[dict[str, str]]:
         """Where the resources mention words of the query, in your notes and in the files (with the page): those with
-        more of the words first, and your notes before files. With `people`, only the notes that link to one of them."""
+        more of the words first, and your notes before files. With `about` (people, organizations), only the notes
+        about one of them."""
         terms, _ = _query(query)
-        among = {r.slug for slug in people for r, _ in self.mentions(slug)} if people else None
+        among = {r.slug for ref in about for r, _ in self.mentions(ref)} if about else None
         hits = []
         for r in self.resources:
             if among is not None and r.slug not in among:

@@ -13,6 +13,8 @@ const links: NoteLink[] = [
   { target: "Đoàn Minh Khoa", to: { kind: "person", slug: "doan-minh-khoa", name: "Đoàn Minh Khoa" }, ambiguous: false },
   { target: "resources/deep-work", to: { kind: "resource", slug: "deep-work", name: "Deep Work" }, ambiguous: false },
   { target: "C# in Depth", to: { kind: "resource", slug: "My file", name: "C# in Depth" }, ambiguous: false },
+  { target: "Harbor Labs", to: { kind: "org", slug: "harbor-labs", name: "Harbor Labs" }, ambiguous: false },
+  { target: "orgs/harbor-labs", to: { kind: "org", slug: "harbor-labs", name: "Harbor Labs" }, ambiguous: false },
   { target: "Mai Chi", to: null, ambiguous: true },
 ];
 const html = (text: string) =>
@@ -27,6 +29,11 @@ describe("remarkWikiLinks", () => {
     assert.match(out, />Khoa<\/a> &amp; <a href="\/resources\/deep-work"[^>]*>Deep Work<\/a>/);
     assert.match(out, /<em><a href="\/resources\/My%20file"[^>]*>C# in Depth<\/a><\/em>/);
     assert.ok(!out.includes("[["));
+  });
+
+  it("links organizations", () => {
+    const link = /<a href="\/orgs\/harbor-labs" class="wikilink to-org" title="Organization: Harbor Labs">Harbor Labs<\/a>/g;
+    assert.equal(html("[[Harbor Labs]] and [[orgs/harbor-labs]]").match(link)?.length, 2);
   });
 
   it("works in lists and tables, and leaves code and ordinary links alone", () => {
@@ -63,6 +70,7 @@ describe("typing a link", () => {
     assert.equal(linkText(person, ["Mai Chi", "Hà"]), "[[Mai Chi]]");
     assert.equal(linkText(person, ["Mai Chi", "mai  chi"]), "[[people/mai-chi|Mai Chi]]");
     assert.equal(linkText({ kind: "resource", slug: "a", name: "A [b]" }, ["A [b]"]), "[[resources/a|A b]]");
+    assert.equal(linkText({ kind: "org", slug: "mai-chi", name: "Mai Chi" }, ["Mai Chi", "Mai Chi"]), "[[orgs/mai-chi|Mai Chi]]");
   });
 });
 

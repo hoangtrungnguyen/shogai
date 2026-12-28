@@ -1,5 +1,5 @@
 """Feature 1 — Consume Info: route each input to its Gemini analyzer, save one
-source file per input, then merge everything into the person's profile.md."""
+source file per input, then merge everything into the profile.md of the person or the organization."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Iterable
 from urllib.parse import urlparse
 
 from .analyzers import ANALYZERS, AnalysisResult, Analyzer, Item, SubjectContext
@@ -16,10 +17,10 @@ from .config import Settings
 from .gemini import GeminiService, friendly_error
 from .graph import link_people
 from .jobs import Job
-from .properties import extract_from_note, merge_found, properties_from_links
+from .properties import extract_from_note, merge_found, org_properties_from_links, properties_from_links
 from .resources import Resources, unlinked
-from .store import Store
-from .synthesis import Synthesizer, apply_update, synthesize_profile
+from .store import Person, Store
+from .synthesis import SourceDoc, Synthesizer, apply_update, contact_details, synthesize_profile
 
 log = logging.getLogger("shogai")
 
@@ -126,6 +127,8 @@ class IngestRequest:
 
 
 class IngestPipeline:
+    """Consume sources about someone in `store`: a person, or an organization with `store.orgs`."""
+
     def __init__(
         self,
         store: Store,
@@ -155,6 +158,7 @@ class IngestPipeline:
             relationship=person.relationship,
             aliases=person.aliases,
             known=known[:4000],
+            kind=person.kind,
         )
 
     async def run(self, job: Job, req: IngestRequest) -> None:
@@ -211,14 +215,16 @@ class IngestPipeline:
         failed = [{"id": k, "message": v} for k, v in errors.items()]
         # A profile link added for this person fills its property even when Gemini could not open the
         # page: Instagram, and most Facebook and LinkedIn pages, only show it a login screen.
-        from_links = properties_from_links(i.url for i in req.items if i.url)
+        read_links = org_properties_from_links if self.store.kind == "org" else properties_from_links
+        from_links = read_links(i.url for i in req.items if i.url)
         link_filled = self.store.fill_properties(slug, from_links) if from_links else []
         link_changes = ["Filled properties from the links: " + ", ".join(link_filled)] if link_filled else []
         if not ordered:
             if not link_filled:
                 raise RuntimeError("None of the sources could be analyzed. " + " | ".join(errors.values()))
             await job.finish("done", {"type": "done", "result": {
-                "person": slug, "name": ctx.name, "sources": [], "changes": link_changes, "failed": failed,
+                "person": self.store.ref(slug), "name": ctx.name, "sources": [], "changes": link_changes,
+                "failed": failed,
             }})
             return
 
@@ -252,15 +258,7 @@ class IngestPipeline:
             try:
                 update = await self.synthesizer(self.gem, self.settings, person, docs)
                 person = apply_update(self.store, person, update, avatar)
-                # Contact details / priority written in the notes themselves fill empty properties.
-                found: dict = {}
-                names = [person.name, slug, *person.aliases]
-                for result in ordered:
-                    if result.item.text:
-                        merge_found(found, extract_from_note(result.item.text, names))
-                filled = self.store.fill_properties(slug, found) if found else []
-                if filled:
-                    update.changes.append("Filled properties from the notes: " + ", ".join(filled))
+                update.changes += self._fill(person, contact_details(update, docs), [r.item.text for r in ordered])
                 update.changes += self._link_changes(slug)
             except Exception as exc:  # noqa: BLE001
                 raise RuntimeError(
@@ -271,7 +269,7 @@ class IngestPipeline:
         await job.finish("done", {
             "type": "done",
             "result": {
-                "person": slug,
+                "person": self.store.ref(slug),
                 "name": person.name,
                 "sources": [{**r.to_dict(), "item": item_ids[r.id]} for r, _ in docs],
                 "changes": update.changes + link_changes,
@@ -279,12 +277,21 @@ class IngestPipeline:
             },
         })
 
+    def _fill(self, person: Person, found: dict, notes: Iterable[str | None] = ()) -> list[str]:
+        """Contact details written in the sources (and a priority, in the notes about a person) fill the empty
+        properties."""
+        if self.store.kind == "person":
+            for note in filter(None, notes):
+                merge_found(found, extract_from_note(note, [person.name, person.slug, *person.aliases]))
+        filled = self.store.fill_properties(person.slug, found) if found else []
+        return ["Filled properties from the notes: " + ", ".join(filled)] if filled else []
+
     def _link_changes(self, slug: str) -> list[str]:
-        """Link the person to the people their notes and profile name, and to the resources their notes link to
-        (their References section)."""
+        """Link a person to the people their notes and profile name, and anyone to what their notes [[link]] to (the
+        References section)."""
         try:
-            added = link_people(self.store, [slug])["added"].get(slug, [])
-            names = [self.store.get(s).name for s in added] + Resources(self.store).link_notes(slug)
+            added = link_people(self.store, [slug])["added"].get(slug, []) if self.store.kind == "person" else []
+            names = [self.store.get(s).name for s in added] + Resources(self.store).link_notes(self.store, slug)
         except Exception:  # noqa: BLE001 — linking is a bonus; never fail the merge over it
             log.exception("Could not link a profile to what its notes name")  # no name in the log
             return []
@@ -296,7 +303,7 @@ class IngestPipeline:
             person = self.store.get(slug)
             records = self.store.list_sources(slug)
             if not records:
-                raise RuntimeError("This person has no sources yet.")
+                raise RuntimeError(f"This {self.store.noun} has no sources yet.")
             await job.emit({"type": "stage", "stage": "merging",
                             "message": f"Rebuilding {person.name}'s profile from {len(records)} source(s)…"})
             docs = [(r, self.store.get_source(slug, r.id)[1]) for r in records]
@@ -304,9 +311,10 @@ class IngestPipeline:
                 person = self.store.get(slug)
                 update = await self.synthesizer(self.gem, self.settings, person, docs)
                 person = apply_update(self.store, person, update)
-                update.changes += self._link_changes(slug)
+                update.changes += self._fill(person, contact_details(update, docs)) + self._link_changes(slug)
             await job.finish("done", {"type": "done", "result": {
-                "person": slug, "name": person.name, "sources": [], "changes": update.changes, "failed": [],
+                "person": self.store.ref(slug), "name": person.name, "sources": [], "changes": update.changes,
+                "failed": [],
             }})
         except Exception as exc:  # noqa: BLE001
             await job.finish("error", {"type": "error", "message": friendly_error(exc)})

@@ -1,7 +1,8 @@
 /**
- * [[Links]] in a resource's note, or in what you write about a person, as in Obsidian: [[Name]], [[Name|shown text]]
- * or [[Name#Heading]] point at a person or a resource. The backend works out where each one leads
- * (backend/shogai/resources.py); this module turns them into links in the rendered text, and helps to type them.
+ * [[Links]] in a resource's note, or in what you write about a person or an organization, as in Obsidian: [[Name]],
+ * [[Name|shown text]] or [[Name#Heading]] point at a person, an organization or a resource. The backend works out
+ * where each one leads (backend/shogai/resources.py); this module turns them into links in the rendered text, and
+ * helps to type them.
  *
  * Keep this module free of runtime imports: its tests run it in Node (`npm test`).
  */
@@ -9,9 +10,13 @@ import type { LinkTarget, NoteLink } from "./types";
 
 const LINK_RE = /\[\[([^\[\]|\n]+)(?:\|([^\[\]\n]*))?\]\]/g;
 
+/** What ids start with, in links and in the app's addresses. */
+const FOLDERS: Record<LinkTarget["kind"], string> = { person: "people", org: "orgs", resource: "resources" };
+const TITLES: Record<LinkTarget["kind"], string> = { person: "Profile", org: "Organization", resource: "Resource" };
+
 /** Where a link target is in the app. */
 export const targetPath = (to: Pick<LinkTarget, "kind" | "slug">): string =>
-  `/${to.kind === "person" ? "people" : "resources"}/${encodeURIComponent(to.slug)}`;
+  `/${FOLDERS[to.kind]}/${encodeURIComponent(to.slug)}`;
 
 /** A text without the brackets of its [[links]], where it is shown as plain text. */
 export const unlinked = (text: string): string =>
@@ -29,16 +34,16 @@ interface Node {
 }
 
 function linkNode(target: string, shown: string | undefined, link: NoteLink | undefined): Node {
-  const byId = /^(?:people|resources)\//.test(target);
+  const byId = /^(?:people|orgs|resources)\//.test(target);
   const text = shown?.trim() || (byId && link?.to?.name) || target;
   const children = [{ type: "text", value: text }];
   if (link?.to) {
-    const what = link.to.kind === "person" ? "Profile" : "Resource";
-    const hProperties = { className: ["wikilink", `to-${link.to.kind}`], title: `${what}: ${link.to.name}` };
+    const title = `${TITLES[link.to.kind]}: ${link.to.name}`;
+    const hProperties = { className: ["wikilink", `to-${link.to.kind}`], title };
     return { type: "link", url: targetPath(link.to), data: { hProperties }, children };
   }
   if (link?.ambiguous) {
-    const title = `More than one person or resource is called “${target}”. Edit the note and pick one from the list.`;
+    const title = `More than one person, organization or resource is called “${target}”. Edit the note and pick one from the list.`;
     const data = { hName: "span", hProperties: { className: ["wikilink", "missing"], title } };
     return { type: "emphasis", data, children }; // hName makes it a plain <span>
   }
@@ -89,11 +94,11 @@ export function openLink(text: string, caret: number): { start: number; query: s
 
 const same = (name: string) => name.normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
 
-/** The link to write for a person or a resource: its name, or its id when something else has that name too. */
+/** The link to write for a target: its name, or its id when something else has that name too. */
 export function linkText(to: LinkTarget, names: string[]): string {
   const taken = names.filter((n) => same(n) === same(to.name)).length > 1;
   if (!taken && !/[[\]|]/.test(to.name)) return `[[${to.name}]]`;
-  return `[[${to.kind === "person" ? "people" : "resources"}/${to.slug}|${to.name.replace(/[[\]|\s]+/g, " ").trim()}]]`;
+  return `[[${FOLDERS[to.kind]}/${to.slug}|${to.name.replace(/[[\]|\s]+/g, " ").trim()}]]`;
 }
 
 /** The name a file gives its resource: `name` or `title` in a Markdown file's frontmatter, or the file name. */

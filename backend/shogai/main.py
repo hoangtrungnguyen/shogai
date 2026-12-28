@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import heic, model_choices, privacy, usage
+from . import model_choices, privacy, usage
 from .local_runner import LocalRunner, RunnerError
 from .model_download import DownloadError
 from .advisor import Advisor
@@ -39,8 +39,8 @@ from .graph import build_graph, link_people
 from .ingest import IngestError, IngestPipeline, IngestRequest, detect_kind, link_kind
 from .jobs import JobManager
 from .keychain import AppKeys, KeychainError
-from .observations import ObservationItem, corrected_on, parse_observations
 from .library import Library
+from .orgs import Orgs, org_router
 from .properties import migrate_properties
 from .public import (
     REQUEST_STATUSES,
@@ -56,18 +56,13 @@ from .public_ask import PublicAsk
 from .relay import Relay, RelayError
 from .resources import Resources
 from .store import InvalidValue, NotFound, Person, Store, StoreError, atomic_write, now_iso, safe_filename, slugify
+from .subjects import SSE_HEADERS, ChatMessage, sse, subject_router
 from .synthesis import Synthesizer
 from .updates import UpdateError, Updates
 from .updates_ubuntu import updates_for
 
-SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"}
 MAX_TEXT_FILE_BYTES = 8 * 1024 * 1024
 PUBLIC_PROFILE_OFF = "The public profile is off (SHOGAI_PUBLIC_PROFILE=off)."
-
-
-def sse(data: dict[str, Any], event_id: int | None = None) -> str:
-    head = f"id: {event_id}\n" if event_id is not None and event_id >= 0 else ""
-    return f"{head}data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 class PersonCreate(BaseModel):
@@ -75,10 +70,6 @@ class PersonCreate(BaseModel):
     relationship: str = ""
     aliases: list[str] = []
     tags: list[str] = []
-
-
-class RawUpdate(BaseModel):
-    markdown: str
 
 
 class PropertiesPatch(BaseModel):
@@ -95,11 +86,6 @@ class PropertiesPatch(BaseModel):
     related_webs: list[str] | None = None
 
 
-class AliasesUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    aliases: list[str]  # the whole list: [] removes them all
-
-
 class FollowUpCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Literal["check-in", "promise"]  # a check-in you schedule, or a promise to keep
@@ -113,11 +99,6 @@ class FollowUpCreate(BaseModel):
 class FollowUpPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     done: bool
-
-
-class ChatMessage(BaseModel):
-    role: str
-    content: str
 
 
 class ChatRequest(BaseModel):
@@ -137,24 +118,16 @@ class GeminiKeyBody(BaseModel):
     key: str = Field(max_length=1000)
 
 
-class ReviewRequest(BaseModel):
-    messages: list[ChatMessage]
-    sources: list[str] = []  # the source ids under review (those a consume just added)
-
-
 class IntentionWrite(BaseModel):
     markdown: str = Field(max_length=100_000)
-
-
-class ObservationsWrite(BaseModel):
-    observations: list[ObservationItem] = Field(max_length=300)
 
 
 class ResourceWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(max_length=1000)
     url: str = Field(default="", max_length=4000)
-    markdown: str = Field(default="", max_length=1_000_000)  # the note; [[Name]] links to a resource or a person
+    markdown: str = Field(default="", max_length=1_000_000)  # the note, with its [[links]]
+    org: str | None = Field(default=None, max_length=100)  # the organization it belongs to; "" is none
 
 
 class PublicFileWrite(BaseModel):
@@ -251,9 +224,12 @@ def create_app(
     usage.on_record(settings.usage_log_path, feedback.count_model_call)
     jobs = JobManager(on_finish=feedback.count_job)
     updates = updates or updates_for(settings)  # the app's own updates (updates.py, updates_ubuntu.py)
-    pipeline = IngestPipeline(store, gem, settings, analyzers=analyzers, synthesizer=synthesizer)
+    orgs = Orgs(store)
+    # One of each for the people, one for the organizations.
+    pipelines = {db.kind: IngestPipeline(db, gem, settings, analyzers=analyzers, synthesizer=synthesizer)
+                 for db in (store, store.orgs)}
+    correctors = {db.kind: Corrector(db, gem, settings) for db in (store, store.orgs)}
     advisor = Advisor(store, gem, settings)
-    corrector = Corrector(store, gem, settings)
     library = Library(store, gem, settings)
     resources = Resources(store)
     tmp_root = settings.data_dir / ".tmp"
@@ -266,7 +242,7 @@ def create_app(
         return {**person.to_dict(), "links": resources.links(f"{person.body}\n{person.intention}")}
 
     def circle() -> dict[str, Any]:
-        return build_graph(store, [r.name for r in resources.list()])
+        return build_graph(store, [named.name for named in (*resources.list(), *store.orgs.list_orgs())])
 
     def relay_url() -> str | None:
         return relay.state.share_url if relay.state.connected else None
@@ -613,22 +589,9 @@ def create_app(
     async def create_person(body: PersonCreate):
         return person_view(store.create(body.name, body.relationship, body.aliases, body.tags))
 
-    @app.get("/api/people/{slug}")
-    def get_person(slug: str):
-        return person_view(store.get(slug))
-
-    @app.put("/api/people/{slug}")
-    async def update_person(slug: str, body: RawUpdate):
-        return person_view(store.write_raw(slug, body.markdown))
-
     @app.patch("/api/people/{slug}/properties")
     async def update_properties(slug: str, body: PropertiesPatch):
         return person_view(store.update_properties(slug, body.model_dump(exclude_unset=True)))
-
-    @app.put("/api/people/{slug}/aliases")
-    async def set_aliases(slug: str, body: AliasesUpdate):
-        """Replace the nicknames; they are tidied, and the person's own name is left out."""
-        return person_view(store.set_aliases(slug, body.aliases))
 
     @app.put("/api/people/{slug}/intention")
     def put_intention(slug: str, body: IntentionWrite):
@@ -651,76 +614,12 @@ def create_app(
     def delete_follow_up(slug: str, item_id: str):
         return person_view(store.delete_follow_up(slug, item_id))
 
-    @app.delete("/api/people/{slug}")
-    async def delete_person(slug: str):
-        trash = store.delete(slug)
-        return {"deleted": slug, "moved_to": str(trash)}
+    app.include_router(subject_router(pipelines["person"], correctors["person"], resources, jobs, person_view,
+                                      require_gemini))
 
-    @app.post("/api/people/{slug}/rebuild", status_code=202)
-    async def rebuild_person(slug: str):
-        require_gemini("synthesize")
-        person = store.get(slug)
-        job = jobs.create("rebuild", slug, person.name, f"Rebuild {person.name}'s profile")
-        job.task = asyncio.create_task(pipeline.rebuild(job, slug))
-        return job.snapshot()
-
-    @app.get("/api/people/{slug}/sources")
-    async def list_sources(slug: str):
-        return [r.to_dict() for r in store.list_sources(slug)]
-
-    @app.get("/api/people/{slug}/sources/{source_id}")
-    def get_source(slug: str, source_id: str):
-        record, markdown = store.get_source(slug, source_id)
-        return {**record.to_dict(), "markdown": markdown, "links": resources.links(markdown)}
-
-    @app.get("/api/people/{slug}/sources/{source_id}/observations")
-    async def get_observations(slug: str, source_id: str):
-        record, markdown = store.get_source(slug, source_id)
-        return {
-            "source": record.to_dict(),
-            "observations": [o.model_dump() for o in parse_observations(markdown)],
-            "corrected": corrected_on(markdown),
-        }
-
-    @app.put("/api/people/{slug}/sources/{source_id}/observations")
-    def put_observations(slug: str, source_id: str, body: ObservationsWrite):
-        """Replace the observations of a source note with the user's corrected list (undoable)."""
-        change = corrector.set_observations(slug, source_id, body.observations)
-        record, markdown = store.get_source(slug, source_id)
-        return {
-            "source": record.to_dict(),
-            "observations": [o.model_dump() for o in parse_observations(markdown)],
-            "corrected": corrected_on(markdown),
-            "change": change.to_event()["change"] if change else None,
-        }
-
-    @app.delete("/api/people/{slug}/sources/{source_id}")
-    async def delete_source(slug: str, source_id: str):
-        record, _ = store.get_source(slug, source_id)
-        store.trash_source(slug, record.id)
-        return {"deleted": record.id}
-
-    @app.get("/api/people/{slug}/media")
-    async def list_media(slug: str):
-        return store.list_media(slug)
-
-    @app.get("/api/people/{slug}/media/{name}")
-    async def get_media(slug: str, name: str, preview: bool = False):
-        """The stored original. With ?preview=1, a HEIC / HEIF photo comes as PNG, which every browser shows."""
-        path = store.media_file(slug, name)
-        if preview and heic.is_heic(path.name):
-            try:
-                png = await heic.preview(path, settings.data_dir / ".cache" / "previews" / slug, settings)
-                return FileResponse(png, media_type="image/png")
-            except heic.HeicError as exc:
-                logging.getLogger("shogai").warning("No PNG preview for a HEIC photo: %s", exc)
-        return FileResponse(path)
-
-    @app.delete("/api/people/{slug}/media/{name}")
-    def delete_media(slug: str, name: str):
-        """Move a stored original and the source notes made from it to data/.trash."""
-        result = store.trash_media(slug, name)
-        return {k: v for k, v in result.items() if k != "trashed"}
+    # ---------------------------------------------------------- organizations
+    app.include_router(org_router(orgs))
+    app.include_router(subject_router(pipelines["org"], correctors["org"], resources, jobs, orgs.view, require_gemini))
 
     # ----------------------------------------------------------------- search
     @app.get("/api/search")
@@ -731,7 +630,7 @@ def create_app(
     # ----------------------------------------------------------------- ingest
     @app.post("/api/ingest", status_code=202)
     async def ingest(
-        person: str = Form(...),
+        person: str = Form(...),  # their id, or orgs/<id> for an organization
         thoughts: str = Form(""),
         thoughts_note: str = Form(""),
         links: str = Form("[]"),
@@ -739,7 +638,8 @@ def create_app(
         files: list[UploadFile] = File(default=[]),
     ):
         require_gemini("text", "image", "synthesize")
-        target = store.get(person)
+        db, person = store.locate(person)
+        target = db.get(person)
         try:
             manifest_list = json.loads(manifest or "[]")
             link_list = json.loads(links or "[]")
@@ -780,14 +680,14 @@ def create_app(
             item = Item(id=next_id(), kind="text", label="Personal thoughts", text=thoughts.strip(),
                         note=thoughts_note.strip())
             if settings.keep_media:  # keep the raw note too, so later scans (e.g. the library) can read it
-                dest = store.new_media_path(target.slug, "thoughts.md")
+                dest = db.new_media_path(target.slug, "thoughts.md")
                 atomic_write(dest, thoughts.strip() + "\n")
                 item.media, item.original = f"media/{dest.name}", "thoughts.md"
             items.append(item)
         for upload, fk, note, recorded in kinds:
             name = upload.filename or "upload"
             if settings.keep_media:
-                dest = store.new_media_path(target.slug, name)
+                dest = db.new_media_path(target.slug, name)
                 media_rel = f"media/{dest.name}"
             else:
                 tmp_root.mkdir(parents=True, exist_ok=True)
@@ -804,8 +704,9 @@ def create_app(
         for url, kind, note in parsed_links:
             items.append(Item(id=next_id(), kind=kind, label=url, url=url, note=note))
 
-        job = jobs.create("ingest", target.slug, target.name, f"Consume {len(items)} source(s) for {target.name}")
-        job.task = asyncio.create_task(pipeline.run(job, IngestRequest(slug=target.slug, items=items, cleanup=cleanup)))
+        job = jobs.create("ingest", db.ref(target.slug), target.name, f"Consume {len(items)} source(s) for {target.name}")
+        job.task = asyncio.create_task(
+            pipelines[db.kind].run(job, IngestRequest(slug=target.slug, items=items, cleanup=cleanup)))
         return job.snapshot()
 
     # ------------------------------------------------------------------ graph
@@ -827,7 +728,7 @@ def create_app(
 
     @app.post("/api/resources", status_code=201)
     def create_resource(body: ResourceWrite):
-        return resources.view(resources.create(body.name, body.url, body.markdown))
+        return resources.view(resources.create(body.name, body.url, body.markdown, body.org))
 
     @app.get("/api/resources/{slug}")
     def get_resource(slug: str):
@@ -837,7 +738,7 @@ def create_app(
     @app.put("/api/resources/{slug}")
     def update_resource(slug: str, body: ResourceWrite):
         """Save a resource. A new name is also put in the [[links]] of the notes that link to it."""
-        return resources.view(resources.update(slug, body.name, body.url, body.markdown))
+        return resources.view(resources.update(slug, body.name, body.url, body.markdown, body.org))
 
     @app.get("/api/resources/{slug}/file")
     def get_resource_file(slug: str):
@@ -923,25 +824,11 @@ def create_app(
         return StreamingResponse(stream(), media_type="text/event-stream", headers=SSE_HEADERS)
 
     # ------------------------------------------------------------ review chat
-    @app.post("/api/people/{slug}/review")
-    async def review_chat(slug: str, body: ReviewRequest):
-        require_gemini("review")
-        store.get(slug)
-        messages = [m.model_dump() for m in body.messages]
-
-        async def stream():
-            try:
-                async for event in corrector.chat(slug, messages, body.sources):
-                    yield sse(event)
-            except Exception as exc:  # noqa: BLE001
-                yield sse({"type": "error", "message": friendly_error(exc)})
-
-        return StreamingResponse(stream(), media_type="text/event-stream", headers=SSE_HEADERS)
-
     @app.post("/api/corrections/{change_id}/undo")
     def undo_correction(change_id: str):
-        change = corrector.undo(change_id)
-        return change.to_event()["change"]
+        """Undo an edit of the review chat, or of an observation, about a person or an organization."""
+        kind = next((kind for kind, c in correctors.items() if c.knows(change_id)), "person")
+        return correctors[kind].undo(change_id).to_event()["change"]
 
     # ---------------------------------------------------- about me (public)
     def public_profile_on() -> None:

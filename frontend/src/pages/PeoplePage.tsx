@@ -1,14 +1,16 @@
 import { useMemo, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { Avatar } from "../components/Avatar";
 import { Highlight } from "../components/Highlight";
 import { Icon } from "../components/Icon";
+import { PeopleTabs } from "../components/PeopleTabs";
 import { describeDue, KIND_LABEL, todayIso } from "../followUp";
 import { buildIndex, searchPeople } from "../search";
 import { usePeople } from "../state";
 import type { PersonSummary } from "../types";
 import { DEFAULT_PRIORITY, timeAgo } from "../util";
+import { OrgList } from "./OrgList";
 
 function NewPersonForm({ onClose }: { onClose: () => void }) {
   const { refresh } = usePeople();
@@ -79,7 +81,13 @@ function NextFollowUp({ person, today }: { person: PersonSummary; today: string 
   );
 }
 
+/** /: the people in your circle, or with ?tab=orgs the organizations. */
 export function PeoplePage() {
+  const [params] = useSearchParams();
+  return params.get("tab") === "orgs" ? <OrgList /> : <PeopleList />;
+}
+
+function PeopleList() {
   const { people, loading, error } = usePeople();
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState("");
@@ -155,11 +163,15 @@ export function PeoplePage() {
               />
             </label>
           )}
+          <Link className="btn" to="/?tab=orgs&new=">
+            <Icon name="org" size={16} /> Add organization
+          </Link>
           <button className="btn primary" onClick={() => setAdding(true)}>
             <Icon name="plus" size={16} /> Add person
           </button>
         </div>
       </header>
+      <PeopleTabs active="people" />
 
       {people.length > 0 && (
         <div className="people-tools">
@@ -184,7 +196,7 @@ export function PeoplePage() {
       )}
 
       {adding && <NewPersonForm onClose={() => setAdding(false)} />}
-      {error && <div className="banner error">Could not load your people: {error}</div>}
+      {error && <div className="banner error">Could not load your circle: {error}</div>}
 
       {!loading && !people.length && !adding && (
         <div className="empty-state">

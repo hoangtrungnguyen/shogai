@@ -5,7 +5,8 @@ import { Icon } from "../components/Icon";
 import { ResourceForm } from "../components/ResourceForm";
 import { ResourceTabs } from "../components/ResourceTabs";
 import { foldWords } from "../search";
-import type { ResourceSummary } from "../types";
+import { usePeople } from "../state";
+import type { OrgSummary, ResourceSummary } from "../types";
 import { timeAgo } from "../util";
 import { targetPath } from "../wikiLinks";
 import { LibraryPage } from "./LibraryPage";
@@ -21,7 +22,8 @@ export function siteOf(url: string): string {
   }
 }
 
-function ResourceCard({ resource }: { resource: ResourceSummary }) {
+/** `org`: the organization it belongs to, where that isn't plain. */
+export function ResourceCard({ resource, org }: { resource: ResourceSummary; org?: OrgSummary }) {
   const path = targetPath({ kind: "resource", slug: resource.slug });
   return (
     <article className="card resource">
@@ -34,6 +36,11 @@ function ResourceCard({ resource }: { resource: ResourceSummary }) {
         </h3>
         {resource.excerpt && <p className="my-resource-excerpt">{resource.excerpt}</p>}
         <p className="muted small my-resource-meta">
+          {org && (
+            <Link to={targetPath({ kind: "org", slug: org.slug })}>
+              <Icon name="org" size={12} /> {org.name}
+            </Link>
+          )}
           {resource.url && (
             <a href={resource.url} target="_blank" rel="noreferrer noopener">
               <Icon name="open" size={12} /> {siteOf(resource.url)}
@@ -57,6 +64,8 @@ function MyResources() {
   const [resources, setResources] = useState<ResourceSummary[]>();
   const [error, setError] = useState<string>();
   const [query, setQuery] = useState("");
+  const { orgs } = usePeople();
+  const orgOf = (r: ResourceSummary) => orgs.find((org) => org.slug === r.org);
   const newName = params.get("new"); // "" from the button, a name from a [[link]] to something not added yet
   const adding = newName !== null;
 
@@ -66,7 +75,7 @@ function MyResources() {
 
   const words = foldWords(query);
   const shown = (resources ?? []).filter((r) => {
-    const text = foldWords(`${r.name} ${r.url ?? ""} ${r.file?.name ?? ""} ${r.excerpt}`);
+    const text = foldWords(`${r.name} ${orgOf(r)?.name ?? ""} ${r.url ?? ""} ${r.file?.name ?? ""} ${r.excerpt}`);
     return words.every((w) => text.some((t) => t.startsWith(w)));
   });
   const add = () => setParams({ new: "" });
@@ -124,7 +133,7 @@ function MyResources() {
           </div>
           <div className="resources">
             {shown.map((r) => (
-              <ResourceCard key={r.slug} resource={r} />
+              <ResourceCard key={r.slug} resource={r} org={orgOf(r)} />
             ))}
           </div>
           {!shown.length && <p className="muted center pad">Nothing matches this filter.</p>}

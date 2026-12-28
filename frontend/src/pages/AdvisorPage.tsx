@@ -6,6 +6,7 @@ import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { PersonPicker } from "../components/PersonPicker";
 import { usePeople } from "../state";
+import { isOrg, subjectPath } from "../subjects";
 import type { ChatMessage, Conversation } from "../types";
 import { timeAgo, uid } from "../util";
 
@@ -25,7 +26,7 @@ function loadConversations(): Conversation[] {
 export function AdvisorPage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const { people } = usePeople();
+  const { everyone: people } = usePeople(); // the organizations too: the focus has refs (subjects.ts)
   const [conversations, setConversations] = useState<Conversation[]>(loadConversations);
   const [activeId, setActiveId] = useState<string>(() => uid());
   const [focus, setFocus] = useState<string[]>(() => params.getAll("focus"));
@@ -79,7 +80,16 @@ export function AdvisorPage() {
   );
 
   const suggestions = useMemo(() => {
-    const first = focusPeople[0]?.name ?? people[0]?.name;
+    const about = focusPeople[0] ?? people[0];
+    const first = about?.name;
+    if (about && isOrg(about.slug)) {
+      return [
+        `Who do I know at ${first}, and what do they do there?`,
+        `Summarize what I know about ${first} — and what I don't know yet.`,
+        `Prepare me for a meeting with ${first}.`,
+        `What do my notes and documents say about how ${first} works?`,
+      ];
+    }
     const general = ["Who in my circle should I reach out to this week, and why?"];
     if (!first) return general;
     const short = first.split(/\s+/)[0];
@@ -163,7 +173,7 @@ export function AdvisorPage() {
 
   const onCite = useCallback(
     (id: string) => {
-      if (focus.length === 1) navigate(`/people/${encodeURIComponent(focus[0])}?tab=sources&source=${id}`);
+      if (focus.length === 1) navigate(`${subjectPath(focus[0])}?tab=sources&source=${id}`);
     },
     [focus, navigate],
   );
@@ -175,7 +185,10 @@ export function AdvisorPage() {
       <header className="advisor-head">
         <div>
           <h1>Advisor</h1>
-          <p className="sub">Ask anything about the people in your circle. Answers are grounded in their profiles and in your resources.</p>
+          <p className="sub">
+            Ask anything about the people and organizations around you. Answers are grounded in their profiles and in your
+            resources.
+          </p>
         </div>
         <div className="head-actions">
           <div className="popover-wrap">
@@ -223,7 +236,8 @@ export function AdvisorPage() {
           <PersonPicker
             onChange={(slug) => setFocus((f) => (f.includes(slug) ? f : [...f, slug]))}
             exclude={focus}
-            label="Add a person to the focus"
+            orgs
+            label="Add a person or an organization to the focus"
             placeholder="person"
           />
         )}

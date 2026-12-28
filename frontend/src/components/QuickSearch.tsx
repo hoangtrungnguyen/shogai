@@ -6,6 +6,7 @@ import { IS_MAC } from "../platform";
 import { recentPeople, rememberPerson } from "../recent";
 import { buildIndex, fold, foldWords, searchPeople, type PersonHit } from "../search";
 import { usePeople } from "../state";
+import { subjectPath } from "../subjects";
 import type { NoteHit } from "../types";
 import { Icon } from "./Icon";
 import { NoteResult } from "./NoteResult";
@@ -28,12 +29,12 @@ const composing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode =
 type Option = { kind: "person"; hit: PersonHit } | { kind: "note"; hit: NoteHit };
 
 /**
- * Find someone in your circle from anywhere: ⌘K (Ctrl+K) or the sidebar button opens it. Type part of a
- * name or nickname (accents optional): people show up at once, the notes that mention it below them.
- * Enter opens the profile or the note, ⌘Enter adds info about the person.
+ * Find someone in your circle, or an organization, from anywhere: ⌘K (Ctrl+K) or the sidebar button opens it. Type
+ * part of a name or nickname (accents optional): they show up at once, the notes that mention it below them.
+ * Enter opens the profile or the note, ⌘Enter adds info about them.
  */
 export function QuickSearch() {
-  const { people } = usePeople();
+  const { everyone: people } = usePeople();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -146,14 +147,13 @@ export function QuickSearch() {
 
   function go(option: Option | undefined, addInfo: boolean) {
     if (!option) return;
-    const slug = option.kind === "person" ? option.hit.person.slug : option.hit.person;
-    const path = encodeURIComponent(slug);
-    rememberPerson(slug);
+    const ref = option.kind === "person" ? option.hit.person.slug : option.hit.person;
+    rememberPerson(ref);
     hide();
-    if (addInfo) navigate(`/consume?person=${path}`);
+    if (addInfo) navigate(`/consume?person=${encodeURIComponent(ref)}`);
     else if (option.kind === "note" && option.hit.source_id)
-      navigate(`/people/${path}?${new URLSearchParams({ tab: "sources", source: option.hit.source_id })}`);
-    else navigate(`/people/${path}`);
+      navigate(`${subjectPath(ref)}?${new URLSearchParams({ tab: "sources", source: option.hit.source_id })}`);
+    else navigate(subjectPath(ref));
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
@@ -174,7 +174,7 @@ export function QuickSearch() {
   function emptyText(): string {
     if (!typed)
       return people.length
-        ? "Type a name or nickname. People you open show up here."
+        ? "Type a name or nickname. The people and organizations you open show up here."
         : "Your circle is empty: add someone on the People page.";
     const q = `“${noteQuery}”`;
     if (!searchesNotes)

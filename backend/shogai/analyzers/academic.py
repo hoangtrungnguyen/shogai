@@ -7,7 +7,7 @@ from google.genai import types
 
 from ..config import Settings
 from ..gemini import GeminiError, GeminiService, friendly_error, search_queries, web_sources
-from ..prompts import ACADEMIC_TASK, ANALYZER_SYSTEM, FACT_CHECK_SYSTEM, FACT_CHECK_TASK
+from ..prompts import ACADEMIC_TASK, FACT_CHECK_SYSTEM, FACT_CHECK_TASK
 from ..schemas import AcademicExtraction, FactCheck
 from .base import AnalysisResult, Item, StatusFn, SubjectContext, render_source_markdown
 
@@ -42,9 +42,9 @@ async def analyze_academic(
         paper, resp = await gem.generate_structured(
             model=settings.model_analyze,
             contents=contents,
-            schema=AcademicExtraction,
+            schema=ctx.schema(AcademicExtraction),
             task="academic",
-            system=ANALYZER_SYSTEM.format(language=settings.language),
+            system=ctx.system(settings),
             tools=tools,
             thinking=settings.analyze_thinking,
         )

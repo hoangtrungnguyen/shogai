@@ -7,6 +7,7 @@ Layout (one folder per person)::
         sources/sNNN-*.md   # one analysis per ingested source (image, note, video, paper)
         media/              # original uploads (optional, SHOGAI_KEEP_MEDIA)
         history/            # previous versions of profile.md
+    data/orgs/<slug>/       # an organization: the same, and members.md, who is part of it (OrgStore)
     data/.trash/            # deleted people are moved here, never hard-deleted
 
 Everything is plain Markdown, so the folder can also be opened in Obsidian,
@@ -27,7 +28,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, ClassVar, Iterable
 from urllib.parse import unquote
 
 import yaml
@@ -44,11 +45,14 @@ from .followups import (
     sort_follow_ups,
     task_line,
 )
-from .properties import PROPERTY_KEYS, apply_defaults, coerce, coerce_properties, default_properties, is_empty
+from .members import MAX_MEMBERS, MEMBERS_FILE, Member, parse_members, write_members
+from .properties import (ORG_PROPERTY_KEYS, PROPERTY_KEYS, apply_defaults, coerce, coerce_properties,
+                         default_properties, is_empty)
 
 PROFILE_FILE = "profile.md"
 SOURCES_DIR = "sources"
 MEDIA_DIR = "media"
+ORGS_DIR = "orgs"
 HISTORY_DIR = "history"
 HISTORY_KEEP = 20
 INTENTION_FILE = "intention.md"  # the user's own intention for the relationship; no AI model rewrites it
@@ -58,8 +62,7 @@ MAX_ALIAS_LENGTH = 80  # characters; also keeps `aliases: [...]` on one line (se
 SOURCE_LOG_HEADING = "## Source Log"
 REFERENCES_HEADING = "## References"
 EMPTY_PROFILE_NOTE = "> _Nothing recorded yet."  # how the placeholder of a new, empty profile starts
-FRONTMATTER_ORDER = ["name", "relationship", *PROPERTY_KEYS, "aliases", "tags", "summary", "avatar",
-                     "created", "updated", "sources"]
+KEPT_EMPTY = {*PROPERTY_KEYS, *ORG_PROPERTY_KEYS}  # shown in the frontmatter without a value, to fill in by hand
 
 KIND_ICONS = {
     "image": "🖼",
@@ -201,7 +204,7 @@ _FrontmatterDumper.add_representer(type(None), lambda d, _v: d.represent_scalar(
 
 
 def join_frontmatter(meta: dict[str, Any], body: str) -> str:
-    clean = {k: v for k, v in meta.items() if v is not None or k in PROPERTY_KEYS}
+    clean = {k: v for k, v in meta.items() if v is not None or k in KEPT_EMPTY}
     front = yaml.dump(
         clean, Dumper=_FrontmatterDumper, allow_unicode=True, sort_keys=False,
         default_flow_style=False, width=10_000,
@@ -209,10 +212,12 @@ def join_frontmatter(meta: dict[str, Any], body: str) -> str:
     return f"---\n{front}\n---\n\n{(body or '').strip()}\n"
 
 
-def order_profile_meta(meta: dict[str, Any]) -> dict[str, Any]:
+def order_profile_meta(meta: dict[str, Any], properties: Iterable[str] = PROPERTY_KEYS) -> dict[str, Any]:
     """Canonical key order for profile frontmatter; every property key is present."""
-    apply_defaults(meta)
-    ordered ={k: meta[k] for k in FRONTMATTER_ORDER if k in meta}
+    apply_defaults(meta, properties)
+    order = ["name", "relationship", *properties, "aliases", "tags", "summary", "avatar", "created", "updated",
+             "sources"]
+    ordered = {k: meta[k] for k in order if k in meta}
     ordered.update({k: v for k, v in meta.items() if k not in ordered})
     return ordered
 
@@ -263,7 +268,7 @@ def reference_targets(section: str | None) -> list[str]:
     Links to a profile (``../slug/profile.md``, ``/people/slug``, ``[[slug/profile]]``) give the
     slug; wiki links (``[[Name]]``) and plain bullets (``- Name — note``) give the name, which the
     graph resolves against people's names and aliases. Links to web pages and to a resource
-    (``[[resources/id]]``) are ignored.
+    (``[[resources/id]]``) or an organization (``[[orgs/id]]``) are ignored.
     """
     out: list[str] = []
     for line in (section or "").splitlines():
@@ -280,7 +285,7 @@ def reference_targets(section: str | None) -> list[str]:
         for m in _REF_WIKI_RE.finditer(line):
             linked = True
             parts = [x.strip() for x in m.group(1).strip().removesuffix(".md").split("/") if x.strip()]
-            if parts and parts[-2:-1] != ["resources"]:
+            if parts and parts[-2:-1] not in (["resources"], ["orgs"]):
                 out.append(parts[-2] if len(parts) > 1 and parts[-1].lower() == "profile" else parts[-1])
         if not linked:
             bullet = _REF_BULLET_RE.match(line)
@@ -376,6 +381,7 @@ class SourceRecord:
 
 @dataclass
 class Person:
+    kind: ClassVar[str] = "person"
     slug: str
     name: str
     relationship: str = ""
@@ -393,6 +399,11 @@ class Person:
     intention_updated: str = ""
     body: str = ""
     raw: str = ""
+
+    @property
+    def ref(self) -> str:
+        """What it goes by where a person or an organization can be meant (Store.ref)."""
+        return self.slug
 
     def to_summary(self) -> dict[str, Any]:
         return {
@@ -417,15 +428,58 @@ class Person:
                 "body": self.body, "raw": self.raw}
 
 
+@dataclass
+class Org(Person):
+    """An organization: a company, a school, a club… ``relationship`` is what it is to the user ("my employer")."""
+
+    kind: ClassVar[str] = "org"
+    members: list[Member] = field(default_factory=list)  # members.md
+
+    @property
+    def ref(self) -> str:
+        return f"{ORGS_DIR}/{self.slug}"
+
+    def to_summary(self) -> dict[str, Any]:
+        summary = super().to_summary()
+        del summary["open_follow_ups"], summary["next_follow_up"]
+        return {**summary, "ref": self.ref}
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**self.to_summary(), "body": self.body, "raw": self.raw}
+
+
 class Store:
+    """The people. `orgs` keeps the organizations the same way, in a folder of their own."""
+
+    kind = "person"
+    noun = "person"
+    folder = "people"
+    property_keys: ClassVar[list[str]] = PROPERTY_KEYS
+
     def __init__(self, root: Path):
         self.root = Path(root)
-        self.people_dir = self.root / "people"
+        self.people_dir = self.root / self.folder
         self.trash_dir = self.root / ".trash"
-        self.people_dir.mkdir(parents=True, exist_ok=True)
+        self.previews_dir = self.root / ".cache" / "previews"  # PNGs of HEIC photos, by slug
         self._global_lock = threading.RLock()
         self._locks: dict[str, threading.RLock] = {}
         self._notes = _NotesIndex(self)
+        self._pair()
+
+    def _pair(self) -> None:
+        self.people_dir.mkdir(parents=True, exist_ok=True)
+        self.main: Store = self
+        self.orgs = OrgStore(self)
+
+    # Where a person or an organization can be meant (jobs, search hits, the advisor's focus), a person goes by their
+    # slug and an organization by orgs/<slug>, as in [[links]].
+    def ref(self, slug: str) -> str:
+        return slug if self.kind == "person" else f"{self.folder}/{slug}"
+
+    def locate(self, ref: str) -> tuple[Store, str]:
+        """The store and the slug behind a ref (people/<slug> and a link's /orgs/<slug> will do too)."""
+        folder, _, slug = (ref or "").strip().strip("/").rpartition("/")
+        return (self.orgs, slug) if folder == ORGS_DIR else (self.main, slug if folder == "people" else ref)
 
     # ------------------------------------------------------------------ paths
     def lock(self, slug: str) -> threading.RLock:
@@ -447,13 +501,13 @@ class Store:
     def _require(self, slug: str) -> Path:
         path = self.profile_path(slug)
         if not path.is_file():
-            raise NotFound(f"No person with id {slug!r}")
+            raise NotFound(f"No {self.noun} with id {slug!r}")
         return path
 
     # ----------------------------------------------------------------- people
     def list_people(self) -> list[Person]:
         people: list[Person] = []
-        for child in sorted(self.people_dir.iterdir()):
+        for child in sorted(self.people_dir.iterdir()) if self.people_dir.is_dir() else []:
             if child.is_dir() and (child / PROFILE_FILE).is_file() and _SLUG_RE.match(child.name):
                 try:
                     people.append(self.get(child.name))
@@ -479,7 +533,7 @@ class Store:
             created=str(meta.get("created") or ""),
             updated=str(meta.get("updated") or ""),
             source_count=len(self._source_files(slug)),
-            properties=coerce_properties(meta),
+            properties=coerce_properties(meta, self.property_keys),
             references=reference_targets(split_references(body)[1]),
             follow_ups=self.list_follow_ups(slug),
             intention=intention,
@@ -499,7 +553,7 @@ class Store:
         if not name:
             raise StoreError("Name is required")
         with self._global_lock:
-            base = slugify(name) or "person"
+            base = slugify(name) or self.noun
             slug, i = base, 2
             while (self.people_dir / slug).exists():
                 slug = f"{base}-{i}"
@@ -512,7 +566,7 @@ class Store:
                 "relationship": (relationship or "").strip(),
                 "aliases": _dedupe(aliases or []),
                 "tags": _dedupe(tags or []),
-                **default_properties(),
+                **default_properties(self.property_keys),
                 "summary": "",
                 "avatar": None,
                 "created": stamp,
@@ -523,8 +577,8 @@ class Store:
                 f"# {name}\n\n{EMPTY_PROFILE_NOTE} Feed Shōgai photos, personal notes, videos "
                 f"or papers about {name} to build this profile._"
             )
-            atomic_write(pdir / PROFILE_FILE,
-                         join_frontmatter(order_profile_meta(meta), body + "\n\n" + self._render_source_log(slug)))
+            atomic_write(pdir / PROFILE_FILE, join_frontmatter(
+                order_profile_meta(meta, self.property_keys), body + "\n\n" + self._render_source_log(slug)))
         return self.get(slug)
 
     def save_profile(
@@ -553,7 +607,7 @@ class Store:
                 # A new body without a References section (e.g. from the synthesizer) keeps the links.
                 rest, references = new_rest, references if new_references is None else new_references
             new_body = place_references(rest, references)
-            atomic_write(path, join_frontmatter(order_profile_meta(meta),
+            atomic_write(path, join_frontmatter(order_profile_meta(meta, self.property_keys),
                                                 new_body + "\n\n" + self._render_source_log(slug)))
         return self.get(slug)
 
@@ -571,14 +625,14 @@ class Store:
             self._backup(slug, path.read_text(encoding="utf-8"))
             meta["updated"] = now_iso()
             meta["sources"] = len(self._source_files(slug))
-            apply_defaults(meta)  # keep every property present
+            apply_defaults(meta, self.property_keys)  # keep every property present
             body = place_references(*split_references(strip_source_log(body)))
             atomic_write(path, join_frontmatter(meta, body + "\n\n" + self._render_source_log(slug)))
         return self.get(slug)
 
     def update_properties(self, slug: str, updates: dict[str, Any]) -> Person:
         """Set properties (validated/normalized); unknown keys are rejected."""
-        unknown = set(updates) - set(PROPERTY_KEYS)
+        unknown = set(updates) - set(self.property_keys)
         if unknown:
             raise StoreError(f"Unknown properties: {', '.join(sorted(unknown))}")
         return self.save_profile(slug, meta_updates={k: coerce(k, v) for k, v in updates.items()})
@@ -625,12 +679,7 @@ class Store:
                 old = path.read_text(encoding="utf-8")
                 if split_frontmatter(old)[1].strip() == text:
                     return self.get(slug)
-                hdir = self.person_dir(slug) / HISTORY_DIR
-                hdir.mkdir(parents=True, exist_ok=True)
-                atomic_write(hdir / f"intention-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.md", old)
-                versions = sorted(hdir.glob("intention-*.md"))
-                for stale in versions[:-HISTORY_KEEP]:
-                    stale.unlink(missing_ok=True)
+                self._backup_file(slug, "intention", old)
             if text:
                 atomic_write(path, join_frontmatter({"updated": now_iso() if touch else updated}, text))
             else:
@@ -717,6 +766,8 @@ class Store:
             current = self.get(slug).properties
             updates: dict[str, Any] = {}
             for key, value in found.items():
+                if key not in self.property_keys:
+                    continue
                 value = coerce(key, value)
                 if key == "related_webs":
                     merged = current["related_webs"] + [u for u in value if u not in current["related_webs"]]
@@ -732,7 +783,7 @@ class Store:
         """Add any missing property keys to profile.md. Returns True if the file changed."""
         with self.lock(slug):
             meta, _ = split_frontmatter(self._require(slug).read_text(encoding="utf-8"))
-            if all(k in meta for k in PROPERTY_KEYS):
+            if all(k in meta for k in self.property_keys):
                 return False
             self.save_profile(slug)
             return True
@@ -786,16 +837,17 @@ class Store:
             return target
 
     def _backup(self, slug: str, raw: str) -> None:
-        hdir = self.person_dir(slug) / HISTORY_DIR
-        hdir.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-        atomic_write(hdir / f"profile-{stamp}.md", raw)
-        versions = sorted(hdir.glob("profile-*.md"))
-        for old in versions[:-HISTORY_KEEP]:
-            old.unlink(missing_ok=True)
+        self._backup_file(slug, "profile", raw)
 
-    def resolve(self, ref: str) -> str | None:
-        """Find a person's slug from a slug, name, alias, or unambiguous partial name."""
+    def _backup_file(self, slug: str, name: str, old: str) -> None:
+        """Keep the last HISTORY_KEEP versions of a file as history/<name>-<when>.md."""
+        hdir = self.person_dir(slug) / HISTORY_DIR
+        atomic_write(hdir / f"{name}-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.md", old)
+        for stale in sorted(hdir.glob(f"{name}-*.md"))[:-HISTORY_KEEP]:
+            stale.unlink(missing_ok=True)
+
+    def resolve(self, ref: str, partial: bool = True) -> str | None:
+        """Find a person's slug from a slug, name, alias, or (with `partial`) unambiguous partial name."""
         ref = (ref or "").strip()
         if not ref:
             return None
@@ -809,11 +861,11 @@ class Store:
         for p in people:
             if needle == p.name.lower() or needle in (a.lower() for a in p.aliases):
                 return p.slug
-        partial = [
+        parts = [
             p for p in people
             if needle in p.name.lower() or any(needle in a.lower() for a in p.aliases)
-        ]
-        return partial[0].slug if len(partial) == 1 else None
+        ] if partial else []
+        return parts[0].slug if len(parts) == 1 else None
 
     # ---------------------------------------------------------------- sources
     def _source_files(self, slug: str) -> list[Path]:
@@ -881,7 +933,7 @@ class Store:
             filename = f"s{n:03d}-{kind}-{slugify(title, max_len=40) or 'source'}.md"
             meta: dict[str, Any] = {
                 "id": sid,
-                "person": slug,
+                self.kind: slug,
                 "kind": kind,
                 "title": title.strip() or f"{kind} source",
                 "summary": summary.strip(),
@@ -1015,15 +1067,14 @@ class Store:
             avatar_cleared = str(self.get(slug).avatar or "").removeprefix("../") == rel
             if avatar_cleared:
                 self.save_profile(slug, meta_updates={"avatar": None}, touch=False)
-        preview = self.root / ".cache" / "previews" / slug / f"{path.name}.png"  # a HEIC's PNG preview
-        preview.unlink(missing_ok=True)
+        (self.previews_dir / slug / f"{path.name}.png").unlink(missing_ok=True)  # a HEIC's PNG preview
         return {"deleted": path.name, "trashed": str(target), "sources": sources, "avatar_cleared": avatar_cleared}
 
     # ----------------------------------------------------------------- search
     # Both searches fold accents and case ("truong" finds "Trương", "dat" finds "Đạt") and match each word
     # from the start of a word, so "uyen" finds Uyên but not every Nguyễn. Words in scripts written without
-    # spaces (Chinese, Japanese…) match anywhere. The text comes from an in-memory index of the notes that
-    # re-reads only the files changed since the last search.
+    # spaces (Chinese, Japanese…) match anywhere. The text comes from an in-memory index of the notes, about people
+    # and about organizations, that re-reads only the files changed since the last search. `person` in a hit is a ref.
 
     def search(self, query: str, limit: int = 12) -> list[dict[str, Any]]:
         """Keyword search over every line of every profile and source note (the advisor's search_notes tool).
@@ -1123,6 +1174,69 @@ class Store:
     def index_notes(self) -> int:
         """Read every note into the search index now (on startup, so the first search is quick); how many."""
         return sum(len(notes) for _, _, notes in self._notes.people())
+
+
+class OrgStore(Store):
+    """The organizations. Each has a folder like a person's, data/orgs/<slug>/, so their notes, media, history and
+    trash work the same, and members.md: who is part of it (see members.py)."""
+
+    kind = "org"
+    noun = "organization"
+    folder = ORGS_DIR
+    property_keys = ORG_PROPERTY_KEYS
+
+    def __init__(self, main: Store):
+        self.main = main
+        super().__init__(main.root)
+        self.trash_dir = main.trash_dir / self.folder
+        self.previews_dir = main.previews_dir / self.folder
+
+    def _pair(self) -> None:
+        self.orgs = self  # its folder comes with the first organization
+
+    def get(self, slug: str) -> Org:
+        return Org(**vars(super().get(slug)), members=self.read_members(slug))
+
+    def list_orgs(self) -> list[Org]:
+        return self.list_people()  # type: ignore[return-value]
+
+    def create(self, name: str, relationship: str = "", aliases: list[str] | None = None,
+               tags: list[str] | None = None) -> Org:
+        with self._global_lock:
+            key = _name_key(name or "")
+            if key and any(_name_key(org.name) == key for org in self.list_people()):
+                raise InvalidValue(f"You already have an organization called “{' '.join(name.split())}”.")
+            return super().create(name, relationship, aliases, tags)  # type: ignore[return-value]
+
+    def members_path(self, slug: str) -> Path:
+        return self.person_dir(slug) / MEMBERS_FILE
+
+    def read_members(self, slug: str) -> list[Member]:
+        path = self.members_path(slug)
+        return parse_members(path.read_text(encoding="utf-8")) if path.is_file() else []
+
+    def set_member(self, slug: str, member: Member | None, replaces: str | None = None) -> Org:
+        """Add someone to the list of people. With `replaces` (a member's id), put them in that line's place, or with
+        no `member`, take that line out. The previous version of the file goes to history/."""
+        with self.lock(slug):
+            members = self.read_members(slug)
+            if replaces is None:
+                if len(members) >= MAX_MEMBERS:
+                    raise InvalidValue(f"An organization can list at most {MAX_MEMBERS} people.")
+                members += [member] if member else []
+            else:
+                at = next((i for i, m in enumerate(members) if m.id == replaces), None)
+                if at is None:
+                    raise NotFound("They aren't on the list any more. Reload the page.")
+                if member:  # keep what is written below the line
+                    member.lines += members[at].lines[1:]
+                members[at: at + 1] = [member] if member else []
+            path = self.members_path(slug)
+            old = path.read_text(encoding="utf-8") if path.is_file() else ""
+            if old:
+                self._backup_file(slug, "members", old)
+            atomic_write(path, write_members(old, self.get(slug).name, members))
+            return self.get(slug)
 
 
 # ------------------------------------------------------------------- search
@@ -1236,16 +1350,19 @@ class _NotesIndex:
         self._lock = threading.Lock()
 
     def people(self) -> list[tuple[str, str, list[_Note]]]:
-        """(name, slug, [profile, sources by number]) for everyone, ordered by name like list_people()."""
+        """(name, ref, [profile, sources by number]) for everyone and every organization, ordered by name."""
         with self._lock:
             fresh: dict[str, _Note] = {}
             out: list[tuple[str, str, list[_Note]]] = []
-            try:
-                with os.scandir(self.store.people_dir) as it:
-                    folders = sorted(e.path for e in it if _SLUG_RE.match(e.name) and e.is_dir())
-            except OSError:
-                folders = []
-            for folder in folders:
+            folders: list[tuple[Store, str]] = []
+            for db in (self.store.main, self.store.orgs):
+                try:
+                    with os.scandir(db.people_dir) as it:
+                        folders += [(db, path) for path in sorted(
+                            e.path for e in it if _SLUG_RE.match(e.name) and e.is_dir())]
+                except OSError:
+                    continue
+            for db, folder in folders:
                 slug = os.path.basename(folder)
                 profile = self._note(os.path.join(folder, PROFILE_FILE), slug, False, fresh)
                 if profile is None:
@@ -1256,7 +1373,7 @@ class _NotesIndex:
                 except OSError:
                     paths = []
                 sources = [note for note in (self._note(p, slug, True, fresh) for p in paths) if note]
-                out.append((profile.name, slug, [profile, *sorted(sources, key=lambda note: note.n)]))
+                out.append((profile.name, db.ref(slug), [profile, *sorted(sources, key=lambda note: note.n)]))
             self._notes = fresh  # forget deleted files
         out.sort(key=lambda person: person[0].lower())
         return out

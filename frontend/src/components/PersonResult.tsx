@@ -1,4 +1,5 @@
 import type { PersonHit } from "../search";
+import { isOrg } from "../subjects";
 import type { PersonSummary } from "../types";
 import { DEFAULT_PRIORITY } from "../util";
 import { Avatar } from "./Avatar";
@@ -8,7 +9,8 @@ import { Icon } from "./Icon";
 /** A person listed without a search (recent people, everyone). */
 export const asHit = (person: PersonSummary): PersonHit => ({ person, score: 0, field: "name", ranges: [] });
 
-/** One row of search results: avatar, name (matched part marked), the alias that matched or the relationship. */
+/** One row of search results: avatar, name (matched part marked), the alias that matched or the relationship. Also for
+ * an organization (subjects.asPerson). */
 export function PersonResult({ hit, avatar = 28 }: { hit: PersonHit; avatar?: number }) {
   const p = hit.person;
   const byAlias = hit.field === "alias" && hit.alias;
@@ -32,6 +34,11 @@ export function PersonResult({ hit, avatar = 28 }: { hit: PersonHit; avatar?: nu
           </span>
         )}
       </span>
+      {isOrg(p.slug) && (
+        <span className="pr-kind" title="Organization">
+          <Icon name="org" size={15} />
+        </span>
+      )}
       {p.properties.priority < DEFAULT_PRIORITY && (
         <span className="prio" title="Priority (1 = highest)">
           P{p.properties.priority}

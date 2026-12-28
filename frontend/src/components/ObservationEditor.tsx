@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { api, streamReview } from "../api";
 import {
   blankObservation,
-  CATEGORY_LABELS,
+  categoriesFor,
   categoryLabel,
   CERTAINTIES,
   diffObservations,
@@ -12,6 +12,7 @@ import {
   sameObservation,
 } from "../observations";
 import { usePeople } from "../state";
+import { isOrg, shortName } from "../subjects";
 import type { Correction, SourceObservations } from "../types";
 import { unlinked } from "../wikiLinks";
 import { ChangeCard } from "./ChangeCard";
@@ -44,16 +45,19 @@ const toRows = (list: Observation[]): Row[] => list.map((obs, i) => ({ key: `o${
 
 function ObservationForm({
   value,
+  categories,
   onDone,
   onCancel,
 }: {
   value: Observation;
+  /** What it can be filed under, with their labels. */
+  categories: Record<string, string>;
   onDone: (o: Observation) => void;
   onCancel: () => void;
 }) {
   const [o, setO] = useState(value);
   const set = <K extends keyof Observation>(key: K, v: Observation[K]) => setO((cur) => ({ ...cur, [key]: v }));
-  const custom = !(o.category in CATEGORY_LABELS);
+  const custom = !(o.category in categories);
   const statementId = useId();
   return (
     <form
@@ -98,12 +102,12 @@ function ObservationForm({
         <label className="field">
           <span>Category</span>
           <select value={o.category} onChange={(e) => set("category", e.target.value)}>
-            {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
+            {Object.entries(categories).map(([key, label]) => (
               <option key={key} value={key}>
                 {label}
               </option>
             ))}
-            {custom && <option value={o.category}>{o.category}</option>}
+            {custom && <option value={o.category}>{categoryLabel(o.category)}</option>}
           </select>
         </label>
         <label className="field">
@@ -194,7 +198,7 @@ export function ObservationEditor({
   useEffect(() => {
     onDirty?.(pending);
   }, [pending, onDirty]);
-  const profileName = personName ? `${personName.split(/\s+/).slice(-1)[0]}’s profile` : "the profile";
+  const profileName = personName ? `${shortName(slug, personName)}’s profile` : "the profile";
 
   const changed = useCallback(() => {
     onChangedRef.current?.();
@@ -305,7 +309,12 @@ export function ObservationEditor({
             if (editing === r.key)
               return (
                 <li key={r.key} className="obs-row editing">
-                  <ObservationForm value={r.obs} onDone={(o) => commit(r.key, o)} onCancel={() => cancel(r.key)} />
+                  <ObservationForm
+                    value={r.obs}
+                    categories={categoriesFor(isOrg(slug))}
+                    onDone={(o) => commit(r.key, o)}
+                    onCancel={() => cancel(r.key)}
+                  />
                 </li>
               );
             return (

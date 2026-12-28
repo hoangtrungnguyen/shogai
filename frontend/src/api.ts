@@ -19,6 +19,10 @@ import type {
   FollowUpInput,
   MediaFile,
   NoteSearch,
+  Org,
+  OrgMemberInput,
+  OrgProperties,
+  OrgSummary,
   Person,
   PersonSummary,
   PublicFileDetail,
@@ -37,10 +41,12 @@ import type {
   SourceObservations,
   SourceRecord,
   UpdateInfo,
+  Subject,
 } from "./types";
 import { cleanQuestion } from "./ask/question";
 import type { Observation } from "./observations";
 import { reach } from "./reach";
+import { orgRef, subjectPath } from "./subjects";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -71,7 +77,10 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
-const p = (slug: string) => `/api/people/${encodeURIComponent(slug)}`;
+/** A person by their slug, or an organization by its ref: what both have (sources, media…) takes either. */
+const p = (ref: string) => `/api${subjectPath(ref)}`;
+/** What only organizations have, by slug. */
+const o = (slug: string) => p(orgRef(slug));
 /** A file in the public folder: each path segment encoded, the slashes kept. */
 const pf = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 const res = (slug: string) => `/api/resources/${encodeURIComponent(slug)}`;
@@ -109,16 +118,20 @@ export const api = {
     request<UsageSummary>(`/api/usage?limit=${limit}${since ? `&since=${encodeURIComponent(since)}` : ""}`),
   people: () => request<PersonSummary[]>("/api/people"),
   person: (slug: string) => request<Person>(p(slug)),
+  /** A person or an organization, for the pages that take both. */
+  subject: (ref: string) => request<Subject>(p(ref)),
   createPerson: (body: { name: string; relationship?: string; aliases?: string[]; tags?: string[] }) =>
     request<Person>("/api/people", json("POST", body)),
-  savePerson: (slug: string, markdown: string) => request<Person>(p(slug), json("PUT", { markdown })),
+  /** Save the profile's Markdown file. */
+  saveRaw: <T extends Subject>(ref: string, markdown: string) => request<T>(p(ref), json("PUT", { markdown })),
   /** Save the user's intention for the relationship (intention.md); empty removes it. */
   setIntention: (slug: string, markdown: string) =>
     request<Person>(`${p(slug)}/intention`, json("PUT", { markdown })),
   updateProperties: (slug: string, props: Partial<PersonProperties>) =>
     request<Person>(`${p(slug)}/properties`, json("PATCH", props)),
-  /** Replace the person's nicknames; the server tidies them and leaves out their own name. */
-  setAliases: (slug: string, aliases: string[]) => request<Person>(`${p(slug)}/aliases`, json("PUT", { aliases })),
+  /** Replace the nicknames; the server tidies them and leaves out the name itself. */
+  setAliases: <T extends Subject>(ref: string, aliases: string[]) =>
+    request<T>(`${p(ref)}/aliases`, json("PUT", { aliases })),
   /** Add a check-in or a promise to the person's follow-ups.md; it puts them on the follow-up list. */
   addFollowUp: (slug: string, input: FollowUpInput) =>
     request<Person & { added: FollowUp }>(`${p(slug)}/follow-ups`, json("POST", input)),
@@ -128,6 +141,18 @@ export const api = {
   deleteFollowUp: (slug: string, id: string) =>
     request<Person>(`${p(slug)}/follow-ups/${encodeURIComponent(id)}`, { method: "DELETE" }),
   deletePerson: (slug: string) => request<{ deleted: string }>(p(slug), { method: "DELETE" }),
+  orgs: () => request<OrgSummary[]>("/api/orgs"),
+  org: (slug: string) => request<Org>(o(slug)),
+  createOrg: (body: { name: string; relationship?: string }) => request<Org>("/api/orgs", json("POST", body)),
+  deleteOrg: (slug: string) => request<{ deleted: string }>(o(slug), { method: "DELETE" }),
+  updateOrgProperties: (slug: string, props: Partial<OrgProperties>) =>
+    request<Org>(`${o(slug)}/properties`, json("PATCH", props)),
+  /** Add someone to the organization's people (orgs/<slug>/members.md). */
+  addMember: (slug: string, who: OrgMemberInput) => request<Org>(`${o(slug)}/members`, json("POST", who)),
+  setMember: (slug: string, id: string, who: OrgMemberInput) =>
+    request<Org>(`${o(slug)}/members/${encodeURIComponent(id)}`, json("PUT", who)),
+  removeMember: (slug: string, id: string) =>
+    request<Org>(`${o(slug)}/members/${encodeURIComponent(id)}`, { method: "DELETE" }),
   rebuild: (slug: string) => request<JobSnapshot>(`${p(slug)}/rebuild`, { method: "POST" }),
   sources: (slug: string) => request<SourceRecord[]>(`${p(slug)}/sources`),
   source: (slug: string, id: string) => request<SourceDetail>(`${p(slug)}/sources/${encodeURIComponent(id)}`),

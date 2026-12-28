@@ -7,6 +7,7 @@ import { ObservationEditor } from "../components/ObservationEditor";
 import { PersonPicker } from "../components/PersonPicker";
 import { VoiceRecorder, type Recording } from "../components/VoiceRecorder";
 import { useJobs, usePeople, type TrackedJob } from "../state";
+import { isOrg, orgRef, subjectPath } from "../subjects";
 import type { SourceKind } from "../types";
 import { fileKinds, formatBytes, formatDuration, KIND_META, linkKinds, uid } from "../util";
 
@@ -136,13 +137,13 @@ function JobPanel({ job }: { job: TrackedJob }) {
             <p className="warn small">{job.result.failed.length} source(s) failed and were skipped.</p>
           )}
           <div className="result-actions">
-            <Link className="btn primary" to={`/people/${encodeURIComponent(job.person)}`}>
+            <Link className="btn primary" to={subjectPath(job.person)}>
               Open {job.personName}’s profile <Icon name="arrow" size={16} />
             </Link>
             {job.result.sources.length > 0 && (
               <Link
                 className="btn"
-                to={`/people/${encodeURIComponent(job.person)}/review?${new URLSearchParams({
+                to={`${subjectPath(job.person)}/review?${new URLSearchParams({
                   job: job.id,
                   sources: job.result.sources.map((s) => s.id).join(","),
                 })}`}
@@ -158,12 +159,21 @@ function JobPanel({ job }: { job: TrackedJob }) {
   );
 }
 
+/** What the organization menu has for one you don't have yet. */
+const NEW_ORG = orgRef("");
+
+const THOUGHTS = {
+  person:
+    "How did you meet? What do they care about? What's going on in their life? Birthdays, likes, sensitivities, promises… How do you feel about the relationship lately?",
+  org: "What do they do, and what are they to you? Who do you know there? How do they work, what is new, what was agreed? Addresses, dates, prices…",
+};
+
 export function ConsumePage() {
   const [params, setParams] = useSearchParams();
-  const { people, refresh } = usePeople();
+  const { people, orgs, refresh } = usePeople();
   const { jobs, track } = useJobs();
-  const [mode, setMode] = useState<"existing" | "new" | null>(null);
-  const [personSlug, setPersonSlug] = useState(params.get("person") ?? "");
+  const [mode, setMode] = useState<"existing" | "new" | "org" | null>(null);
+  const [personSlug, setPersonSlug] = useState(params.get("person") ?? ""); // a ref: an organization's is orgs/<slug>
   const [newName, setNewName] = useState("");
   const [newRel, setNewRel] = useState("");
   const [thoughts, setThoughts] = useState("");
@@ -179,14 +189,21 @@ export function ConsumePage() {
   const filesRef = useRef(files);
   filesRef.current = files;
 
-  const effectiveMode = mode ?? (people.length ? "existing" : "new");
+  const effectiveMode = mode ?? (isOrg(personSlug) ? "org" : people.length ? "existing" : "new");
+  const aboutOrg = effectiveMode === "org";
+  const orgChoice = isOrg(personSlug) ? personSlug : orgs.length ? "" : NEW_ORG;
+  const isNew = effectiveMode === "new" || (aboutOrg && orgChoice === NEW_ORG);
+  // The one it is about, when they are here already.
+  const chosen = isNew ? "" : aboutOrg ? orgChoice : isOrg(personSlug) ? "" : personSlug;
   const jobId = params.get("job");
   const job = jobs.find((j) => j.id === jobId);
   const recent = jobs.filter((j) => j.id !== jobId && j.kind !== "library").slice(0, 3);
 
   useEffect(() => {
     const p = params.get("person");
-    if (p) setPersonSlug(p);
+    if (!p) return;
+    setPersonSlug(p);
+    setMode(null); // as the ref says: a person or an organization
   }, [params]);
 
   useEffect(() => {
@@ -267,7 +284,7 @@ export function ConsumePage() {
     }
   }
 
-  const hasPerson = effectiveMode === "existing" ? !!personSlug : !!newName.trim();
+  const hasPerson = isNew ? !!newName.trim() : !!chosen;
   // A link typed in the box but not added with "Add" is consumed too, not silently dropped.
   const typedLink = linkInput.trim();
   const hasInput = !!thoughts.trim() || files.length > 0 || links.length > 0 || !!typedLink;
@@ -282,12 +299,12 @@ export function ConsumePage() {
     setBusy(true);
     setError(undefined);
     try {
-      let slug = personSlug;
-      if (effectiveMode === "new") {
-        const created = await api.createPerson({ name: newName.trim(), relationship: newRel.trim() });
-        slug = created.slug;
+      let slug = chosen;
+      if (isNew) {
+        const about = { name: newName.trim(), relationship: newRel.trim() };
+        slug = aboutOrg ? (await api.createOrg(about)).ref : (await api.createPerson(about)).slug;
         await refresh();
-        setMode("existing");
+        setMode(aboutOrg ? "org" : "existing");
         setPersonSlug(slug);
         setNewName("");
         setNewRel("");
@@ -313,7 +330,7 @@ export function ConsumePage() {
     }
   }
 
-  const selected = people.find((p) => p.slug === personSlug);
+  const selected = (aboutOrg ? orgs : people).find((s) => (s.ref ?? s.slug) === chosen);
 
   return (
     <div className="page consume" onPaste={onPaste}>
@@ -337,27 +354,54 @@ export function ConsumePage() {
               <button type="button" className={effectiveMode === "new" ? "active" : ""} onClick={() => setMode("new")}>
                 Someone new
               </button>
+              <button type="button" className={aboutOrg ? "active" : ""} onClick={() => setMode("org")}>
+                An organization
+              </button>
             </div>
-            {effectiveMode === "existing" ? (
+            {aboutOrg && orgs.length > 0 && (
+              <label className="field">
+                <span>Organization</span>
+                <select value={orgChoice} onChange={(e) => setPersonSlug(e.target.value)}>
+                  <option value="">Choose an organization…</option>
+                  {orgs.map((org) => (
+                    <option key={org.ref} value={org.ref}>
+                      {org.name}
+                    </option>
+                  ))}
+                  <option value={NEW_ORG}>+ New organization</option>
+                </select>
+                {selected?.summary && <small className="muted">{selected.summary}</small>}
+              </label>
+            )}
+            {effectiveMode === "existing" && (
               <div className="field">
                 <span>Person</span>
                 <PersonPicker
-                  value={personSlug}
+                  value={chosen}
                   onChange={setPersonSlug}
                   label="Person"
                   placeholder="Choose a person: type a name or nickname…"
                 />
                 {selected?.summary && <small className="muted">{selected.summary}</small>}
               </div>
-            ) : (
+            )}
+            {isNew && (
               <div className="field-row">
                 <label className="field">
                   <span>Name</span>
-                  <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Linh Trần" />
+                  <input
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    placeholder={aboutOrg ? "e.g. Harbor Labs" : "e.g. Linh Trần"}
+                  />
                 </label>
                 <label className="field">
-                  <span>Relationship to you</span>
-                  <input value={newRel} onChange={(e) => setNewRel(e.target.value)} placeholder="e.g. college friend" />
+                  <span>{aboutOrg ? "What it is to you" : "Relationship to you"}</span>
+                  <input
+                    value={newRel}
+                    onChange={(e) => setNewRel(e.target.value)}
+                    placeholder={aboutOrg ? "e.g. my employer, a client" : "e.g. college friend"}
+                  />
                 </label>
               </div>
             )}
@@ -371,7 +415,7 @@ export function ConsumePage() {
               <span>
                 <Icon name="text" size={15} /> <label htmlFor="thoughts">Personal thoughts</label>
                 <span className="field-hint">
-                  Type <code>[[</code> to link to another person or a resource.
+                  Type <code>[[</code> to link to a person, an organization or a resource.
                 </span>
               </span>
               <LinkTextarea
@@ -379,7 +423,7 @@ export function ConsumePage() {
                 rows={6}
                 value={thoughts}
                 onChange={setThoughts}
-                placeholder="How did you meet? What do they care about? What's going on in their life? Birthdays, likes, sensitivities, promises… How do you feel about the relationship lately?"
+                placeholder={THOUGHTS[aboutOrg ? "org" : "person"]}
               />
             </div>
 

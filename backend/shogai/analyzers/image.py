@@ -15,7 +15,7 @@ from .. import heic, local_llm, vision
 from ..config import Settings
 from ..gemini import GeminiError, GeminiService
 from ..photo_meta import read_photo_details
-from ..prompts import ANALYZER_SYSTEM, IMAGE_TASK
+from ..prompts import IMAGE_TASK
 from ..schemas import ImageAnalysis
 from .base import AnalysisResult, Item, StatusFn, SubjectContext, render_source_markdown
 
@@ -29,7 +29,7 @@ async def analyze_image(
     prompt = ctx.render() + "\n" + IMAGE_TASK.format(
         filename=item.original or item.label, note=item.note or "(none)"
     ) + details.prompt()
-    system = ANALYZER_SYSTEM.format(language=settings.language)
+    system = ctx.system(settings)
 
     portrait_ok = True
     async with heic.model_image(item.path, item.mime_type, settings, status) as (path, mime_type):
@@ -41,7 +41,7 @@ async def analyze_image(
                 image_url=await vision.image_data_url(path, mime_type),
                 prompt=prompt,
                 system=system,
-                schema=ImageAnalysis,
+                schema=ctx.schema(ImageAnalysis),
                 task="image",
             ))
             # It calls nearly every photo a portrait (a bowl of ramen, a dessert table): never a profile picture.
@@ -54,7 +54,7 @@ async def analyze_image(
                 image_url=await vision.image_data_url(path, mime_type),
                 prompt=prompt,
                 system=system,
-                schema=ImageAnalysis,
+                schema=ctx.schema(ImageAnalysis),
             )
         else:
             model = settings.model_analyze
@@ -64,7 +64,7 @@ async def analyze_image(
                 analysis, _ = await gem.generate_structured(
                     model=model,
                     contents=[part, prompt],
-                    schema=ImageAnalysis,
+                    schema=ctx.schema(ImageAnalysis),
                     system=system,
                     task="image",
                     thinking=settings.analyze_thinking,

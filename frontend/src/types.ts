@@ -42,8 +42,11 @@ export interface FollowUpInput {
   note: string;
 }
 
-export interface PersonSummary {
+/** What lists show of a person or an organization. */
+export interface SubjectSummary {
   slug: string;
+  /** An organization's; a person goes by their slug (subjects.ts). */
+  ref?: string;
   name: string;
   relationship: string;
   aliases: string[];
@@ -53,6 +56,17 @@ export interface PersonSummary {
   created: string;
   updated: string;
   source_count: number;
+}
+
+/** What the pages of a person and an organization have in common. */
+export interface Subject extends SubjectSummary {
+  body: string;
+  raw: string;
+  /** Where the [[links]] in the profile (and a person's intention) lead. */
+  links: NoteLink[];
+}
+
+export interface PersonSummary extends SubjectSummary {
   properties: PersonProperties;
   open_follow_ups: number;
   /** The soonest open follow-up. */
@@ -81,16 +95,65 @@ export interface LinkResult {
   graph: GraphData;
 }
 
-export interface Person extends PersonSummary {
+export interface Person extends PersonSummary, Subject {
   /** Open ones first, soonest first; then done ones, latest first. */
   follow_ups: FollowUp[];
   /** The user's intention for the relationship (intention.md); "" when none. */
   intention: string;
   intention_updated: string | null;
-  body: string;
-  raw: string;
-  /** Where the [[links]] in the profile and the intention lead. */
-  links: NoteLink[];
+}
+
+export interface OrgProperties {
+  website: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  linkedin: string | null;
+  facebook: string | null;
+  instagram: string | null;
+  github: string | null;
+  related_webs: string[];
+}
+
+/** One line of orgs/<slug>/members.md: someone who is part of the organization. */
+export interface OrgMember {
+  /** From who it is: changing what they do there keeps it. */
+  id: string;
+  /** Their slug when they are in your circle. */
+  person: string | null;
+  name: string;
+  /** What they do there. */
+  role: string;
+}
+
+/** Someone who may be part of it: its sources, its notes or their own profile say so. */
+export interface OrgSuggestion {
+  person: string | null;
+  name: string;
+  role: string;
+  why: string;
+}
+
+/** What adds or changes one of its people: someone in your circle, or the name of someone who isn't. */
+export interface OrgMemberInput {
+  person?: string | null;
+  name?: string;
+  role?: string;
+}
+
+export interface OrgSummary extends SubjectSummary {
+  ref: string;
+  properties: OrgProperties;
+  members: OrgMember[];
+}
+
+export interface Org extends OrgSummary, Subject {
+  ref: string;
+  /** Its notes and documents: the resources that belong to it. */
+  resources: ResourceSummary[];
+  /** What else links to it. */
+  backlinks: LinkTarget[];
+  suggestions: OrgSuggestion[];
 }
 
 export interface SourceRecord {
@@ -113,8 +176,9 @@ export interface SourceDetail extends SourceRecord {
 
 /** A note (a source, or the profile itself) that mentions every word of a search: GET /api/search. */
 export interface NoteHit {
+  /** Whom it is about: a ref (subjects.ts). */
   person: string;
-  /** The person's name. */
+  /** Their name. */
   name: string;
   /** null when the words are in the profile. */
   source_id: string | null;
@@ -319,6 +383,7 @@ export interface UsageSummary {
 export interface JobSnapshot {
   id: string;
   kind: "ingest" | "rebuild" | "library";
+  /** Whom it is about: a ref (subjects.ts). */
   person: string;
   person_name: string;
   label: string;
@@ -447,9 +512,9 @@ export interface LibraryData {
 
 /* --------------------------------------------------------------- resources */
 
-/** What a [[link]] in a resource's note points at. */
+/** What a [[link]] in a note points at. */
 export interface LinkTarget {
-  kind: "person" | "resource";
+  kind: "person" | "org" | "resource";
   slug: string;
   name: string;
 }
@@ -458,7 +523,7 @@ export interface NoteLink {
   /** As written: the part of [[target|shown text]] before the bar. */
   target: string;
   to: LinkTarget | null;
-  /** Nothing to go to because several people or resources share the name. */
+  /** Nothing to go to because several people, organizations or resources share the name. */
   ambiguous: boolean;
 }
 
@@ -469,6 +534,8 @@ export interface ResourceSummary {
   url: string | null;
   created: string;
   updated: string;
+  /** The slug of the organization it belongs to. */
+  org: string | null;
   /** The start of the note, as plain text. */
   excerpt: string;
   file: ResourceFile | null;
@@ -499,7 +566,7 @@ export interface ResourceDetail extends ResourceSummary {
   /** Your note, without the file's frontmatter. */
   markdown: string;
   links: NoteLink[];
-  /** What links to this one: the notes of other resources, and people's profiles and intentions. */
+  /** What links to this one: the notes of other resources, and what is written about people and organizations. */
   backlinks: LinkTarget[];
 }
 
@@ -507,6 +574,8 @@ export interface ResourceInput {
   name: string;
   url: string;
   markdown: string;
+  /** The organization it belongs to: "" is none, and without it, it stays with the one it has. */
+  org?: string;
 }
 
 /* ------------------------------------------------------------ about me (public) */

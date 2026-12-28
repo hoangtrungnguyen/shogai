@@ -1,4 +1,4 @@
-"""Merge new source analyses into a person's living Markdown profile."""
+"""Merge new source analyses into the living Markdown profile of a person or an organization."""
 
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ from . import local_llm
 from .config import Settings
 from .gemini import GeminiService
 from .graph import written_by_user
-from .prompts import SYNTHESIS_SYSTEM, SYNTHESIS_TASK
+from .prompts import ORG_SYNTHESIS_SYSTEM, SYNTHESIS_SYSTEM, SYNTHESIS_TASK
 from .resources import Resources, keep_links, unlinked
-from .schemas import ProfileUpdate
-from .store import Person, SourceRecord, Store, split_frontmatter, split_references, strip_source_log
+from .schemas import OrgUpdate, ProfileUpdate
+from .store import Org, Person, SourceRecord, Store, fold, split_frontmatter, split_references, strip_source_log
 
 PLACEHOLDER_MARKER = "_Nothing recorded yet."
 
@@ -39,27 +39,53 @@ async def synthesize_profile(
     # The References section (links to other people) is the app's and the user's: Gemini never sees it.
     body, _ = split_references(person.body)
     current = "" if _is_placeholder(body) else body
+    members, schema, rules = "", ProfileUpdate, SYNTHESIS_SYSTEM
+    if isinstance(person, Org):
+        schema, rules = OrgUpdate, ORG_SYNTHESIS_SYSTEM
+        if person.members:
+            members = "\n- its people (listed by the user): " + "; ".join(
+                f"{m.name} ({m.role})" if m.role else m.name for m in person.members)
     prompt = SYNTHESIS_TASK.format(
         name=person.name,
         relationship=person.relationship or "(not set)",
         aliases=", ".join(person.aliases) or "(none)",
         tags=", ".join(person.tags) or "(none)",
+        members=members,
         profile=current or "(empty — this is a new profile)",
         sources="\n\n".join(_source_block(r, md) for r, md in sources),
     )
-    system = SYNTHESIS_SYSTEM.format(name=person.name, language=settings.language)
+    system = rules.format(name=person.name, language=settings.language)
     if settings.uses_local("synthesize"):
-        return await local_llm.structured(settings, prompt=prompt, schema=ProfileUpdate, system=system,
-                                          task="synthesize")
+        return await local_llm.structured(settings, prompt=prompt, schema=schema, system=system, task="synthesize")
     update, _ = await gem.generate_structured(
         model=settings.model_synthesize,
         contents=prompt,
-        schema=ProfileUpdate,
+        schema=schema,
         task="synthesize",
         system=system,
         thinking=settings.synthesize_thinking,
     )
     return update
+
+
+def contact_details(update: ProfileUpdate, sources: list[SourceDoc]) -> dict[str, str]:
+    """An organization's website, phone, e-mail and address from its merged profile: only those a source really has,
+    since a model can make one up."""
+    if not isinstance(update, OrgUpdate):
+        return {}
+    text = fold(" ".join("\n".join(markdown for _, markdown in sources).split()))
+    digits = re.sub(r"\D", "", text)
+    found = {}
+    for key in ("website", "phone", "email", "address"):
+        value = " ".join((getattr(update, key) or "").split())
+        if key == "phone":
+            number = re.sub(r"\D", "", value)
+            there = len(number) >= 6 and number in digits
+        else:
+            there = len(value) >= 4 and fold(re.sub(r"^https?://(www\.)?|/$", "", value)) in text
+        if there:
+            found[key] = value
+    return found
 
 
 def _dedupe(items: list[str]) -> list[str]:

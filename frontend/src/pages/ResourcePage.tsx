@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, resourceFileUrl } from "../api";
+import { Backlinks } from "../components/Backlinks";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { ResourceForm } from "../components/ResourceForm";
+import { usePeople } from "../state";
 import type { ResourceDetail, ResourceFileDetail } from "../types";
 import { formatBytes, timeAgo } from "../util";
 import { targetPath } from "../wikiLinks";
@@ -49,11 +51,14 @@ function FileCard({ slug, file }: { slug: string; file: ResourceFileDetail }) {
   );
 }
 
-/** One resource: your note with its [[links]], its file, and the resources and people that link to it. */
+/** One resource: your note with its [[links]], its file, and what links to it. */
 export function ResourcePage() {
   const { slug = "" } = useParams();
   const navigate = useNavigate();
+  const { orgs } = usePeople();
   const [resource, setResource] = useState<ResourceDetail>();
+  const org = orgs.find((o) => o.slug === resource?.org); // whose note or document it is
+  const back = org ? `${targetPath({ kind: "org", slug: org.slug })}?tab=knowledge` : "/resources";
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -79,7 +84,7 @@ export function ResourcePage() {
     if (!confirm(`Delete “${resource.name}”, with ${parts}? They move to data/.trash.${links}`)) return;
     try {
       await api.deleteResource(resource.slug);
-      navigate("/resources", { replace: true });
+      navigate(back, { replace: true });
     } catch (e) {
       setError(errMsg(e));
     }
@@ -87,8 +92,8 @@ export function ResourcePage() {
 
   return (
     <div className="page resource-page">
-      <Link to="/resources" className="back-link muted small">
-        <Icon name="back" size={14} /> Resources
+      <Link to={back} className="back-link muted small">
+        <Icon name="back" size={14} /> {org ? org.name : "Resources"}
       </Link>
       {error && <div className="banner error">{error}</div>}
       {!resource && !error && <p className="muted">Loading…</p>}
@@ -146,20 +151,7 @@ export function ResourcePage() {
 
           {!editing && resource.file && <FileCard slug={resource.slug} file={resource.file} />}
 
-          {!editing && resource.backlinks.length > 0 && (
-            <section className="backlinks">
-              <h2>Linked from</h2>
-              <ul>
-                {resource.backlinks.map((b) => (
-                  <li key={`${b.kind}/${b.slug}`}>
-                    <Link to={targetPath(b)}>
-                      <Icon name={b.kind === "person" ? "user" : "book"} size={14} /> {b.name}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
+          {!editing && <Backlinks items={resource.backlinks} />}
         </>
       )}
     </div>

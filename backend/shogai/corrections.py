@@ -44,7 +44,7 @@ _NEW = {"type": "string", "description": "The replacement text (empty to delete 
 TOOL_DECLARATIONS = [
     types.FunctionDeclaration(
         name="read_profile",
-        description="Read the person's current profile.md (frontmatter and body).",
+        description="Read the current profile.md (frontmatter and body).",
     ),
     types.FunctionDeclaration(
         name="read_source",
@@ -245,6 +245,7 @@ class Corrector:
             else:
                 others.append(f"{record.id} {record.title}")
         return CORRECTION_SYSTEM.format(
+            kind=self.store.noun.upper(),
             name=person.name,
             slug=slug,
             relationship=f" — {person.relationship}" if person.relationship else "",
@@ -361,6 +362,9 @@ class Corrector:
         return change
 
     # -------------------------------------------------------------------- undo
+    def knows(self, change_id: str) -> bool:
+        return change_id in self._changes
+
     def undo(self, change_id: str) -> Change:
         change = self._changes.get(change_id)
         if change is None:

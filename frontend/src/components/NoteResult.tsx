@@ -1,3 +1,4 @@
+import { isOrg } from "../subjects";
 import type { NoteHit } from "../types";
 import { timeAgo } from "../util";
 import { Highlight } from "./Highlight";
@@ -8,7 +9,7 @@ export function NoteResult({ hit }: { hit: NoteHit }) {
   return (
     <>
       <span className={`kind-badge k-${hit.kind ?? "profile"}`}>
-        <Icon name={hit.kind ?? "user"} size={16} />
+        <Icon name={hit.kind ?? (isOrg(hit.person) ? "org" : "user")} size={16} />
       </span>
       <span className="pr-text min0">
         <span className="qs-note-head truncate">

@@ -24,6 +24,12 @@ CATEGORY_LABELS = {
     "health_wellbeing": "Health & wellbeing",
     "relationship_with_user": "Our relationship",
     "other": "Other",
+    # Of an organization, beside identity, relationship_with_user and other (schemas.OrgCategory).
+    "products_services": "Products & services",
+    "people_roles": "People & roles",
+    "culture": "Culture",
+    "milestones": "Milestones & news",
+    "contact": "Contact & places",
 }
 _CATEGORY_BY_LABEL = {label.lower(): key for key, label in CATEGORY_LABELS.items()}
 CERTAINTIES = ("confirmed", "likely", "uncertain")
@@ -32,7 +38,7 @@ HEADING = "## Observations"
 CORRECTED_PREFIX = "_Corrected by the user on "
 # Sections render_source_markdown writes after the observations: a new section goes before the first of them.
 _LATER_HEADINGS = (
-    "## Visible text", "## Key moments", "## Quotes", "## Other people", "## Fact-check",
+    "## Visible text", "## Key moments", "## Quotes", "## People in it", "## Other people", "## Fact-check",
     "## Open questions", "## Web sources",
 )
 

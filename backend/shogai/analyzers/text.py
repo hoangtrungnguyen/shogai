@@ -11,7 +11,7 @@ from google.genai import types
 from .. import local_llm
 from ..config import Settings
 from ..gemini import GeminiError, GeminiService, web_sources
-from ..prompts import ANALYZER_SYSTEM, TEXT_TASK
+from ..prompts import TEXT_TASK
 from ..schemas import SourceAnalysis
 from .base import AnalysisResult, Item, StatusFn, SubjectContext, render_source_markdown
 
@@ -52,8 +52,8 @@ async def _analyze_local(settings: Settings, ctx: SubjectContext, item: Item, st
         settings,
         prompt=ctx.render() + "\n" + TEXT_TASK.format(label=item.label, note=item.note or "(none)",
                                                       content=f"<source>\n{text}\n</source>{truncated}"),
-        schema=SourceAnalysis,
-        system=ANALYZER_SYSTEM.format(language=settings.language),
+        schema=ctx.schema(SourceAnalysis),
+        system=ctx.system(settings),
         task="text",
     )
     return AnalysisResult(
@@ -101,9 +101,9 @@ async def analyze_text(
         analysis, resp = await gem.generate_structured(
             model=settings.model_analyze,
             contents=contents,
-            schema=SourceAnalysis,
+            schema=ctx.schema(SourceAnalysis),
             task="text",
-            system=ANALYZER_SYSTEM.format(language=settings.language),
+            system=ctx.system(settings),
             tools=tools,
             thinking=settings.analyze_thinking,
         )

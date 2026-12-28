@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { api } from "../api";
+import { usePeople } from "../state";
 import type { ResourceDetail } from "../types";
 import { importedName } from "../wikiLinks";
 import { Icon } from "./Icon";
@@ -15,14 +16,23 @@ interface Props {
   resource?: ResourceDetail;
   /** The name a new resource starts with. */
   name?: string;
+  /** The organization (its slug) a new resource belongs to: this is a note or a document about it. */
+  org?: string;
   onSaved: (saved: ResourceDetail) => void;
   onCancel: () => void;
 }
 
-/** Add or edit a resource: its name, its link, its PDF or .md file, and your Markdown note about it. */
-export function ResourceForm({ resource, name: startName = "", onSaved, onCancel }: Props) {
-  const start = { name: resource?.name ?? startName, url: resource?.url ?? "", note: resource?.markdown ?? "" };
+/** Add or edit a resource: its name, its link, its PDF or .md file, whose it is, and your Markdown note about it. */
+export function ResourceForm({ resource, name: startName = "", org: startOrg = "", onSaved, onCancel }: Props) {
+  const { orgs } = usePeople();
+  const start = {
+    name: resource?.name ?? startName,
+    url: resource?.url ?? "",
+    note: resource?.markdown ?? "",
+    org: resource?.org ?? startOrg,
+  };
   const [name, setName] = useState(start.name);
+  const [org, setOrg] = useState(start.org);
   const [url, setUrl] = useState(start.url);
   const [note, setNote] = useState(start.note);
   const [busy, setBusy] = useState(false);
@@ -32,7 +42,8 @@ export function ResourceForm({ resource, name: startName = "", onSaved, onCancel
   const noteFile = useRef<HTMLInputElement>(null);
   const ownFile = useRef<HTMLInputElement>(null);
   const stored = useRef<ResourceDetail>(undefined); // saved, though its file wasn't: trying again adds no second one
-  const dirty = name !== start.name || url !== start.url || note !== start.note || !!picked || dropped;
+  const edited = name !== start.name || org !== start.org || url !== start.url || note !== start.note;
+  const dirty = edited || !!picked || dropped;
   const own = resource?.slug;
   const kept = dropped ? null : resource?.file;
 
@@ -82,7 +93,7 @@ export function ResourceForm({ resource, name: startName = "", onSaved, onCancel
     if (!name.trim() || busy) return;
     setBusy(true);
     setError(undefined);
-    const body = { name, url, markdown: note };
+    const body = { name, url, markdown: note, ...(org !== (resource?.org ?? "") ? { org } : {}) };
     let noteSaved = false;
     try {
       const slug = own ?? stored.current?.slug;
@@ -126,13 +137,27 @@ export function ResourceForm({ resource, name: startName = "", onSaved, onCancel
             autoFocus={!resource && !startName}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Deep Work"
+            placeholder={startOrg ? "e.g. How they hire" : "e.g. Deep Work"}
           />
         </label>
         <label className="field">
           <span>Link (optional)</span>
           <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" inputMode="url" />
         </label>
+        {orgs.length > 0 && (
+          <label className="field">
+            <span>Organization (optional)</span>
+            <select value={org} onChange={(e) => setOrg(e.target.value)}>
+              <option value="">None</option>
+              {org && !orgs.some((o) => o.slug === org) && <option value={org}>{org}</option>}
+              {orgs.map((o) => (
+                <option key={o.slug} value={o.slug}>
+                  {o.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
       <div className="field">
         <span>PDF or .md file (optional)</span>
@@ -189,12 +214,16 @@ export function ResourceForm({ resource, name: startName = "", onSaved, onCancel
           autoFocus={!!resource || !!startName}
           rows={16}
           spellCheck={false}
-          placeholder={"What is it about? Who told you about it?\n\nType [[ to link to a person or another resource."}
+          placeholder={
+            startOrg
+              ? "What do you know about it? How do they work, who decides what?\n\nType [[ to link to a person, a document or another note."
+              : "What is it about? Who told you about it?\n\nType [[ to link to a person, an organization or another resource."
+          }
           onKeyDown={shortcuts}
         />
       </div>
       <p className="muted small resource-hint">
-        Markdown works. Type <code>[[</code> to link to a profile or another resource, e.g.{" "}
+        Markdown works. Type <code>[[</code> to link to a profile, an organization or another resource, e.g.{" "}
         <code>[[Name]]</code> or <code>[[Name|shown text]]</code>. The advisor reads your note and the
         file; no AI model rewrites them.
       </p>
@@ -204,7 +233,7 @@ export function ResourceForm({ resource, name: startName = "", onSaved, onCancel
           Cancel
         </button>
         <button className="btn primary" disabled={!name.trim() || busy || (!!resource && !dirty)}>
-          <Icon name="check" size={15} /> {busy ? "Saving…" : resource ? "Save" : "Add resource"}
+          <Icon name="check" size={15} /> {busy ? "Saving…" : resource ? "Save" : startOrg ? "Add" : "Add resource"}
         </button>
       </div>
     </form>

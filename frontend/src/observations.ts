@@ -12,8 +12,7 @@ export interface Observation {
 export type Certainty = "confirmed" | "likely" | "uncertain";
 export const CERTAINTIES: Certainty[] = ["confirmed", "likely", "uncertain"];
 
-/** Same labels the backend writes into the notes (observations.CATEGORY_LABELS). */
-export const CATEGORY_LABELS: Record<string, string> = {
+const PERSON_CATEGORIES: Record<string, string> = {
   identity: "Identity",
   personality: "Personality",
   communication: "Communication",
@@ -28,6 +27,23 @@ export const CATEGORY_LABELS: Record<string, string> = {
   relationship_with_user: "Our relationship",
   other: "Other",
 };
+
+const ORG_CATEGORIES: Record<string, string> = {
+  identity: "Identity",
+  products_services: "Products & services",
+  people_roles: "People & roles",
+  culture: "Culture",
+  milestones: "Milestones & news",
+  contact: "Contact & places",
+  relationship_with_user: "Our relationship",
+  other: "Other",
+};
+
+/** What an observation about a person, or about an organization, can be filed under. */
+export const categoriesFor = (org: boolean): Record<string, string> => (org ? ORG_CATEGORIES : PERSON_CATEGORIES);
+
+/** Same labels the backend writes into the notes (observations.CATEGORY_LABELS). */
+export const CATEGORY_LABELS: Record<string, string> = { ...PERSON_CATEGORIES, ...ORG_CATEGORIES };
 
 export const categoryLabel = (category: string): string => CATEGORY_LABELS[category] ?? category;
 

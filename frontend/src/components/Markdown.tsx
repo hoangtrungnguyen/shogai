@@ -8,7 +8,7 @@ import { remarkWikiLinks } from "../wikiLinks";
 
 interface Props {
   text: string;
-  /** Person slug, used to resolve relative media links (media/x.jpg, ../media/x.jpg). */
+  /** Whom the text is about (a ref, see subjects.ts): resolves relative media links (media/x.jpg, ../media/x.jpg). */
   slug?: string;
   sources?: Map<string, SourceRecord>;
   onCite?: (sourceId: string) => void;
@@ -20,8 +20,8 @@ interface Props {
 // A link to another person's profile (References section): ../<slug>/profile.md or /people/<slug>.
 const PROFILE_LINK_RE = /^(?:\.\.\/([^/?#]+)\/profile(?:\.md)?|\/people\/([^/?#]+)\/?)$/;
 
-// A link to one of your resources, as the advisor writes it.
-const RESOURCE_LINK_RE = /^\/resources\/[^/?#]+$/;
+// A link to one of your resources or organizations, as the advisor writes it.
+const APP_LINK_RE = /^\/(?:resources|orgs)\/[^/?#]+$/;
 
 // [s3] or [s1, s4] -> one link per id, rendered as citation chips.
 const CITE_RE = /\[\s*(s\d+(?:\s*[,;]\s*s\d+)*)\s*\]/gi;
@@ -47,7 +47,7 @@ export function Markdown({ text, slug, sources, onCite, links, className }: Prop
   const components = useMemo<Components>(
     () => ({
       a({ href, children, className: cls, title }) {
-        if (href && (cls?.includes("wikilink") || RESOURCE_LINK_RE.test(href))) {
+        if (href && (cls?.includes("wikilink") || APP_LINK_RE.test(href))) {
           return (
             <Link to={href} className={cls} title={title}>
               {children}

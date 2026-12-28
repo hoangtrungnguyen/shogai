@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
 import { describeDue, KIND_LABEL, todayIso } from "../followUp";
-import type { Person, PersonProperties } from "../types";
+import type { OrgProperties, Person, PersonProperties } from "../types";
 import { DEFAULT_PRIORITY } from "../util";
 import { FollowUpDialog } from "./FollowUpDialog";
 import { Icon } from "./Icon";
@@ -15,6 +15,41 @@ function host(url: string): string {
   } catch {
     return url;
   }
+}
+
+/** The contact details of a person or an organization, each as a link. */
+export function ContactLinks({ of: p }: { of: PersonProperties | OrgProperties }) {
+  const links: { icon: string; label: string; href: string }[] = [];
+  if ("website" in p && p.website) links.push({ icon: "globe", label: host(p.website), href: p.website });
+  if (p.phone) links.push({ icon: "phone", label: p.phone, href: `tel:${p.phone.replace(/[^\d+]/g, "")}` });
+  if (p.email) links.push({ icon: "mail", label: p.email, href: `mailto:${p.email}` });
+  if ("address" in p && p.address) {
+    const query = new URLSearchParams({ api: "1", query: p.address });
+    links.push({ icon: "pin", label: p.address, href: `https://www.google.com/maps/search/?${query}` });
+  }
+  if (p.linkedin) links.push({ icon: "linkedin", label: host(p.linkedin), href: p.linkedin });
+  if (p.facebook) links.push({ icon: "facebook", label: host(p.facebook), href: p.facebook });
+  if (p.instagram)
+    links.push({ icon: "instagram", label: `@${p.instagram}`, href: `https://www.instagram.com/${encodeURIComponent(p.instagram)}/` });
+  if (p.github) links.push({ icon: "github", label: host(p.github), href: p.github });
+  if ("blog" in p && p.blog) links.push({ icon: "text", label: host(p.blog), href: p.blog });
+  p.related_webs.forEach((url) => links.push({ icon: "globe", label: host(url), href: url }));
+  return (
+    <div className="contact-links">
+      {links.map((l, i) => (
+        <a
+          key={i}
+          className="contact"
+          href={l.href}
+          title={l.icon === "pin" ? `${l.label} (opens Google Maps)` : undefined}
+          {...(l.href.startsWith("http") ? { target: "_blank", rel: "noreferrer noopener" } : {})}
+        >
+          <Icon name={l.icon} size={14} /> <span className="truncate">{l.label}</span>
+        </a>
+      ))}
+      {!links.length && <span className="muted small">No contact details yet</span>}
+    </div>
+  );
 }
 
 interface Draft {
@@ -103,17 +138,6 @@ export function PropertiesCard({ person, onSaved }: { person: Person; onSaved: (
     });
   }
 
-  const links: { icon: string; label: string; href: string }[] = [];
-  if (p.phone) links.push({ icon: "phone", label: p.phone, href: `tel:${p.phone.replace(/[^\d+]/g, "")}` });
-  if (p.email) links.push({ icon: "mail", label: p.email, href: `mailto:${p.email}` });
-  if (p.linkedin) links.push({ icon: "linkedin", label: host(p.linkedin), href: p.linkedin });
-  if (p.facebook) links.push({ icon: "facebook", label: host(p.facebook), href: p.facebook });
-  if (p.instagram)
-    links.push({ icon: "instagram", label: `@${p.instagram}`, href: `https://www.instagram.com/${encodeURIComponent(p.instagram)}/` });
-  if (p.github) links.push({ icon: "github", label: host(p.github), href: p.github });
-  if (p.blog) links.push({ icon: "text", label: host(p.blog), href: p.blog });
-  p.related_webs.forEach((url) => links.push({ icon: "globe", label: host(url), href: url }));
-
   if (editing) {
     return (
       <form className="card props-card editing" onSubmit={submit}>
@@ -178,19 +202,7 @@ export function PropertiesCard({ person, onSaved }: { person: Person; onSaved: (
           Priority {p.priority}
         </span>
         <FollowUpButton person={person} onClick={() => setFollowing(true)} />
-        <div className="contact-links">
-          {links.map((l, i) => (
-            <a
-              key={i}
-              className="contact"
-              href={l.href}
-              {...(l.href.startsWith("http") ? { target: "_blank", rel: "noreferrer noopener" } : {})}
-            >
-              <Icon name={l.icon} size={14} /> <span className="truncate">{l.label}</span>
-            </a>
-          ))}
-          {!links.length && <span className="muted small">No contact details yet</span>}
-        </div>
+        <ContactLinks of={p} />
         <button type="button" className="icon-btn" title="Edit details" onClick={() => setEditing(true)}>
           <Icon name="edit" size={15} />
         </button>

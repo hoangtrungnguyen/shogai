@@ -448,9 +448,10 @@ def test_vocab_matches_the_service():
 
 
 def test_vocab_covers_what_the_app_counts():
-    from shogai.main import create_app as _  # noqa: F401 — the jobs below are those main.py creates
+    from shogai.main import create_app as _  # noqa: F401 — the jobs below are those main.py and subjects.py create
 
-    source = (Path(__file__).parent.parent / "shogai" / "main.py").read_text(encoding="utf-8")
+    package = Path(__file__).parent.parent / "shogai"
+    source = "".join((package / name).read_text(encoding="utf-8") for name in ("main.py", "subjects.py"))
     for kind in VOCAB["jobs"]:
         assert f'jobs.create("{kind}"' in source
     assert set(VOCAB["providers"]) >= {"gemini", "local"}

@@ -99,7 +99,7 @@ class PeopleIndex:
         found: list[str] = []
         for m in _WIKI_RE.finditer(text):
             folder, _, target = m.group(1).strip().rpartition("/")
-            if folder.split("/")[-1] == "resources":
+            if folder.split("/")[-1] in ("resources", "orgs"):
                 continue
             slug = self.resolve(target.removesuffix(".md"))
             if slug and slug != exclude and slug not in found:
@@ -143,12 +143,12 @@ def link_people(store: Store, slugs: Iterable[str] | None = None) -> dict[str, A
     return {"scanned": scanned, "profiles": len(added), "links": sum(map(len, added.values())), "added": added}
 
 
-def build_graph(store: Store, resources: Iterable[str] = ()) -> dict[str, Any]:
+def build_graph(store: Store, others: Iterable[str] = ()) -> dict[str, Any]:
     """Edges between people from their profiles, and the References entries that match no one. An entry may also be
-    one of the user's ``resources`` (their names): that is neither."""
+    one of ``others``, the names of the user's resources and organizations: that is neither."""
     index = PeopleIndex(store.list_people())
     # "C# in Depth" too: reference_targets takes what follows a "#" for a heading.
-    others = {slugify(part) for name in resources for part in (name, name.split("#")[0])}
+    others = {slugify(part) for name in others for part in (name, name.split("#")[0])}
     edges: dict[tuple[str, str], dict[str, Any]] = {}
     unresolved: list[dict[str, str]] = []
     for person in index.people.values():

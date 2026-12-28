@@ -13,6 +13,7 @@ import { CirclePage } from "./pages/CirclePage";
 import { ConsumePage } from "./pages/ConsumePage";
 import { MePage } from "./pages/MePage";
 import { ModelsPage } from "./pages/ModelsPage";
+import { OrgPage } from "./pages/OrgPage";
 import { PeoplePage } from "./pages/PeoplePage";
 import { PersonPage } from "./pages/PersonPage";
 import { RequestsPage } from "./pages/RequestsPage";
@@ -58,6 +59,8 @@ function App() {
                 <Route path="/" element={<PeoplePage />} />
                 <Route path="/people/:slug" element={<PersonPage />} />
                 <Route path="/people/:slug/review" element={<ReviewPage />} />
+                <Route path="/orgs/:slug" element={<OrgPage />} />
+                <Route path="/orgs/:slug/review" element={<ReviewPage org />} />
                 <Route path="/circle" element={<CirclePage />} />
                 <Route path="/consume" element={<ConsumePage />} />
                 <Route path="/advisor" element={<AdvisorPage />} />

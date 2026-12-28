@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from functools import lru_cache
+from typing import Any, Literal, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
 
 Category = Literal[
     "identity",
@@ -115,6 +116,47 @@ class FactCheck(BaseModel):
     overall: str = Field(description="One-paragraph overall assessment of reliability.")
 
 
+# What an analysis says when the subject is an organization: for_org() swaps these into the schemas above.
+OrgCategory = Literal[
+    "identity",
+    "products_services",
+    "people_roles",
+    "culture",
+    "milestones",
+    "contact",
+    "relationship_with_user",
+    "other",
+]
+
+
+class OrgObservation(Observation):
+    category: OrgCategory
+    statement: str = Field(
+        description="One atomic fact or inference about the organization, as a standalone sentence. For one about "
+        "someone in it, name them.")
+
+
+class OrgPersonMention(PersonMention):
+    name: str = Field(description="Their full name, as written. Leave out people without a name.")
+    relation_to_subject: str = Field(
+        description="What they do there (e.g. 'CTO', 'recruiter', 'student'), or how they relate to it; 'unknown' if not said.")
+    member: bool = Field(description="True if they work, study or are a member there; false if they only have to do with it "
+                                     "(a customer, a supplier, a journalist…).")
+
+
+Analysis = TypeVar("Analysis", bound=SourceAnalysis)
+
+
+@lru_cache
+def for_org(schema: type[Analysis]) -> type[Analysis]:
+    """The same analysis, of an organization: categories that fit one, and who is part of it."""
+    return create_model(
+        f"Org{schema.__name__}", __base__=schema,
+        observations=(list[OrgObservation], Field(description="Atomic observations about the organization and its people.")),
+        people=(list[OrgPersonMention], Field(default_factory=list, description="Everyone the source names.")),
+    )
+
+
 class ProfileUpdate(BaseModel):
     summary: str = Field(description="One sentence (max 25 words) describing who this person is to the user.")
     relationship: str | None = Field(
@@ -127,6 +169,23 @@ class ProfileUpdate(BaseModel):
         "No YAML frontmatter and no 'Source Log' section."
     )
     changes: list[str] = Field(default_factory=list, description="Short bullets describing what changed in this update.")
+
+
+_AS_WRITTEN = "copied exactly as a source gives it. Null if no source does, or if it is one person's rather than the organization's."
+
+
+class OrgUpdate(ProfileUpdate):
+    """The merged profile of an organization, with its contact details where the sources give them."""
+
+    summary: str = Field(description="One sentence (max 25 words): what this organization is, and what it is to the user.")
+    relationship: str | None = Field(
+        default=None, description="What it is to the user if known, e.g. 'employer', 'client', 'university', 'landlord'.")
+    aliases: list[str] = Field(default_factory=list, description="Its other names: abbreviations, brands, former names.")
+    tags: list[str] = Field(default_factory=list, description="3-8 short lowercase tags (industry, products, contexts).")
+    website: str | None = Field(default=None, description=f"Its website, {_AS_WRITTEN}")
+    phone: str | None = Field(default=None, description=f"Its main phone number, {_AS_WRITTEN}")
+    email: str | None = Field(default=None, description=f"Its general e-mail address, {_AS_WRITTEN}")
+    address: str | None = Field(default=None, description=f"Its main address, {_AS_WRITTEN}")
 
 
 ResourceType = Literal["paper", "book", "chapter", "textbook", "thesis", "report", "course", "lecture", "other"]

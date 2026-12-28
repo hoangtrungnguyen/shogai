@@ -9,13 +9,15 @@ from typing import Any, Awaitable, Callable
 from ..config import Settings
 from ..gemini import GeminiService
 from ..observations import CATEGORY_LABELS, observation_line  # noqa: F401 — CATEGORY_LABELS re-exported
-from ..prompts import SUBJECT_CONTEXT
+from ..prompts import ANALYZER_SYSTEM, ORG_ANALYZER_SYSTEM, SUBJECT_CONTEXT
 from ..schemas import (
     AcademicExtraction,
+    Analysis,
     FactCheck,
     ImageAnalysis,
     MediaAnalysis,
     SourceAnalysis,
+    for_org,
 )
 
 StatusFn = Callable[[str], Awaitable[None]]
@@ -53,11 +55,22 @@ class SubjectContext:
     relationship: str
     aliases: list[str]
     known: str
+    kind: str = "person"  # or "org"
+
+    def system(self, settings: Settings) -> str:
+        """The analyzers' system prompt for this kind of subject."""
+        prompt = ORG_ANALYZER_SYSTEM if self.kind == "org" else ANALYZER_SYSTEM
+        return prompt.format(language=settings.language)
+
+    def schema(self, schema: type[Analysis]) -> type[Analysis]:
+        """What the analyzers ask for about this kind of subject."""
+        return for_org(schema) if self.kind == "org" else schema
 
     def render(self) -> str:
+        to_the_user = "what it is to the user" if self.kind == "org" else "relationship to the user"
         return SUBJECT_CONTEXT.format(
             name=self.name,
-            relationship=f" (relationship to the user: {self.relationship})" if self.relationship else "",
+            relationship=f" ({to_the_user}: {self.relationship})" if self.relationship else "",
             aliases=f"; also known as {', '.join(self.aliases)}" if self.aliases else "",
             known=self.known.strip() or "(nothing yet — this is a new profile)",
         )
@@ -150,8 +163,11 @@ def render_source_markdown(
         if analysis.quotes:
             out += ["## Quotes", ""] + [f"> “{q}”\n" for q in analysis.quotes]
 
-    if analysis.people:
-        out += ["## Other people", ""] + [f"- **{p.name}** — {p.relation_to_subject}" for p in analysis.people] + [""]
+    # Of an organization, those in it come first (orgs.py offers them as its people).
+    for heading, inside in (("## People in it", True), ("## Other people", False)):
+        named = [p for p in analysis.people if getattr(p, "member", False) is inside]
+        if named:
+            out += [heading, ""] + [f"- **{p.name}** — {p.relation_to_subject}" for p in named] + [""]
 
     if isinstance(analysis, AcademicExtraction):
         out += ["## Fact-check", ""]

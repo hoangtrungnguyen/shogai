@@ -11,6 +11,7 @@ import {
 import { api } from "../api";
 import { buildIndex, searchPeople, type PersonHit } from "../search";
 import { usePeople } from "../state";
+import { asPerson } from "../subjects";
 import type { LinkTarget, PersonSummary, ResourceSummary } from "../types";
 import { DEFAULT_PRIORITY } from "../util";
 import { linkText, openLink } from "../wikiLinks";
@@ -25,7 +26,7 @@ const TOP_BAR = 70;
 
 const composing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
 
-/** A resource in the shape the name search takes, so both kinds are found and ranked the same way. */
+/** A resource in the shape the name search takes, so all kinds are found and ranked the same way. */
 const searchable = (r: ResourceSummary) =>
   ({
     slug: r.slug,
@@ -80,9 +81,9 @@ interface Props extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value
   onChange: (text: string) => void;
 }
 
-/** A textarea that offers people and resources by name once you type [[. */
+/** A textarea that offers people, organizations and resources by name once you type [[. */
 export function LinkTextarea({ value, onChange, onKeyDown, ...rest }: Props) {
-  const { people } = usePeople();
+  const { people, orgs } = usePeople();
   const [resources, setResources] = useState<ResourceSummary[]>([]);
   const listId = useId();
   const area = useRef<HTMLTextAreaElement>(null);
@@ -105,21 +106,23 @@ export function LinkTextarea({ value, onChange, onKeyDown, ...rest }: Props) {
   const { index, targets, names } = useMemo(() => {
     const targets = new Map<PersonSummary, LinkTarget>();
     for (const p of people) targets.set(p, { kind: "person", slug: p.slug, name: p.name });
+    for (const o of orgs) targets.set(asPerson(o), { kind: "org", slug: o.slug, name: o.name });
     for (const r of resources) targets.set(searchable(r), { kind: "resource", slug: r.slug, name: r.name });
     return {
       targets,
       index: buildIndex([...targets.keys()]),
-      names: [...targets.values()].map((t) => t.name).concat(people.flatMap((p) => p.aliases)),
+      names: [...targets.values()].map((t) => t.name).concat([...people, ...orgs].flatMap((s) => s.aliases)),
     };
-  }, [people, resources]);
+  }, [people, orgs, resources]);
 
   const query = open?.query.trim();
   const hits = useMemo<PersonHit[]>(() => {
     if (query === undefined) return [];
     if (query) return searchPeople(index, query, { meta: false, limit: LIMIT });
-    const all = [...targets.keys()]; // nothing typed: the resources you edited last, then people
-    const recent = all.filter((x) => targets.get(x)!.kind === "resource").slice(0, LIMIT / 2);
-    return [...recent, ...all.slice(0, LIMIT - recent.length).filter((x) => !recent.includes(x))].map(asHit);
+    // Nothing typed: the resources you edited last, a few organizations, then people.
+    const some = (kind: LinkTarget["kind"], n: number) =>
+      [...targets.keys()].filter((x) => targets.get(x)!.kind === kind).slice(0, n);
+    return [...some("resource", 3), ...some("org", 2), ...some("person", LIMIT)].slice(0, LIMIT).map(asHit);
   }, [index, targets, query]);
   const current = Math.min(active, hits.length - 1);
 
@@ -203,7 +206,7 @@ export function LinkTextarea({ value, onChange, onKeyDown, ...rest }: Props) {
           id={listId}
           ref={list}
           role="listbox"
-          aria-label="Link to a person or a resource"
+          aria-label="Link to a person, an organization or a resource"
           style={open.style}
           onMouseDown={(e) => e.preventDefault()} // the focus stays in the note
         >
@@ -219,7 +222,7 @@ export function LinkTextarea({ value, onChange, onKeyDown, ...rest }: Props) {
                 onMouseMove={() => setActive(i)}
                 onClick={() => pick(hit)}
               >
-                {target.kind === "person" ? (
+                {target.kind !== "resource" ? (
                   <PersonResult hit={hit} />
                 ) : (
                   <>
