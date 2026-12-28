@@ -709,3 +709,21 @@ export interface RelaySyncResult extends RelayInfo {
   added: number;
   sent: number;
 }
+
+export type FlagVerdict = "green" | "mostly_green" | "mixed" | "caution" | "too_early";
+
+/** The Green flags reading of a person (people/<slug>/green-flags.md). */
+export interface GreenFlagReport {
+  verdict: FlagVerdict | null;
+  verdict_label: string;
+  confidence: "high" | "medium" | "low" | null;
+  /** ISO time it was made. */
+  assessed: string | null;
+  model: string | null;
+  /** How many sources the person had then. */
+  source_count: number | null;
+  /** Sources were added or removed since. */
+  stale: boolean;
+  /** The reading, citing sources like [s3]. */
+  markdown: string;
+}

@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { api, imageUrl, mediaUrl } from "../api";
 import { AliasEditor } from "../components/AliasEditor";
 import { DeleteMediaDialog } from "../components/DeleteMediaDialog";
+import { GreenFlagsPanel } from "../components/GreenFlagsPanel";
 import { IntentionPanel } from "../components/IntentionPanel";
 import { LinkTextarea } from "../components/LinkTextarea";
 import { Avatar } from "../components/Avatar";
@@ -18,7 +19,7 @@ import { subjectPath } from "../subjects";
 import type { MediaFile, Person, SourceDetail, SourceRecord, Subject } from "../types";
 import { formatBytes, KIND_META, timeAgo } from "../util";
 
-type Tab = "profile" | "intention" | "sources" | "media" | "markdown";
+type Tab = "profile" | "intention" | "flags" | "sources" | "media" | "markdown";
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const stripFrontmatter = (md: string) => md.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
@@ -456,6 +457,7 @@ export function PersonPage() {
           [
             ["profile", "Profile"],
             ["intention", "Intention"],
+            ["flags", "Green flags"],
             ["sources", `Sources · ${sources.length}`],
             ["media", `Media · ${media.length}`],
             ["markdown", "Markdown"],
@@ -486,6 +488,8 @@ export function PersonPage() {
           }}
         />
       )}
+
+      {tab === "flags" && <GreenFlagsPanel person={person} sources={sourceMap} onCite={cite} />}
 
       {tab === "sources" && (
         <div className="sources">

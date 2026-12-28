@@ -36,6 +36,7 @@ from .feedback import VOCAB as FEEDBACK_VOCAB
 from .feedback import ConsentRequired, Feedback, FeedbackUnavailable
 from .gemini import GeminiService, friendly_error
 from .graph import build_graph, link_people
+from .greenflags import GreenFlags
 from .ingest import IngestError, IngestPipeline, IngestRequest, detect_kind, link_kind
 from .jobs import JobManager
 from .keychain import AppKeys, KeychainError
@@ -232,6 +233,7 @@ def create_app(
     advisor = Advisor(store, gem, settings)
     library = Library(store, gem, settings)
     resources = Resources(store)
+    flags = GreenFlags(store, gem, settings)
     tmp_root = settings.data_dir / ".tmp"
     folder = PublicFolder(settings.public_root, store.trash_dir)
     queue = RequestQueue(settings.data_dir / REQUESTS_DIR, store.trash_dir)
@@ -613,6 +615,23 @@ def create_app(
     @app.delete("/api/people/{slug}/follow-ups/{item_id}")
     def delete_follow_up(slug: str, item_id: str):
         return person_view(store.delete_follow_up(slug, item_id))
+
+    @app.get("/api/people/{slug}/green-flags")
+    def get_green_flags(slug: str):
+        """The last Green flags reading of this person (people/<slug>/green-flags.md), or null."""
+        return {"report": flags.read(slug)}
+
+    @app.post("/api/people/{slug}/green-flags")
+    async def assess_green_flags(slug: str):
+        """Read everything about the person and (re)write their Green flags reading."""
+        require_gemini("flags")
+        store.get(slug)
+        try:
+            return {"report": await flags.assess(slug)}
+        except StoreError:
+            raise
+        except Exception as exc:  # noqa: BLE001  (the model's errors: quota, bad key, malformed answer…)
+            raise HTTPException(502, friendly_error(exc)) from exc
 
     app.include_router(subject_router(pipelines["person"], correctors["person"], resources, jobs, person_view,
                                       require_gemini))

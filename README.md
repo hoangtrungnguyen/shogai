@@ -399,6 +399,7 @@ is set: they go to that vision model.
 | `REVIEW` | The review chat that corrects a profile after a consume. An edit still applies when the model copies a passage without its `**` or `` ` `` marks; the marks around the change are kept |
 | `LIBRARY` | Finds papers and books mentioned in your notes |
 | `REPLY` | Drafts replies to the questions people send you through your relay |
+| `FLAGS` | The Green flags reading on a person's page (traits, likely behaviour, what to do next) |
 
 Video, audio, papers and PDF/Word documents always go to Gemini: the local model reads only text and images.
 Source notes record which model wrote them (`model: qwen3.5-0.8b`), the *Token usage* page lists local calls under
@@ -614,7 +615,7 @@ time. The running version shows in the sidebar footer (hover it for commit and b
 |---|---|---|
 | `GEMINI_API_KEY` | — | Required unless every job you use runs locally. Values in `backend/.env` override variables exported in your shell. |
 | `SHOGAI_PROVIDER` | `gemini` | `local` runs the AI jobs on the local model (see *Local AI model*); video, audio and papers stay on Gemini. The Models page overrides it per job |
-| `SHOGAI_PROVIDER_<JOB>` | — | Per job: `TEXT`, `IMAGE`, `SYNTHESIZE`, `ADVISOR`, `REVIEW`, `LIBRARY`, `REPLY` = `gemini` or `local` |
+| `SHOGAI_PROVIDER_<JOB>` | — | Per job: `TEXT`, `IMAGE`, `SYNTHESIZE`, `ADVISOR`, `REVIEW`, `LIBRARY`, `REPLY`, `FLAGS` = `gemini` or `local` |
 | `SHOGAI_OFFLINE` | off | `1` blocks every cloud call (Gemini, vision API, the local model's internet tools); local jobs keep working |
 | `SHOGAI_LOCAL_LLM_URL` | `http://127.0.0.1:8095/v1` | The local model's API (`./scripts/local-llm.sh`) |
 | `SHOGAI_LOCAL_LLM_CTX` | `8192` | Its context window; set the same value for the script and the backend |

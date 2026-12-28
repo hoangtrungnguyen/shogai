@@ -3,6 +3,7 @@ import type {
   Correction,
   DownloadStatus,
   FeedbackInfo,
+  GreenFlagReport,
   ReviewEvent,
   GraphData,
   Health,
@@ -127,6 +128,11 @@ export const api = {
   /** Save the user's intention for the relationship (intention.md); empty removes it. */
   setIntention: (slug: string, markdown: string) =>
     request<Person>(`${p(slug)}/intention`, json("PUT", { markdown })),
+  /** The last Green flags reading of the person, or null. */
+  greenFlags: (slug: string) => request<{ report: GreenFlagReport | null }>(`${p(slug)}/green-flags`),
+  /** Read everything about the person and write a new Green flags reading (takes a while). */
+  assessGreenFlags: (slug: string) =>
+    request<{ report: GreenFlagReport }>(`${p(slug)}/green-flags`, { method: "POST" }),
   updateProperties: (slug: string, props: Partial<PersonProperties>) =>
     request<Person>(`${p(slug)}/properties`, json("PATCH", props)),
   /** Replace the nicknames; the server tidies them and leaves out the name itself. */

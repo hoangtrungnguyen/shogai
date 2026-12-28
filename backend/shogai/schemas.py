@@ -211,3 +211,57 @@ class FoundResource(BaseModel):
 
 class LibraryExtraction(BaseModel):
     resources: list[FoundResource] = Field(default_factory=list)
+
+
+# ----------------------------------------------------------------- green flags
+FlagVerdict = Literal["green", "mostly_green", "mixed", "caution", "too_early"]
+Confidence = Literal["high", "medium", "low"]
+Likelihood = Literal["likely", "possible", "unlikely"]
+
+
+def _source_ids() -> Any:
+    return Field(default_factory=list, description="Ids of the notes that support it, e.g. ['s2', 's5']. Never invent ids.")
+
+
+class Flag(BaseModel):
+    flag: str = Field(description="The signal as a short label (at most 8 words), e.g. 'Keeps small promises'.")
+    evidence: str = Field(description="1-2 sentences: what in the notes shows it (a behaviour, quote or event).")
+    sources: list[str] = _source_ids()
+
+
+class Trait(BaseModel):
+    trait: str = Field(description="A characteristic as a short label (at most 5 words).")
+    description: str = Field(description="1-2 sentences on how it shows, in this person's own situation.")
+    sources: list[str] = _source_ids()
+
+
+class Prediction(BaseModel):
+    behavior: str = Field(description="What they will probably do, as one concrete sentence (a situation and a reaction).")
+    likelihood: Likelihood
+    reasoning: str = Field(description="1 sentence: the pattern in the notes this follows from.")
+    sources: list[str] = _source_ids()
+
+
+class Action(BaseModel):
+    action: str = Field(description="One concrete thing the user can do, starting with a verb.")
+    why: str = Field(description="1 sentence: why it suits this person and the user's intention.")
+    when: str | None = Field(default=None, description="When or how soon, if it matters (e.g. 'this week', 'next time you meet').")
+
+
+class FlagReport(BaseModel):
+    """The Green flags reading of one person (FLAGS_SYSTEM)."""
+
+    verdict: FlagVerdict = Field(
+        description="green = clear green flag; mostly_green = good signs with small watch-outs; mixed = real good "
+        "and bad signs; caution = the warning signs weigh more; too_early = too little in the notes to say."
+    )
+    confidence: Confidence = Field(description="How much the notes support the verdict (amount and directness of evidence).")
+    summary: str = Field(description="2-3 sentences: the verdict and the main reasons, addressed to the user ('you').")
+    green_flags: list[Flag] = Field(default_factory=list, description="Healthy signs, strongest first (0-6).")
+    watch_outs: list[Flag] = Field(default_factory=list, description="Warning signs or open concerns, most serious first (0-6).")
+    characteristics: list[Trait] = Field(default_factory=list, description="Their main characteristics (3-7).")
+    predictions: list[Prediction] = Field(default_factory=list, description="Likely future behaviour (2-6).")
+    actions: list[Action] = Field(default_factory=list, description="What the user should do toward them, most useful first (2-6).")
+    unknowns: list[str] = Field(
+        default_factory=list, description="Up to 4 things worth finding out to judge better, as short questions."
+    )

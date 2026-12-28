@@ -27,6 +27,7 @@ JOB_INFO: dict[str, tuple[str, str]] = {
     "library": ("Resources scan", "Finds papers and books mentioned in your notes"),
     "reply": ("Reply drafts", "Drafts answers to the questions people send you through your relay, and answers visitors "
               "on your public page when SHOGAI_PUBLIC_ASK is on"),
+    "flags": ("Green flags", "Reads everything about a person: traits, likely behaviour, what to do next"),
 }
 ALWAYS_GEMINI = ["Videos", "Audio and voice memos", "Papers (with fact-check)", "PDF and Word documents"]
 
@@ -108,7 +109,7 @@ def gemini_model(settings: Settings, job: str) -> str:
         return settings.model_vision
     if job == "synthesize":
         return settings.model_synthesize
-    if job in ("advisor", "review", "reply"):
+    if job in ("advisor", "review", "reply", "flags"):
         return settings.model_advisor
     return settings.model_analyze
 

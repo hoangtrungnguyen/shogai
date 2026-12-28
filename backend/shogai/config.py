@@ -47,7 +47,7 @@ def _env_bool(name: str, default: bool) -> bool:
 PROVIDERS = ("gemini", "local")
 # Jobs the local model can take over (SHOGAI_PROVIDER_<JOB>). Video, audio, papers and PDF/Word documents
 # always go to Gemini: the local model reads text and images only.
-LOCAL_JOBS = ("text", "image", "synthesize", "advisor", "review", "library", "reply")
+LOCAL_JOBS = ("text", "image", "synthesize", "advisor", "review", "library", "reply", "flags")
 
 
 def offline_message(service: str) -> str:

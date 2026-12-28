@@ -6050,6 +6050,70 @@ mark.hl {
   gap: 8px;
 }
 
+/* -------------------------------------------------------------- green flags */
+
+.flags {
+  padding: 22px 26px;
+}
+
+.flags.empty {
+  text-align: center;
+  padding: 36px 26px;
+}
+
+.flags.empty h2 {
+  font-size: 21px;
+  margin-bottom: 8px;
+}
+
+.flags.empty > p {
+  max-width: 520px;
+  margin: 0 auto 18px;
+}
+
+.flags-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.flags-again {
+  margin-left: auto;
+}
+
+.flags-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--paper-deep);
+  color: var(--ink-soft);
+}
+
+.flags-verdict.v-green,
+.flags-verdict.v-mostly_green {
+  background: var(--matcha-wash);
+  color: var(--matcha);
+}
+
+.flags-verdict.v-mixed {
+  background: var(--kincha-wash);
+  color: var(--kincha);
+}
+
+.flags-verdict.v-caution {
+  background: var(--shu-wash);
+  color: var(--shu-deep);
+}
+
+.flags-stale .btn {
+  margin-left: auto;
+}
+
 /* --------------------------------------------------------------- resources */
 
 .resource-form {
