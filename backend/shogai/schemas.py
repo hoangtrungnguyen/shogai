@@ -213,6 +213,28 @@ class LibraryExtraction(BaseModel):
     resources: list[FoundResource] = Field(default_factory=list)
 
 
+# ------------------------------------------------------------ sorting a folder
+class FolderPerson(BaseModel):
+    name: str = Field(description="The person's fullest name, copied exactly as written in a path or a text.")
+    nicknames: list[str] = Field(
+        default_factory=list, description="Other names a text gives this same person, copied exactly. Usually none.")
+    relationship: str = Field(
+        default="", description="What they are to the user, copied exactly from a folder name or a text; else empty.")
+
+
+class FiledUnder(BaseModel):
+    file: int = Field(description="Number of the FILE.")
+    person: str = Field(default="", description="The name (as in `people`) of the ONE person it is about; empty if unsure.")
+    reason: str = Field(default="", description="Only when person is empty: why, in at most 10 words.")
+
+
+class FolderSorting(BaseModel):
+    """Which person each file of a folder is about (FOLDER_SYSTEM)."""
+
+    people: list[FolderPerson] = Field(default_factory=list)
+    files: list[FiledUnder] = Field(default_factory=list, description="Every FILE of the request, once.")
+
+
 # ----------------------------------------------------------------- green flags
 FlagVerdict = Literal["green", "mostly_green", "mixed", "caution", "too_early"]
 Confidence = Literal["high", "medium", "low"]

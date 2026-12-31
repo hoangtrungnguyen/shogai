@@ -8,6 +8,7 @@ const PAGES = ["circle", "consume", "advisor", "resources", "me", "requests", "u
  * The route template of a path: what the weekly usage counts name a page by. Never the path itself, which can name
  * a person (/people/<slug>): "/people/minh-anh" is "person", "/people/minh-anh/review" is "review". An organization's
  * page (/orgs/<slug>) is "org", and its review is "review" too; a resource's (/resources/<slug>) is "resource".
+ * Sorting a folder (/consume/folder) is part of "consume".
  */
 export function routeTemplate(pathname: string): string {
   const parts = pathname.split("/").filter(Boolean);
@@ -18,6 +19,7 @@ export function routeTemplate(pathname: string): string {
     return "other";
   }
   if (parts[0] === "resources" && parts.length === 2) return "resource";
+  if (parts.join("/") === "consume/folder") return "consume";
   return parts.length === 1 && PAGES.includes(parts[0]) ? parts[0] : "other";
 }
 

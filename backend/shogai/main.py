@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from pathlib import Path
 from datetime import date as Date
 from datetime import datetime
@@ -41,6 +42,7 @@ from .ingest import IngestError, IngestPipeline, IngestRequest, detect_kind, lin
 from .jobs import JobManager
 from .keychain import AppKeys, KeychainError
 from .library import Library
+from .organize import HEAD_CHARS, MAX_FILES, Entry, PlannedPerson, file_person, make_plan
 from .orgs import Orgs, org_router
 from .properties import migrate_properties
 from .public import (
@@ -129,6 +131,17 @@ class ResourceWrite(BaseModel):
     url: str = Field(default="", max_length=4000)
     markdown: str = Field(default="", max_length=1_000_000)  # the note, with its [[links]]
     org: str | None = Field(default=None, max_length=100)  # the organization it belongs to; "" is none
+
+
+class FolderFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1, max_length=2000)  # with the picked folder's own name first
+    size: int = Field(ge=0)
+    head: str = Field(default="", max_length=HEAD_CHARS)  # how a text file begins
+
+
+class FolderListing(BaseModel):
+    files: list[FolderFile] = Field(min_length=1, max_length=MAX_FILES)
 
 
 class PublicFileWrite(BaseModel):
@@ -728,6 +741,46 @@ def create_app(
         job.task = asyncio.create_task(
             pipelines[db.kind].run(job, IngestRequest(slug=target.slug, items=items, cleanup=cleanup)))
         return job.snapshot()
+
+    # ------------------------------------------------------- sorting a folder
+    @app.post("/api/organize/plan", summary="Whom each file of a folder is about, by its path and first lines")
+    async def plan_folder(body: FolderListing):
+        """Creates nothing. Files that aren't clearly about one person are left out, with the reason."""
+        require_gemini("text")
+        entries = [Entry(f.path, f.size, f.head) for f in body.files]
+        known = await run_in_threadpool(store.list_people)
+        try:
+            return asdict(await make_plan(gem, settings, entries, known))
+        except IngestError:
+            raise
+        except Exception as exc:  # noqa: BLE001  (the model's errors: quota, bad key, malformed answer…)
+            raise HTTPException(502, friendly_error(exc)) from exc
+
+    @app.post("/api/organize/person", status_code=201, summary="Put files of a folder in one person's folder")
+    def organize_person(
+        name: str = Form(min_length=1, max_length=120),
+        relationship: str = Form("", max_length=200),
+        aliases: str = Form("[]"),
+        slug: str = Form(""),  # someone already in Shōgai; empty creates them
+        paths: str = Form(...),  # one per file: where it was in the picked folder
+        files: list[UploadFile] = File(...),
+    ):
+        try:
+            alias_list, path_list = json.loads(aliases), json.loads(paths)
+            assert all(isinstance(x, list) and all(isinstance(s, str) for s in x) for x in (alias_list, path_list))
+            assert len(path_list) == len(files)
+        except (json.JSONDecodeError, AssertionError):
+            raise HTTPException(400, "aliases and paths must be JSON arrays of strings, with one path per file.")
+        for path in path_list:  # everything is checked before the disk is touched
+            detect_kind(path)
+        planned = PlannedPerson(name, relationship, alias_list, slug or None)
+        tmp_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
+            sources = []
+            for i, (path, upload) in enumerate(zip(path_list, files)):
+                sources.append((path, Path(tmp) / str(i)))
+                _copy_upload(upload, sources[-1][1])
+            return asdict(file_person(store, planned, sources))
 
     # ------------------------------------------------------------------ graph
     @app.get("/api/graph")

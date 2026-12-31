@@ -6429,3 +6429,60 @@ input.member-role {
   padding-left: 5px;
   cursor: pointer;
 }
+
+/* ------------------------------------------------------- sorting a folder */
+.organize {
+  max-width: 820px;
+}
+
+.organize .step-card {
+  padding-bottom: 22px;
+  margin-bottom: 18px;
+}
+
+.organize .submit-row {
+  margin-top: 18px;
+}
+
+.organize-row {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.organize-person {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  cursor: pointer;
+}
+
+.organize-row details {
+  margin: 4px 0 0 24px;
+}
+
+.organize summary {
+  color: var(--ink-soft);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.organize-files {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.organize-files.scroll {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.organize-left {
+  margin-top: 26px;
+}
+
+.organize-left h3 {
+  font-size: 16px;
+}

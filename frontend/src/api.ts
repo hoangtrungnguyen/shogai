@@ -46,6 +46,7 @@ import type {
 } from "./types";
 import { cleanQuestion } from "./ask/question";
 import type { Observation } from "./observations";
+import type { FolderPlan, PlannedPerson } from "./organize";
 import { reach } from "./reach";
 import { orgRef, subjectPath } from "./subjects";
 
@@ -115,6 +116,9 @@ export const api = {
   /** Open the downloaded DMG in the Finder, where the app can't replace itself. */
   openUpdateInstaller: (version: string) => request<UpdateInfo>("/api/update/installer", json("POST", { version })),
   updateSeen: () => request<UpdateInfo>("/api/update/seen", { method: "POST" }),
+  /** Whom each file of a folder is about; creates nothing. */
+  planFolder: (files: { path: string; size: number; head: string }[]) =>
+    request<FolderPlan>("/api/organize/plan", json("POST", { files })),
   usage: (limit = 200, since?: string) =>
     request<UsageSummary>(`/api/usage?limit=${limit}${since ? `&since=${encodeURIComponent(since)}` : ""}`),
   people: () => request<PersonSummary[]>("/api/people"),
@@ -282,6 +286,21 @@ export function ingest(person: string, thoughts: string, files: IngestFile[], li
   form.append("links", JSON.stringify(links));
   for (const f of files) form.append("files", f.file, f.file.name);
   return request<JobSnapshot>("/api/ingest", { method: "POST", body: form });
+}
+
+/** Put files of a folder in one person's folder; without a slug it creates them. */
+export function organizePerson(
+  person: PlannedPerson,
+  files: [path: string, file: File][],
+): Promise<{ slug: string; name: string; added: number; duplicates: number; filled: string[] }> {
+  const form = new FormData();
+  form.append("name", person.name);
+  form.append("relationship", person.relationship);
+  form.append("aliases", JSON.stringify(person.aliases));
+  form.append("slug", person.slug ?? "");
+  form.append("paths", JSON.stringify(files.map(([path]) => path)));
+  for (const [, file] of files) form.append("files", file, file.name);
+  return request("/api/organize/person", { method: "POST", body: form });
 }
 
 export function mediaUrl(slug: string, path: string): string {

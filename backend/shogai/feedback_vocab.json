@@ -18,7 +18,7 @@
   "outcomes": ["done", "error"],
   "tasks": [
     "text", "image", "video", "audio", "academic", "academic_factcheck", "synthesize", "advisor", "review", "library",
-    "public_reply", "public_ask", "flags"
+    "public_reply", "public_ask", "flags", "organize"
   ],
   "providers": ["gemini", "local", "vision", "server"]
 }
