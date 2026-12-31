@@ -27,6 +27,10 @@ import tarfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .config import Settings
 
 SKIPPED = {".cache", ".tmp", ".shogai.lock"}  # top level only: previews and temporary files, rebuilt when needed
 LOCK = ".shogai.lock"
@@ -91,7 +95,8 @@ def find_data(folder: Path) -> Path:
         return folder / "data"
     raise DataFolderError(
         f"{folder} is not a Shōgai data folder: it has no people folder. Choose the folder with people/ in it "
-        "(data/ in a source checkout or a Docker install)."
+        "(data/ in a source checkout or a Docker install). To sort loose files into people first: "
+        "python -m shogai organize FOLDER NEW_FOLDER."
     )
 
 
@@ -286,7 +291,8 @@ def copy_data(data_dir: Path, folder: Path) -> Contents:
 
 
 def cli(argv: list[str]) -> int:
-    """`python -m shogai import FOLDER`, `copy FOLDER` and `backup`, for the data folder of the settings in use."""
+    """`python -m shogai import FOLDER`, `copy FOLDER` and `backup`, for the data folder of the settings in use; and
+    `organize FOLDER NEW_FOLDER` (shogai.organize)."""
     from .config import load_settings
 
     parser = argparse.ArgumentParser(prog="python -m shogai")
@@ -296,8 +302,15 @@ def cli(argv: list[str]) -> int:
     other = commands.add_parser("copy", help="copy the data folder into FOLDER, to keep the data there")
     other.add_argument("folder", type=Path, help="a new or empty folder")
     commands.add_parser("backup", help="back up the data folder now")
+    sort = commands.add_parser("organize", help="sort a folder of loose files into a new Shōgai data folder, with AI")
+    sort.add_argument("folder", type=Path, help="the folder to sort; it is only read")
+    sort.add_argument("out", type=Path, help="a new or empty folder, for `import` afterwards")
+    sort.add_argument("--dry-run", action="store_true", help="show whom each file is about and stop")
+    sort.add_argument("--yes", action="store_true", help="create the folders without asking")
     args = parser.parse_args(argv)
     settings = load_settings()
+    if args.command == "organize":
+        return _organize(settings, args)
     try:
         if args.command == "import":
             print(import_data(args.folder, settings.data_dir, settings.backups).report())
@@ -320,3 +333,21 @@ def cli(argv: list[str]) -> int:
         print(f"{args.command.capitalize()} failed: {exc}", file=sys.stderr)
         return 1
     return 0
+
+
+def _organize(settings: Settings, args: argparse.Namespace) -> int:
+    from .gemini import friendly_error
+    from .keychain import AppKeys
+    from .model_choices import CHOICES_FILE, ModelChoices
+    from .organize import organize
+
+    # As the app: a switch to the local model on the Models page also keeps these notes on this computer.
+    settings = settings.with_overrides(choices=ModelChoices(settings.data_dir / CHOICES_FILE),
+                                       app_keys=AppKeys() if settings.desktop else None)
+    try:
+        return organize(settings, args.folder, args.out, dry_run=args.dry_run, yes=args.yes)
+    except (DataFolderError, OSError, ValueError) as exc:
+        print(f"Organize failed: {exc}", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001 — the model's errors: quota, bad key, malformed answer…
+        print(f"Organize failed: {friendly_error(exc)}", file=sys.stderr)
+    return 1

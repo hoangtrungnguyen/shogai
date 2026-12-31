@@ -339,6 +339,9 @@ export function ConsumePage() {
           <h1>Consume</h1>
           <p className="sub">Feed Shōgai what you know. Gemini analyzes each source and updates one Markdown profile.</p>
         </div>
+        <Link className="btn" to="/consume/folder" title="One folder per person, out of a folder of loose files">
+          <Icon name="users" size={16} /> Sort a folder…
+        </Link>
       </header>
 
       <div className="consume-grid">

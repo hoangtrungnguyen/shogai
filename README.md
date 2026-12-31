@@ -42,6 +42,21 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
   `profile.md`, citing each fact as `[s3]` and marking inferences `(likely)` / `(uncertain)`.
 - Progress streams live (SSE). Jobs run in the background — navigate away and they keep going.
 
+**Sort a folder** (`/consume/folder`, or `python -m shogai organize`)
+- Pick a folder of loose files: an AI model says whom each file is about, you check the list, and Shōgai puts the files
+  in one folder per person (someone new, or someone already in your circle). Your folder is only read.
+- The model sees each file's path and the first 2,000 characters of text files; photos, recordings and PDFs are not
+  opened. It only names a person: `backend/shogai/organize.py` checks every answer and makes the folders.
+- A file is kept only when its own path or first lines name that person. Unknown or ambiguous ones are left out and
+  listed with the reason: `IMG_2041.jpg` on its own, `lan.jpg` when you know two people called Lan, `ha.jpg` with both a
+  Hà and a Hạ, a dinner with three people, a file type Shōgai can't read.
+- Files go to `media/`, `.md` and `.txt` notes also become sources, word for word, and the phone, email and links written
+  in them fill the empty properties (not when two notes disagree). Identical copies are added once.
+- It does not read what the notes say about someone, look at photos or link people: *Rebuild profile* on their page reads
+  the notes afterwards.
+- From the command line it makes a data folder of its own, which `import` then takes:
+  `cd backend && uv run python -m shogai organize ~/Documents/People ~/Shogai/sorted` (`--dry-run` only shows the plan).
+
 **Advisor** (`/advisor`)
 - Streaming chat. Focus on one or more people (their full profiles go into context), or ask
   open questions — the agent calls tools to list people, read profiles, search all notes, open
@@ -392,7 +407,7 @@ is set: they go to that vision model.
 
 | Job (`SHOGAI_PROVIDER_<JOB>`) | What the local model does |
 |---|---|
-| `TEXT` | Analyses typed notes, text files (`.md`, `.txt`, …) and links (read with its `open_url` tool, so only while online) |
+| `TEXT` | Analyses typed notes, text files (`.md`, `.txt`, …) and links (read with its `open_url` tool, so only while online); also says whom each file is about in *Sort a folder* |
 | `IMAGE` | Analyses photos and screenshots with its vision projector (HEIC converted to PNG first). It gets the visible scene right but writes about a third of the cloud model's details and names no other people ([comparison](docs/local-photo-comparison.md), measured with VisionPsy2-850M); its photos never become a profile picture, since it calls a bowl of ramen a portrait |
 | `SYNTHESIZE` | Nothing: the app merges source notes into `profile.md` itself (`backend/shogai/filing.py`). Each observation goes under its heading as it is, with its citation. The model is too small to rewrite a profile: it repeated itself until its answer was cut off, or wrote examples from its instructions down as facts. What Gemini or you wrote in the profile stays |
 | `ADVISOR` | The Advisor chat, with the app's tools plus the internet tools below while online. Small models rarely look things up on their own, so the app first reads the profiles of the people a question names and runs the searches the model plans (translated into the notes' language, e.g. *xe máy* → *motorcycle*). A question about someone's note or quote opens the source it cites (`[s3]`), else their newest source about them |
@@ -703,6 +718,8 @@ from the version's commit.
 | `GET /api/people/{slug}/media[/{file}]` | original uploads |
 | `GET /api/search?q=&limit=` | notes (profiles and sources) that mention every word of `q`, accents optional: one hit per note with a plain-text snippet and highlight `ranges` |
 | `POST /api/ingest` | multipart: `person`, `thoughts`, `files[]`, `manifest` (JSON `[{kind, note}]`), `links` (JSON `[{url, kind, note}]`) → job |
+| `POST /api/organize/plan` | `{files: [{path, size, head}]}` (`head`: how a text file begins) → `{people: [{name, relationship, aliases, slug, files}], left_out: [{path, reason}]}`; creates nothing |
+| `POST /api/organize/person` | multipart: `name`, `relationship`, `aliases` (JSON), `slug` (empty creates them), `files[]`, `paths` (JSON, one per file) → `{slug, name, added, duplicates, filled}` |
 | `GET /api/graph` | links between people from their References sections (+ entries that match no one) |
 | `POST /api/graph/link` | add the links found in notes and profiles to References sections; returns the new graph |
 | `GET/POST /api/resources` | your resources, last edited first / add one (`{name, url?, markdown?}`) |
@@ -768,6 +785,8 @@ Gemini, or to your own server when `SHOGAI_OUTBOUND_CLIENT` is set (it can read 
 (links it reads and web searches it makes do leave it) (uploaded video/audio/PDF files are deleted from Gemini right after
 analysis; they would otherwise expire after 48 h). The analyzers are instructed not to infer sensitive
 traits (health, religion, sexuality, politics…) from appearance and not to identify people by their face.
+*Sort a folder* sends the paths of the folder's files, the start of its text files and the names of the people in your
+circle to Gemini, or to the local model when *Notes & links* is set to Local on the Models page.
 
 Feedback is off until you allow it. Then the app sends your quick-form answers and weekly counts of pages (by kind),
 AI jobs and model calls, with a random install id, to the developer's feedback service on Google Cloud; never your
