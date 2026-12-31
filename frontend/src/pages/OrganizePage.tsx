@@ -123,8 +123,8 @@ export function OrganizePage() {
           <span className="step-no">1</span> Choose a folder
         </h2>
         <p className="muted small">
-          To see whom a file is about, {reader} gets its path and, for text files, the first lines. Photos, recordings and
-          PDFs are not opened. Your folder stays as it is: the files are copied.
+          To see whom a file is about, {reader} gets its path, the first lines of text files and the names of the people in
+          your circle. Photos, recordings and PDFs are not opened. Your folder stays as it is: the files are copied.
         </p>
         <div>
           <button type="button" className="btn primary" disabled={!!stage} onClick={() => inputRef.current?.click()}>
