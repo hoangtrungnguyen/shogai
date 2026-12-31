@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ingest } from "../api";
 import { Icon } from "../components/Icon";
@@ -6,6 +6,8 @@ import { LinkTextarea } from "../components/LinkTextarea";
 import { ObservationEditor } from "../components/ObservationEditor";
 import { PersonPicker } from "../components/PersonPicker";
 import { VoiceRecorder, type Recording } from "../components/VoiceRecorder";
+import { pastedFiles } from "../paste";
+import { IS_MAC } from "../platform";
 import { useJobs, usePeople, type TrackedJob } from "../state";
 import { isOrg, orgRef, subjectPath } from "../subjects";
 import type { SourceKind } from "../types";
@@ -186,6 +188,8 @@ export function ConsumePage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const inputRef = useRef<HTMLInputElement>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const dropRef = useRef<HTMLDivElement>(null);
   const filesRef = useRef(files);
   filesRef.current = files;
 
@@ -277,12 +281,17 @@ export function ConsumePage() {
     addFiles(e.dataTransfer.files);
   }
 
-  function onPaste(e: ClipboardEvent) {
-    if (e.clipboardData.files.length) {
+  // On the document: with nothing focused, a paste never reaches the page's own elements.
+  useEffect(() => {
+    function onPaste(e: ClipboardEvent) {
+      const pasted = pastedFiles(e, pageRef.current, dropRef.current);
+      if (!pasted) return;
       e.preventDefault();
-      addFiles(e.clipboardData.files);
+      addFiles(pasted);
     }
-  }
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, []);
 
   const hasPerson = isNew ? !!newName.trim() : !!chosen;
   // A link typed in the box but not added with "Add" is consumed too, not silently dropped.
@@ -333,7 +342,7 @@ export function ConsumePage() {
   const selected = (aboutOrg ? orgs : people).find((s) => (s.ref ?? s.slug) === chosen);
 
   return (
-    <div className="page consume" onPaste={onPaste}>
+    <div className="page consume" ref={pageRef}>
       <header className="page-head">
         <div>
           <h1>Consume</h1>
@@ -441,6 +450,7 @@ export function ConsumePage() {
             </div>
 
             <div
+              ref={dropRef}
               className={`dropzone ${dragOver ? "over" : ""}`}
               onDragOver={(e) => {
                 e.preventDefault();
@@ -455,7 +465,7 @@ export function ConsumePage() {
             >
               <Icon name="upload" size={26} />
               <strong>Drop photos, videos, voice memos, papers or text files</strong>
-              <span className="muted small">click to browse · or paste a screenshot (⌘V)</span>
+              <span className="muted small">click to browse · or point here and paste an image ({IS_MAC ? "⌘V" : "Ctrl+V"})</span>
               <input
                 ref={inputRef}
                 type="file"
