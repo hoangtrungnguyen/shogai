@@ -10,6 +10,9 @@ Gemini turns each input into a cited source note and merges them into one Markdo
 - `backend/shogai/filing.py` — profile merging when it is set to the local model: code files the source notes' observations
   into the profile, no model rewrites it (Qwen3.5-0.8B looped or invented facts). `local_llm.session()` caps what the local
   model writes per consume or library scan (400,000 tokens); `loop_cut` stops it when it repeats itself.
+- `backend/shogai/organize.py` — sorts a folder of loose files into people (Consume ▸ Sort a folder, `python -m shogai
+  organize FOLDER NEW_FOLDER`): the model only says whom each file is about, from paths and first lines; code keeps an
+  answer only when the file itself names that person and nobody else, and makes the folders. No observations, no links.
 - `backend/shogai/outbound.py` — with `SHOGAI_OUTBOUND_CLIENT` set, reply drafts come from the user's own AI: it runs the
   `outbound-client` program of outbound-router (a separate project), with the prompt on standard input, never as an argument.
 - `feedback/` — the developer's feedback service (FastAPI, Firestore, one image for two Cloud Run services: public
