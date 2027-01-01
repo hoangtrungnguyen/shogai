@@ -23,7 +23,8 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 
 **Consume Info** (`/consume`)
 - Pick a person or an organization (or create one), then add any mix of: personal thoughts, image files, videos, audio,
-  PDFs / text files, and links (YouTube, arXiv / DOI / PDF URLs, web pages). Paste screenshots with ⌘V.
+  PDFs / text files, and links (YouTube, arXiv / DOI / PDF URLs, web pages). Paste an image with ⌘V (Ctrl+V):
+  point at the drop area, no click needed.
 - Voice memos: *Record a memo* records you in the browser (pause, resume, listen back before you consume it);
   *Upload a recording* adds a voice message or call recording (m4a, mp3, wav, ogg, opus, webm…). On a Mac, the page
   shows the folder of Apple's Voice Memos app, to copy and paste into the file dialog (⇧⌘G). Gemini takes the
