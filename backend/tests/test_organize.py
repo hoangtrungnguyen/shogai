@@ -151,8 +151,31 @@ async def test_a_file_given_to_two_people_or_forgotten_is_left_out(settings):
 
 
 async def test_a_shogai_data_folder_is_not_sorted(settings):
-    with pytest.raises(OrganizeError, match="already in Shōgai's format"):
-        await make_plan(FakeGem({}), settings, [Entry("data/people/lan/profile.md")])
+    for path in ("data/people/lan/profile.md", "data/orgs/acme/profile.md", "repo/data/people/lan/profile.md"):
+        with pytest.raises(OrganizeError, match="already in Shōgai's format"):
+            await make_plan(FakeGem({}), settings, [Entry(path)])
+
+
+async def test_a_data_folder_in_the_picked_one_is_not_read(settings):
+    """Change folder… makes one, "Shogai", in a folder that holds other things."""
+    gem = FakeGem({"S/Lan Anh/a.txt": "Lan Anh"})
+    seen = []
+    ask = gem.generate_structured
+
+    async def spy(**kwargs):
+        seen.append(kwargs["contents"])
+        return await ask(**kwargs)
+
+    gem.generate_structured = spy
+    inside = ["S/Shogai/people/mai/profile.md", "S/Shogai/people/mai/media/Lan Anh.jpg", "S/Shogai/logs/usage.csv",
+              "S/Shogai/old/people/mai/profile.md"]
+    plan = await make_plan(gem, settings, [Entry("S/Lan Anh/a.txt", 3, "tea"), Entry("S/Shogai notes.txt", 3, "x"),
+                                           *(Entry(p, 9, "Lan Anh, secret") for p in inside)])
+    assert [(p.name, p.files) for p in plan.people] == [("Lan Anh", ["S/Lan Anh/a.txt"])]
+    assert [o.path for o in plan.left_out] == ["S/Shogai notes.txt"]  # beside it, not in it
+    assert [(o.path, o.reason) for o in plan.skipped] == [("S/Shogai", "a Shōgai data folder (4 files)")]
+    assert "S/Shogai: a Shōgai data folder" in org.describe(plan)
+    assert len(seen) == 1 and "secret" not in seen[0] and "mai" not in seen[0]  # nothing of it goes to the model
 
 
 async def test_local_notes_are_sorted_by_the_local_model(settings, monkeypatch):
@@ -288,6 +311,38 @@ def test_api_plans_then_files(settings):
         assert client.post("/api/organize/person", data={"name": "X", "paths": "[]"},
                            files=[("files", ("a.jpg", b"x"))]).status_code == 400
         assert [p["slug"] for p in client.get("/api/people").json()] == [slug]
+
+
+def test_the_app_hears_that_files_are_being_added(settings, monkeypatch):
+    """desktop/src/main.rs does not change or import the data folder while /api/health says `busy`."""
+    from shogai.jobs import Adding
+    gem = FakeGem({"S/Lan Anh/a.txt": "Lan Anh"})
+    with TestClient(create_app(settings, gemini=gem)) as client:
+        def busy():
+            reply = client.get("/api/health")
+            assert ('"busy":true' in reply.text) is reply.json()["busy"]  # the app looks for these very characters
+            return reply.json()["busy"]
+
+        during, ask = [], gem.generate_structured
+
+        async def watch(**kwargs):
+            during.append(client.app.state.adding.active)
+            return await ask(**kwargs)
+
+        gem.generate_structured = watch
+        assert not busy()
+        client.post("/api/organize/plan", json={"files": [{"path": "S/Lan Anh/a.txt", "size": 3, "head": "tea"}]})
+        assert during == [True] and not busy()  # a plan adds nothing, so it is over at once
+
+        def add():
+            return client.post("/api/organize/person", data={"name": "Lan Anh", "paths": '["S/Lan Anh/a.txt"]'},
+                               files=[("files", ("a.txt", b"tea"))]).status_code
+
+        assert add() == 201 and busy()  # the next person's files may follow
+        client.app.state.adding.until = 0
+        assert not busy()
+        monkeypatch.setattr(Adding, "LINGER", 0.0)
+        assert add() == 201 and not busy()
 
 
 def test_api_needs_a_model_and_reports_its_errors(settings):

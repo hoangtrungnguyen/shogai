@@ -6,8 +6,11 @@ from shogai.jobs import JobManager
 async def test_drain_waits_for_running_jobs():
     jobs = JobManager()
     job = jobs.create("rebuild", "ana", "Ana", "Rebuild Ana's profile")
+    assert not jobs.active
     job.task = asyncio.create_task(asyncio.sleep(0.1, result="written"))
+    assert jobs.active
     assert await jobs.drain(timeout=5) == 0
+    assert not jobs.active
     assert job.task.result() == "written"
 
 

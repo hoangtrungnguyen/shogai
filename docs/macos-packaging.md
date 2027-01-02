@@ -230,8 +230,10 @@ The app is now 199 MB (the executable 10.5 MB).
   `./scripts/docker.sh restore` reads them. With this repository's `data/` (223 people, 1,713 files, 350 MB) the
   import took 4 s; a backup of a folder that size takes 13 s (342 MB: photos and videos do not compress).
   `python -m shogai backup` makes one by hand. **File ▸ Show Data in Finder** opens the folder.
-- **File ▸ Change Data Folder…** keeps the data somewhere else (`desktop/src/data_folder.rs`). What it does depends on
-  the folder picked, and the sheet says which before anything happens:
+- **File ▸ Change Data Folder…** keeps the data somewhere else (`desktop/src/data_folder.rs`). *Change folder…* on the
+  Settings page, which shows the path, is the same: the page opens the address `shogai:change-folder`, and the window
+  takes that as the menu item instead of going there. What it does depends on the folder picked, and the sheet says
+  which before anything happens:
 
   | Picked | Result |
   |---|---|
@@ -242,6 +244,9 @@ The app is now 199 MB (the executable 10.5 MB).
   The copy (`python -m shogai copy FOLDER`) runs with the server stopped, checks free space, and compares every file
   with its original, as the import does. The old folder is never changed or deleted: it still holds personal data, so
   delete it by hand once the new one is checked. Backups and the model stay in Application Support.
+  - **Not while files are being added:** the server says so in `GET /api/health` (`busy`: an upload on Consume, a folder
+    being sorted, a running job), and the app then shows a message instead of the picker. It looks again when you
+    confirm, and does the same for File ▸ Import Data Folder…, which stops the server too.
   - **A chosen folder that is not there** (its disk is not connected, it was moved) stops the start with a message.
     The app neither creates an empty database there nor goes back to the old folder.
   - **Going back:** the picker opens at `Application Support/Shogai` once a folder is chosen; pick `data` there. It

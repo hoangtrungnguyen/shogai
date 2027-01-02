@@ -285,17 +285,25 @@ fn change_data_folder(paths: &Paths, folder: &Path, copy: bool) -> Result<String
     Ok(report)
 }
 
-/// Whether the backend on `port` answers /api/health.
-fn healthy(port: u16) -> bool {
+/// What the backend on `port` answers at /api/health, if it does.
+fn health(port: u16) -> Option<String> {
     let address = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(500)) else { return false };
+    let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(500)).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
-    if stream.write_all(b"GET /api/health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n").is_err() {
-        return false;
-    }
+    stream.write_all(b"GET /api/health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n").ok()?;
     let mut reply = String::new();
     let _ = stream.read_to_string(&mut reply);
-    reply.split_whitespace().nth(1) == Some("200") && reply.contains("\"ok\":true")
+    (reply.split_whitespace().nth(1) == Some("200")).then_some(reply)
+}
+
+fn healthy(port: u16) -> bool {
+    health(port).is_some_and(|reply| reply.contains("\"ok\":true"))
+}
+
+/// Whether the backend is adding files or running a job, which stopping it could cut short. Not if it does not answer:
+/// a data folder that is gone must still be changeable.
+fn adding(port: u16) -> bool {
+    health(port).is_some_and(|reply| reply.contains("\"busy\":true"))
 }
 
 fn show_failure(app: &AppHandle, message: &str) {
@@ -737,18 +745,43 @@ fn people(n: usize) -> String {
     if n == 1 { "1 person".into() } else { format!("{n} people") }
 }
 
-/// Whether an import or a change of data folder is under way (and says so).
-fn busy() -> bool {
-    let busy = BUSY.load(Ordering::SeqCst);
-    if busy {
-        native::tell("Shōgai is working on your data folder".into(), "It opens again when that is done.".into());
+/// Whether the data folder can't be changed or replaced now (and says so): that is under way already, or the server
+/// is adding files.
+fn busy(port: u16) -> bool {
+    let (title, details) = if BUSY.load(Ordering::SeqCst) {
+        ("Shōgai is working on your data folder", "It opens again when that is done.")
+    } else if adding(port) {
+        (
+            "Shōgai is still adding to your data",
+            "It is sorting a folder, reading what you added or updating a profile. Try again when that is done: \
+             stopping it now could leave some of it out.",
+        )
+    } else {
+        return false;
+    };
+    native::tell(title.into(), details.into());
+    true
+}
+
+/// The File menu's items for the data folder. The Settings page asks for them too, with links such as
+/// `shogai:change-folder` (frontend/src/platform.ts): they ask before they change anything, whoever asks for them.
+fn data_action(name: &str, port: u16, paths: &Paths, requests: &Sender<Request>) {
+    match name {
+        "import" => ask_import(port, paths, requests),
+        "change-folder" => ask_change_folder(port, paths, requests),
+        "show-data" => open(paths.data.path()),
+        _ => {}
     }
-    busy
+}
+
+/// What a `shogai:` link asks for; None for any other address.
+fn asked_by_link(url: &Url) -> Option<&str> {
+    (url.scheme() == "shogai").then(|| url.path())
 }
 
 /// File > Import Data Folder…: pick a folder and confirm; the supervisor then stops the server, imports, starts it.
-fn ask_import(paths: &Paths, requests: &Sender<Request>) {
-    if busy() {
+fn ask_import(port: u16, paths: &Paths, requests: &Sender<Request>) {
+    if busy(port) {
         return;
     }
     let (paths, requests) = (paths.clone(), requests.clone());
@@ -785,7 +818,7 @@ fn ask_import(paths: &Paths, requests: &Sender<Request>) {
              complete. Shōgai stops while it copies, and opens again when it is done."
         );
         native::ask(message, details, "Import", move |yes| {
-            if yes && !BUSY.swap(true, Ordering::SeqCst) {
+            if yes && !busy(port) && !BUSY.swap(true, Ordering::SeqCst) {
                 let _ = requests.send(Request::Import(source));
             }
         });
@@ -795,8 +828,8 @@ fn ask_import(paths: &Paths, requests: &Sender<Request>) {
 /// File > Change Data Folder…: pick a folder and confirm. An empty folder (or a new one in a folder that holds other
 /// things) gets a copy of the data; a Shōgai data folder is used as it is. The supervisor does it, with the server
 /// stopped.
-fn ask_change_folder(paths: &Paths, requests: &Sender<Request>) {
-    if busy() {
+fn ask_change_folder(port: u16, paths: &Paths, requests: &Sender<Request>) {
+    if busy(port) {
         return;
     }
     if paths.data.is_fixed() {
@@ -867,7 +900,7 @@ fn ask_change_folder(paths: &Paths, requests: &Sender<Request>) {
             }
         };
         native::ask(message, details, yes, move |yes| {
-            if yes && !BUSY.swap(true, Ordering::SeqCst) {
+            if yes && !busy(port) && !BUSY.swap(true, Ordering::SeqCst) {
                 let _ = requests.send(Request::ChangeFolder { folder, copy });
             }
         });
@@ -914,6 +947,7 @@ fn main() {
     let port = pick_port();
     let (requests, inbox) = mpsc::channel::<Request>();
     let (menu_paths, menu_requests, go_back) = (paths.clone(), requests.clone(), requests.clone());
+    let (link_paths, link_requests) = (paths.clone(), requests.clone());
     let downloads: &'static Mutex<Vec<(Url, PathBuf)>> = Box::leak(Box::default());
 
     let app = tauri::Builder::default()
@@ -925,11 +959,8 @@ fn main() {
                     let _ = window.eval(CHECK_UPDATES);
                 }
             }
-            "import" => ask_import(&menu_paths, &menu_requests),
-            "change-folder" => ask_change_folder(&menu_paths, &menu_requests),
-            "show-data" => open(menu_paths.data.path()),
             "quit" => native::request_quit(), // Linux; the Mac's own Quit item goes through AppKit
-            _ => {}
+            item => data_action(item, port, &menu_paths, &menu_requests),
         })
         .setup(move |app| {
             #[cfg(target_os = "linux")]
@@ -942,6 +973,10 @@ fn main() {
                 .disable_drag_drop_handler() // files dropped on the Consume page reach the page
                 .initialization_script(OPEN_SHIM)
                 .on_navigation(move |url| {
+                    if let Some(name) = asked_by_link(url) {
+                        data_action(name, port, &link_paths, &link_requests);
+                        return false; // the page stays as it is
+                    }
                     let allowed = allowed_in_window(url, port);
                     if !allowed {
                         open_in_browser(url);
@@ -1033,6 +1068,40 @@ mod tests {
         assert!(!ok("http://localhost:47800/")); // another origin: its saved chats would differ
         assert!(!ok("https://calendar.google.com/calendar/render"));
         assert!(!ok("file:///etc/hosts"));
+    }
+
+    #[test]
+    fn the_settings_page_asks_for_the_menus_items() {
+        let asked = |url: &str| asked_by_link(&Url::parse(url).unwrap()).map(str::to_string);
+        assert_eq!(asked("shogai:change-folder").as_deref(), Some("change-folder"));
+        assert_eq!(asked("http://127.0.0.1:47800/settings"), None);
+        // The names the page may send (AppAction in platform.ts) are ones data_action knows.
+        let page = include_str!("../../frontend/src/platform.ts");
+        let (_, names) = page.split_once("type AppAction = ").unwrap();
+        let (names, _) = names.split_once(';').unwrap();
+        let known = include_str!("main.rs");
+        for name in names.split('|').map(str::trim) {
+            assert!(known.contains(&format!("        {name} => ")), "{name} is not in data_action");
+        }
+    }
+
+    #[test]
+    fn the_server_says_when_it_is_adding_files() {
+        let answer = |body: &'static str| {
+            let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = server.local_addr().unwrap().port();
+            thread::spawn(move || {
+                let (mut stream, _) = server.accept().unwrap();
+                let _ = stream.read(&mut [0; 1024]);
+                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\n\r\n{body}").as_bytes());
+            });
+            port
+        };
+        assert!(adding(answer(r#"{"ok":true,"busy":true}"#)));
+        assert!(!adding(answer(r#"{"ok":true,"busy":false}"#)));
+        assert!(healthy(answer(r#"{"ok":true,"busy":true}"#)));
+        let closed = TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        assert!(!adding(closed)); // the server did not start: its data folder may be the reason
     }
 
     #[test]

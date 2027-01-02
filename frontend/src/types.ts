@@ -228,6 +228,7 @@ export interface Health {
   keep_media: boolean;
   data_dir: string;
   people: number;
+  busy?: boolean; // adding files or running a job: the app does not change the data folder meanwhile
   desktop?: boolean; // the macOS app (SHOGAI_DESKTOP): it shows a setup screen while the local model is missing
   local_model?: DownloadState;
   feedback?: boolean; // the quick form and opt-in usage counts (SHOGAI_FEEDBACK_URL; off in offline mode)

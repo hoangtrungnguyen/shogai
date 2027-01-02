@@ -173,6 +173,11 @@ export function OrganizePage() {
               </details>
             </div>
           ))}
+          {plan.skipped.map(({ path, reason }) => (
+            <p key={path} className="muted small">
+              Not read: {path}, {reason}. What is in it is sorted already.
+            </p>
+          ))}
           {plan.left_out.length > 0 && (
             <div className="organize-left">
               <h3>Left out: {count(plan.left_out.length, "file")}</h3>
