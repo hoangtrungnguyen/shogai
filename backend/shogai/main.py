@@ -39,7 +39,7 @@ from .gemini import GeminiService, friendly_error
 from .graph import build_graph, link_people
 from .greenflags import GreenFlags
 from .ingest import IngestError, IngestPipeline, IngestRequest, detect_kind, link_kind
-from .jobs import JobManager
+from .jobs import Adding, AddingMiddleware, JobManager
 from .keychain import AppKeys, KeychainError
 from .library import Library
 from .organize import HEAD_CHARS, MAX_FILES, Entry, PlannedPerson, file_person, make_plan
@@ -141,7 +141,7 @@ class FolderFile(BaseModel):
 
 
 class FolderListing(BaseModel):
-    files: list[FolderFile] = Field(min_length=1, max_length=MAX_FILES)
+    files: list[FolderFile] = Field(min_length=1, max_length=4 * MAX_FILES)  # a data folder in it is not counted
 
 
 class PublicFileWrite(BaseModel):
@@ -237,6 +237,7 @@ def create_app(
     feedback = feedback or Feedback(settings)
     usage.on_record(settings.usage_log_path, feedback.count_model_call)
     jobs = JobManager(on_finish=feedback.count_job)
+    adding = Adding()
     updates = updates or updates_for(settings)  # the app's own updates (updates.py, updates_ubuntu.py)
     orgs = Orgs(store)
     # One of each for the people, one for the organizations.
@@ -300,6 +301,7 @@ def create_app(
     app.state.settings = settings
     app.state.store = store
     app.state.jobs = jobs
+    app.state.adding = adding
     app.state.public_server = public_server
     app.state.relay = relay
     app.state.feedback = feedback
@@ -310,6 +312,7 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(AddingMiddleware, adding=adding)
     app.add_middleware(privacy.NoStoreMiddleware)  # no disk cache keeps a copy of personal data (privacy.py)
 
     @app.exception_handler(NotFound)
@@ -375,6 +378,7 @@ def create_app(
             "keep_media": settings.keep_media,
             "data_dir": str(settings.data_dir),
             "people": len(store.list_people()),
+            "busy": jobs.active or adding.active,  # the app does not change or import the data folder meanwhile
             "desktop": settings.desktop,  # the macOS app: it offers its setup screen while the model is missing
             "local_model": await run_in_threadpool(runner.download.state),  # ready | downloading | missing | …
         }

@@ -15,6 +15,8 @@ export interface PlannedPerson {
 export interface FolderPlan {
   people: PlannedPerson[];
   left_out: { path: string; reason: string }[];
+  /** Shōgai data folders in the picked one: not read. */
+  skipped: { path: string; reason: string }[];
 }
 
 /** The files of a picked folder by path ("Friends/Lan Anh/trip.txt"), hidden ones (.DS_Store, .git/…) left out. */

@@ -4,6 +4,7 @@ import { api } from "../api";
 import { FeedbackExplainer } from "../components/ConsentDialog";
 import { Icon } from "../components/Icon";
 import { useFeedback } from "../feedbackState";
+import { askApp, IS_MAC } from "../platform";
 import { usePeople } from "../state";
 import { updateButton, updatesOff } from "../updates";
 import { useUpdate } from "../updateState";
@@ -12,6 +13,45 @@ function when(iso: string | null): string {
   if (!iso) return "never";
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** Where the data is. The installed app can move it: it asks for the folder, copies the data and opens again. */
+function DataFolderSettings() {
+  const { health } = usePeople();
+  return (
+    <section className="card settings-section">
+      <h2>Data folder</h2>
+      <p className="muted">Everything you put into Shōgai is in this folder: people, notes, photos and recordings.</p>
+      <dl className="settings-facts">
+        <dt>Folder</dt>
+        <dd>{health ? <code>{health.data_dir}</code> : <span className="muted">Loading…</span>}</dd>
+      </dl>
+      {health?.desktop ? (
+        <>
+          <div className="settings-actions">
+            <button type="button" className="btn" onClick={() => askApp("change-folder")}>
+              <Icon name="folder" size={16} /> Change folder…
+            </button>
+            <button type="button" className="btn ghost" onClick={() => askApp("show-data")}>
+              {IS_MAC ? "Show in Finder" : "Show folder"}
+            </button>
+          </div>
+          <p className="muted small">
+            An empty folder gets a copy of your data; a Shōgai data folder is used as it is. Shōgai asks before it
+            changes anything, and the old folder stays where it is.
+          </p>
+        </>
+      ) : (
+        health && (
+          <p className="muted small">
+            To keep it somewhere else, stop Shōgai, copy the folder there, set <code>SHOGAI_DATA_DIR</code> in{" "}
+            <code>backend/.env</code> and start again. With Docker the setting is <code>SHOGAI_DATA_PATH</code>, and the
+            folder above is the one inside the container.
+          </p>
+        )
+      )}
+    </section>
+  );
 }
 
 /** The Mac app's updates: look for a new version once a day or now, and the way to the dialog that installs one. */
@@ -79,8 +119,8 @@ function UpdateSettings() {
   );
 }
 
-/** Settings: the Mac app's updates, and feedback. Feedback's switch, what it sends, this install's id, the quick form
- *  on demand, and a way to delete what was sent (TSK-009.10). */
+/** Settings: the data folder, the Mac app's updates, and feedback. Feedback's switch, what it sends, this install's id,
+ *  the quick form on demand, and a way to delete what was sent (TSK-009.10). */
 export function SettingsPage() {
   const { health } = usePeople();
   const { info, setConsent, openForm, refresh } = useFeedback();
@@ -123,6 +163,8 @@ export function SettingsPage() {
           <p className="sub">Choices about this app.</p>
         </div>
       </header>
+
+      <DataFolderSettings />
 
       {health?.desktop && <UpdateSettings />}
 

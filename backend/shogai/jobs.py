@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import uuid
 from collections import OrderedDict
 from typing import Any, AsyncIterator, Callable
@@ -117,13 +118,20 @@ class JobManager:
     def list(self) -> list[Job]:
         return list(reversed(self._jobs.values()))
 
+    def _running(self) -> list[asyncio.Task]:
+        return [j.task for j in self._jobs.values() if j.task is not None and not j.task.done()]
+
+    @property
+    def active(self) -> bool:
+        return bool(self._running())
+
     async def drain(self, timeout: float) -> int:
         """Wait up to `timeout` seconds for running jobs; return how many are still running.
 
         Called when the server stops (e.g. a deploy), so jobs write their results instead of
         being cancelled half-way.
         """
-        tasks = [j.task for j in self._jobs.values() if j.task is not None and not j.task.done()]
+        tasks = self._running()
         if not tasks:
             return 0
         log.warning("Stopping: waiting up to %.0fs for %d running job(s) to finish…", timeout, len(tasks))
@@ -133,3 +141,37 @@ class JobManager:
         else:
             log.warning("All jobs finished.")
         return len(pending)
+
+
+class Adding:
+    """Whether files are being added now: an upload on Consume before its job starts, or a folder being sorted. The
+    page adds a sorted folder's people one after another, so it is still at work for LINGER seconds after each.
+    Counted around the whole request, because a big upload takes a while to arrive."""
+
+    LINGER = 3.0
+
+    def __init__(self) -> None:
+        self.requests = 0
+        self.until = 0.0
+
+    @property
+    def active(self) -> bool:
+        return self.requests > 0 or time.monotonic() < self.until
+
+
+class AddingMiddleware:
+    """Tells `adding` about those requests (plain ASGI, as privacy.NoStoreMiddleware)."""
+
+    def __init__(self, app, adding: Adding):
+        self.app, self.adding = app, adding
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope["path"].startswith(("/api/organize/", "/api/ingest")):
+            return await self.app(scope, receive, send)
+        self.adding.requests += 1
+        try:
+            return await self.app(scope, receive, send)
+        finally:
+            self.adding.requests -= 1
+            if scope["path"] == "/api/organize/person":
+                self.adding.until = time.monotonic() + self.adding.LINGER

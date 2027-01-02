@@ -48,7 +48,7 @@ MAX_NOTE_CHARS = 200_000
 MAX_NAME_CHARS = 120
 REPORT_FILE = "organize-report.md"
 
-_DATA_FOLDER_RE = re.compile(r"(?:^|/)people/[^/]+/profile\.md$")
+_DATA_FOLDER_RE = re.compile(r"(|.*?/)(?:people|orgs)/[^/]+/profile\.md")  # group 1: the data folder itself
 
 
 class OrganizeError(IngestError):
@@ -81,6 +81,7 @@ class PlannedPerson:
 class Plan:
     people: list[PlannedPerson]
     left_out: list[LeftOut]
+    skipped: list[LeftOut] = field(default_factory=list)  # Shōgai data folders in the picked one: not read at all
 
 
 # --------------------------------------------------------------------- names
@@ -316,11 +317,29 @@ async def _ask(gem: GeminiService, settings: Settings, batch: list[Entry], known
     return result
 
 
+def _without_data_folders(entries: list[Entry]) -> tuple[list[Entry], list[LeftOut]]:
+    """`entries` without those in a Shōgai data folder, and these folders. What is in one is sorted already, and the
+    app's own can be there: Change folder… puts it in a folder "Shogai" when the one picked holds other things."""
+    roots = sorted({m[1] for e in entries if (m := _DATA_FOLDER_RE.fullmatch(e.path))}, key=len)
+    if not roots:
+        return entries, []
+    rest, inside = [], dict.fromkeys(roots, 0)
+    for entry in entries:
+        root = next((r for r in roots if entry.path.startswith(r)), None)  # the outermost one
+        if root is None:
+            rest.append(entry)
+        else:
+            inside[root] += 1
+    return rest, [LeftOut(root.rstrip("/"), f"a Shōgai data folder ({_count(n, 'file')})")
+                  for root, n in sorted(inside.items()) if n]
+
+
 async def make_plan(gem: GeminiService, settings: Settings, entries: list[Entry],
                     known: list[Person] | None = None) -> Plan:
     """Whom each file is about. Nothing is written. `known`: the people already in Shōgai."""
     known = known or []
-    if any(_DATA_FOLDER_RE.search(e.path) for e in entries):
+    entries, skipped = _without_data_folders(entries)
+    if skipped and not entries:
         raise OrganizeError("This folder is already in Shōgai's format (it has people/…/profile.md): import it instead.")
     if len(entries) > MAX_FILES:
         raise OrganizeError(f"{len(entries)} files is too many at once (at most {MAX_FILES}): pick a smaller folder.")
@@ -353,6 +372,7 @@ async def make_plan(gem: GeminiService, settings: Settings, entries: list[Entry]
     plan = check(usable, answers, people, known)
     plan.left_out = sorted([*plan.left_out, *(LeftOut(path, why) for path, why in unreadable.items())],
                            key=lambda out: out.path)
+    plan.skipped = skipped
     return plan
 
 
@@ -465,7 +485,9 @@ def describe(plan: Plan) -> str:
         lines += [f"## {p.name}{about}", "", *(f"- {path}" for path in p.files), ""]
     if plan.left_out:
         lines += [f"## Left out ({len(plan.left_out)})", ""]
-        lines += [f"- {out.path}: {out.reason}" for out in plan.left_out]
+        lines += [f"- {out.path}: {out.reason}" for out in plan.left_out] + [""]
+    if plan.skipped:
+        lines += ["## Not read", "", *(f"- {out.path}: {out.reason}" for out in plan.skipped)]
     return "\n".join(lines).strip()
 
 

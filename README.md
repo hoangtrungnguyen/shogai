@@ -51,6 +51,8 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 - A file is kept only when its own path or first lines name that person. Unknown or ambiguous ones are left out and
   listed with the reason: `IMG_2041.jpg` on its own, `lan.jpg` when you know two people called Lan, `ha.jpg` with both a
   Hà and a Hạ, a dinner with three people, a file type Shōgai can't read.
+- A Shōgai data folder inside the picked one (such as your own, if you keep it there) is not read at all, and the page
+  says so. A folder that is nothing but a data folder is refused: import that one.
 - Files go to `media/`, `.md` and `.txt` notes also become sources, word for word, and the phone, email and links written
   in them fill the empty properties (not when two notes disagree). Identical copies are added once.
 - It does not read what the notes say about someone, look at photos or link people: *Rebuild profile* on their page reads
@@ -166,7 +168,11 @@ source-cited Markdown profile per person. Then ask the advisor anything about th
 - A reply that AI drafted is labelled *Drafted by AI*: here, for whoever asked, and in `faq.md` if you publish it. The label
   stays when you edit the draft. Empty the box to write your own reply without it.
 
-**Settings** (`/settings`): updates of the installed app, and feedback, opt-in
+**Settings** (`/settings`): the data folder, updates of the installed app, and feedback, opt-in
+- **Data folder:** the path of the folder Shōgai uses. In the Mac and Ubuntu apps, *Change folder…* picks another one and
+  *Show in Finder* (on Ubuntu, *Show folder*) opens it, as the File menu does
+  ([what happens to your data](#deploys-keep-your-data)). Not while Shōgai sorts a folder, adds files or runs a job:
+  it says so, and you try again when that is done.
 - **Updates** (the Mac and Ubuntu apps): once a day the app asks GitHub for the newest version; a switch turns that off, *Check now*
   or Shōgai ▸ Check for Updates… (on Ubuntu, Help ▸) asks right away. When there is one, *Update to …* in the sidebar shows what's new and
   downloads it; *Restart now* installs it, or it goes in when you quit. Your data stays as it is. If the new version
@@ -588,8 +594,8 @@ The data lives on the host, never in the image or the container, so new images, 
 leaves half a file. The data folder is never created automatically: a wrong path stops the start instead of opening
 an empty database.
 
-- **Another data folder in the Mac or Ubuntu app:** File ▸ *Change Data Folder…* copies your data to an empty folder
-  you pick (or uses a Shōgai data folder as it is) and keeps using it. The old folder stays until you delete it
+- **Another data folder in the Mac or Ubuntu app:** *Settings* ▸ *Change folder…*, or File ▸ *Change Data Folder…*,
+  copies your data to an empty folder you pick (or uses a Shōgai data folder as it is) and keeps using it. The old folder stays until you delete it
   ([details](docs/macos-packaging.md#data-folder-import-and-gemini-key-tsk-0094)).
 - **Another data folder from source:** stop Shōgai, run `cd backend && uv run python -m shogai copy ~/Shogai/data`, then
   set `SHOGAI_DATA_DIR=~/Shogai/data` in `backend/.env`.
@@ -678,7 +684,7 @@ from the version's commit.
 | `SHOGAI_USAGE_LOG` | `data/logs/token_usage.csv` | One row per model call (tokens, time); shown on the *Token usage* page |
 | `SHOGAI_*_THINKING` | `low` / `medium` / `medium` | Gemini thinking level per stage |
 | `SHOGAI_LANGUAGE` | `English` | Language profiles and source notes are written in |
-| `SHOGAI_DATA_DIR` | `data` | Database folder (relative to repo root; the Mac app: `~/Library/Application Support/Shogai/data`; the Ubuntu app: `~/.local/share/shogai/data`; in both apps File ▸ *Change Data Folder…* picks another) |
+| `SHOGAI_DATA_DIR` | `data` | Database folder (relative to repo root; the Mac app: `~/Library/Application Support/Shogai/data`; the Ubuntu app: `~/.local/share/shogai/data`; in both apps *Settings* or File ▸ *Change Data Folder…* picks another) |
 | `SHOGAI_BACKUP_PATH` | `backups` | Where `python -m shogai backup` / `import` and `scripts/docker.sh` put archives |
 | `SHOGAI_KEEP_MEDIA` | `true` | Keep original uploads next to the profile |
 | `SHOGAI_GEMINI_API_VERSION` | `v1beta` | Gemini API version (keys in the `AQ.` format need `v1beta`) |
@@ -701,7 +707,7 @@ from the version's commit.
 
 | Method & path | |
 |---|---|
-| `GET /api/health` | version + build stamp, config, Gemini status, the provider of each job |
+| `GET /api/health` | version + build stamp, config, Gemini status, the provider of each job, `busy` (adding files or running a job) |
 | `GET /api/models` | each AI job with its provider (`gemini`/`local`), `.env` default and model; Gemini key and local model status |
 | `PUT /api/models` | `{providers: {job: "gemini"\|"local"\|null}}`: switch jobs at once (`null` = back to `.env`); saved in `data/settings/models.json` |
 | `DELETE /api/models` | forget every switch: all jobs follow `.env` again |
@@ -719,7 +725,7 @@ from the version's commit.
 | `GET /api/people/{slug}/media[/{file}]` | original uploads |
 | `GET /api/search?q=&limit=` | notes (profiles and sources) that mention every word of `q`, accents optional: one hit per note with a plain-text snippet and highlight `ranges` |
 | `POST /api/ingest` | multipart: `person`, `thoughts`, `files[]`, `manifest` (JSON `[{kind, note}]`), `links` (JSON `[{url, kind, note}]`) → job |
-| `POST /api/organize/plan` | `{files: [{path, size, head}]}` (`head`: how a text file begins) → `{people: [{name, relationship, aliases, slug, files}], left_out: [{path, reason}]}`; creates nothing |
+| `POST /api/organize/plan` | `{files: [{path, size, head}]}` (`head`: how a text file begins) → `{people: [{name, relationship, aliases, slug, files}], left_out: [{path, reason}], skipped: [{path, reason}]}` (`skipped`: Shōgai data folders in it, not read); creates nothing |
 | `POST /api/organize/person` | multipart: `name`, `relationship`, `aliases` (JSON), `slug` (empty creates them), `files[]`, `paths` (JSON, one per file) → `{slug, name, added, duplicates, filled}` |
 | `GET /api/graph` | links between people from their References sections (+ entries that match no one) |
 | `POST /api/graph/link` | add the links found in notes and profiles to References sections; returns the new graph |
